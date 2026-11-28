@@ -82,7 +82,12 @@ def art(tmp_path, monkeypatch):
     6 * NATIVE_TILE_W, so no reach passes 288 native px: inside every real
     MAX_SPRITE_REACH_* (DOWN, 316, is the smallest). The castle's second piece
     carries its own depth slot and sits 300 native px up, so the castle
-    spans two anchor tiles and reaches 396 px up."""
+    spans two anchor tiles and reaches 396 px up. Warms _wall_consts first: a tool switch under
+    this table would cache its two walls, [72, 117], for the xdist worker (TASK-713)."""
+    from descape import viewer_unit_place
+
+    viewer_unit_place._wall_consts.cache_clear()
+    assert viewer_unit_place._wall_consts(), "the real wall set must be cached before the patch"
     graphics = tmp_path / unit_sprites.GRAPHICS_SUBPATH
     graphics.mkdir(parents=True)
     table: dict[int, dict] = {}

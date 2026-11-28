@@ -278,7 +278,7 @@ def test_every_other_frame_of_a_thin_cliff_keeps_its_contain_fit(cliff_game):
                 continue
             icon = unit_sprites.icon_for(const, float(frame), 0, fw, fh)
             want = unit_sprites._build_icon(
-                const, entry, float(frame), unit_sprites.TEAM_COLORS[0], fw, fh,
+                const, entry, float(frame), unit_sprites._team_tint(0), fw, fh,
                 unit_sprites.FLAT_ANGLE_ZERO_OFFSET_DEG,
             )
             checked += want is not None

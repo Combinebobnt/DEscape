@@ -662,6 +662,16 @@ class _ViewerViewMixin:
             self._rebuild_unit_index()
         self.map_view.set_ring_layer_revealers(checked)
 
+    def _on_range_rings_selected_auras_toggled(self, checked: bool) -> None:
+        settings.set_range_rings_selected_auras(checked)
+        self.map_view.set_range_rings_selected_auras(checked)
+
+    def _on_range_rings_auras_toggled(self, checked: bool) -> None:
+        settings.set_range_rings_auras(checked)
+        if checked and self._needs_unit_index():
+            self._rebuild_unit_index()
+        self.map_view.set_ring_layer_auras(checked)
+
     def _on_player_cameras_toggled(self, checked: bool) -> None:
         settings.set_camera_markers(checked)
         self.map_view.set_camera_markers_enabled(checked)
@@ -713,6 +723,7 @@ class _ViewerViewMixin:
         minimap when the document's content moved. A view-only record (a
         ruler) leaves content_key alone, so it rebuilds nothing."""
         self._refresh_history_dialog()
+        self._macro_history_changed()  # Here, not in the History window's refresh, which skips while it is hidden
         key = self.edit_history.content_key
         if key != self._minimap_key:
             self._minimap_key = key

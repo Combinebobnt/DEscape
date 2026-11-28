@@ -27,6 +27,7 @@ from descape import (
     games,
     gc_hold,
     legacy_write,
+    macro_dialogs,
     perf_trace,
     place_rotation,
     region_clipboard,
@@ -163,20 +164,11 @@ class _ViewerFileMixin:
     def _cross_game_refusal(self, block) -> str:
         """Why a clipboard block copied from the other game's file may not be pasted here, or "".
         Compares the two files' own games, not the shown data: a locked view's copy keeps its file's ids."""
-        # The reverse, any block onto a legacy document, is refused in paste_region().
-        if getattr(block, "legacy", False) and not self._file_is_legacy():
-            return (
-                "Copied from an older-format (.scn/.scx/.scx2) file, whose terrain and object ids differ "
-                "from AoE2:DE's, so it can't be pasted into this document."
-            )
+        copied_legacy = getattr(block, "legacy", False)
+        # The reverse, any block onto a legacy document, is refused in paste_region(), so here_legacy only when copied_legacy.
+        here_legacy = copied_legacy and self._file_is_legacy()
         copied = getattr(block, "dataset", games.DEFAULT_ID)
-        here = self._file_game_dataset()
-        if copied == here:
-            return ""
-        return (
-            f"Copied with {game_dataset.DISPLAY_NAMES[copied]} game data; this document is a "
-            f"{game_dataset.DISPLAY_NAMES[here]} file, where the same ids are other objects."
-        )
+        return game_dataset.cross_game_refusal(copied, copied_legacy, self._file_game_dataset(), here_legacy, "Copied", "pasted")
 
     def _with_file_game(self, block):
         """`block` stamped with the open file's own game, which its ids belong to (GH #67).
@@ -249,21 +241,30 @@ class _ViewerFileMixin:
     def _refresh_game_assets(self) -> None:
         """After a dataset switch on an open document: the lists, the map, the
         unit pick index, the labels and the open mode's panel. The Find and
-        Map Analysis dialogs close, since their rows name the other game's objects."""
-        self._refresh_game_lists()
-        self._close_analysis_dialog()
-        self._close_find_dialog()
-        if self.scenario is None:
-            return  # Settings > Advanced with no document open
-        # GH #263: the stored building art follows the data mod's civ list; refresh_map() draws it.
-        refresh_player_render_context(self.scenario, self._pending_player_values())
-        self.refresh_map()
-        if self.map_view._unit_index is not None:
-            self._rebuild_unit_index()
-        self._refresh_player_labels()
-        self.units_panel.refresh_portrait_civs()
-        self.trigger_panel.refresh_portraits()
-        self._update_info()
+        Map Analysis dialogs close, since their rows name the other game's objects.
+        A recording stops (its ids belong to the data that was showing), and its
+        save prompt waits until the map is redrawn: the prompt's event loop must not paint a half-switched map."""
+        recording = self.stop_macro_recording()
+        try:
+            self._refresh_game_lists()
+            self._close_analysis_dialog()
+            self._close_find_dialog()
+            if self.scenario is None:
+                return  # Settings > Advanced with no document open
+            # GH #263: the stored building art follows the data mod's civ list; refresh_map() draws it.
+            refresh_player_render_context(self.scenario, self._pending_player_values())
+            self.refresh_map()
+            if self.map_view._unit_index is not None:
+                self._rebuild_unit_index()
+            self._refresh_player_labels()
+            self.units_panel.refresh_portrait_civs()
+            self.trigger_panel.refresh_portraits()
+            self._update_info()
+            if self.mode == "view":
+                self._apply_left_pane_floor()  # a mod's terrain names can be wider
+        finally:
+            if recording is not None:
+                macro_dialogs.prompt_save(self, recording)
 
     def _after_game_data_change(self) -> None:
         """Re-gates everything the lock reaches: tools, edit actions, the open panel, the title and banner."""
@@ -326,6 +327,21 @@ class _ViewerFileMixin:
         if not self._file_is_legacy():
             return "AoE2 Scenario (*.aoe2scenario)"
         return f"{self.scenario.source_format.display_name} scenario (*{legacy_write.save_suffix(self.scenario)})"
+
+    def _save_as_suffixed(self, path: str) -> str | None:
+        """`path` with the document's own suffix added when it has no scenario suffix, as
+        Qt's dialog does not; None when the user keeps an existing file of that name."""
+        if Path(path).suffix.lower() in SCENARIO_SUFFIXES:
+            return path
+        path += legacy_write.save_suffix(self.scenario) if self._file_is_legacy() else ".aoe2scenario"
+        # The dialog's overwrite question covered the unsuffixed name only.
+        if Path(path).exists():
+            buttons = QMessageBox.Yes | QMessageBox.No
+            answer = QMessageBox.question(self, "Save scenario as", f"{path} already exists. Replace it?", buttons, QMessageBox.No)
+            if answer != QMessageBox.Yes:
+                self._log_status("Save As cancelled")
+                return None
+        return path
 
     def _save_backs_up(self, path) -> bool:
         """Settings' choice, forced on in the game profile and for a pre-DE file, whose original DE can't re-make."""
@@ -455,7 +471,7 @@ class _ViewerFileMixin:
             return
         if self.edit_history.content_key == self._autosaved_content:
             return
-        if self._busy or self._stroke_in_progress():
+        if self._busy or self._replaying or self._stroke_in_progress():
             self._stroke_seen_since_retry = True
             self._autosave_retry_timer.start(AUTOSAVE_RETRY_MS)
             return
@@ -508,7 +524,7 @@ class _ViewerFileMixin:
         self._log_status(f"Autosaved to {slot.name}")
 
     def save(self) -> None:
-        if self.scenario is None or self._refuse_locked_save():
+        if self.scenario is None or self._replaying or self._refuse_locked_save():
             return
         self._commit_focused_field()
         if self._untitled:
@@ -547,13 +563,13 @@ class _ViewerFileMixin:
             self._log_status(f"Saved to {path}{suffix}")
 
     def save_as(self) -> None:
-        if self.scenario is None or self._refuse_locked_save():
+        if self.scenario is None or self._replaying or self._refuse_locked_save():
             return
         self._commit_focused_field()
         path, _ = QFileDialog.getSaveFileName(
             self, "Save scenario as", self._save_as_start_path(), self._save_as_filter()
         )
-        if not path:
+        if not path or (path := self._save_as_suffixed(path)) is None:
             return
         # Captured BEFORE the retarget below, which reassigns scenario.path and
         # clears _untitled: from that point on this document keys by its new
@@ -976,9 +992,11 @@ class _ViewerFileMixin:
             self._log_status(f"Convert to {TARGET_VERSION} failed: {type(e).__name__}: {e}", level=debug_log.ERROR)
             QMessageBox.critical(self, f"Convert to {TARGET_VERSION} failed", str(e))
             return
+        views = self._saved_views  # an untitled reload starts with none, as in _apply_resize()
         self.load_scenario(old.path, untitled=self._untitled, data=result.data, loaded=result.loaded)
         if self.scenario is not result.loaded:
             return  # the load itself failed and already reported why
+        self._saved_views = views
         self.edit_history.saved_at_cursor = None
         self._update_edit_actions()
         self._update_title()
@@ -1151,8 +1169,9 @@ class _ViewerFileMixin:
         # this one's processEvents() while self.scenario is still being
         # reassigned. A true no-op, not just queued: checked before
         # anything else runs.
-        if self._busy:
+        if self._busy or self._replaying:
             return
+        self.macro_stop_and_prompt()  # Every recorded tile belongs to the map being replaced
         self._busy = True
         # Before the processEvents() below, where the previous document's build could still fire.
         self._unit_model_prebuild.cancel()
@@ -1259,6 +1278,7 @@ class _ViewerFileMixin:
             self.trigger_edits = None
             # _trigger_gen is not per document, so a kept cache would serve the previous file's effects.
             self._trigger_range_cache = None
+            self._tech_range_cache = None
             self.map_view.set_trigger_range_effects(None)
             self.option_edits = None
             self.unit_edits = None
@@ -1316,6 +1336,8 @@ class _ViewerFileMixin:
             self._refresh_player_labels()
             self.units_panel.refresh_portrait_civs()
             self._update_info()
+            if self.mode == "view":
+                self._apply_left_pane_floor()  # measured from the table just filled (TASK-597)
             # A first parse in one of these offers Cancel, which ends in View (TASK-357).
             try:
                 with self._cancellable_trigger_read():
@@ -1422,6 +1444,7 @@ class _ViewerFileMixin:
             return
         if not self._confirm_discard_changes():
             return
+        self.macro_stop_and_prompt()
         name = self.scenario.path.name
         self.scenario = None
         # A load still waiting for its first paint gets none: the canvas is cleared below.
@@ -1453,6 +1476,7 @@ class _ViewerFileMixin:
         self._set_lift(None)
         self.trigger_edits = None
         self._trigger_range_cache = None
+        self._tech_range_cache = None
         self.map_view.set_trigger_range_effects(None)
         self.option_edits = None
         self.unit_edits = None
@@ -1477,6 +1501,8 @@ class _ViewerFileMixin:
         for title in ("File", "Terrain (top 8)", "Technical"):
             self._set_info_children(title, [])
         self._repopulate_stats_players()  # scenario is None: clears and disables the combo
+        if self.mode == "view":
+            self._apply_left_pane_floor()  # the emptied table's
         self._refresh_player_labels()  # back to the bare defaults, with no swatches
         self.units_panel.refresh_portrait_civs()  # GAIA's portraits, with no document
         self.trigger_panel.clear_document()

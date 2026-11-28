@@ -41,6 +41,7 @@ UNCHANGED_COMPARED = (
     ("object_catalog.json", "objects", frozenset({"civs", "civ_icons", "civ_string_ids"})),
     ("unit_stats.json", "stats", frozenset()),
     ("unit_stats.json", "line_of_sight", frozenset()),
+    ("unit_stats.json", "auras", frozenset()),
     ("unit_graphic_map.json", "graphics", frozenset({"graphic_id", "garrison_flags"})),
 )
 

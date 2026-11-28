@@ -25,6 +25,7 @@ from descape import (
     grid_overlay,
     help_guide,
     help_window,
+    macro_menu,
     perf_trace,
     place_rotation,
     region_transform,
@@ -569,14 +570,16 @@ class _ViewerMenusMixin:
         range_menu = KeepOpenMenu("&Range Rings", view_menu)
         view_menu.addMenu(range_menu)
         range_menu.menuAction().setToolTip(
-            "Attack-range circles around buildings, sight circles around map revealers, and their colour"
+            "Attack-range circles around buildings, sight circles around map revealers, aura areas "
+            "around heroes and other aura units, and their colour"
         )
         self.range_rings_action = QAction(
             "&Selected Buildings", self, checkable=True, checked=settings.get_range_rings()
         )
         self.range_rings_action.setToolTip(
             "In Units mode, a circle around each selected building showing its attack range. "
-            "Buildings only, and only ones that have a range. No technology effects are applied."
+            "Buildings only, and only ones that have a range. No technology effects are applied: "
+            "the Inspector lists them."
         )
         range_menu.addAction(self.range_rings_action)
         # GH #49 slice 2: dashed rings beside Selected Buildings' solid ones. On by default.
@@ -595,7 +598,8 @@ class _ViewerMenusMixin:
         )
         self.range_rings_buildings_action.setToolTip(
             "A circle around every building that has a range, selected or not, in every mode. "
-            "Siege units are not included. No technology or trigger effects are applied."
+            "Siege units are not included. No technology or trigger effects are applied; for a selected "
+            "building, the Inspector lists them."
         )
         range_menu.addAction(self.range_rings_buildings_action)
         self.range_rings_selected_revealers_action = QAction(
@@ -617,13 +621,32 @@ class _ViewerMenusMixin:
             "Invisible Objects is off."
         )
         range_menu.addAction(self.range_rings_revealers_action)
+        # GH #39 part 2: aura areas, the selection's and every aura unit's.
+        self.range_rings_selected_auras_action = QAction(
+            "Selected A&uras", self, checkable=True, checked=settings.get_range_rings_selected_auras()
+        )
+        self.range_rings_selected_auras_action.setToolTip(
+            "In Units mode, the area each selected unit's aura reaches, for heroes and other units "
+            "whose aura the game shows. Some buildings' auras are square. No technology or trigger "
+            "effects are applied."
+        )
+        range_menu.addAction(self.range_rings_selected_auras_action)
+        self.range_rings_auras_action = QAction(
+            "All &Auras", self, checkable=True, checked=settings.get_range_rings_auras()
+        )
+        self.range_rings_auras_action.setToolTip(
+            "The area every placed aura unit reaches, selected or not, in every mode. The auras the "
+            "game shows only: active abilities and hidden auras draw none. No technology or trigger "
+            "effects are applied."
+        )
+        range_menu.addAction(self.range_rings_auras_action)
         range_menu.addSeparator()
         self.range_rings_by_owner_action = QAction(
             "Colour by O&wner", self, checkable=True, checked=settings.get_range_rings_by_owner()
         )
         self.range_rings_by_owner_action.setToolTip(
-            "Each ring in its owner's player colour. GAIA keeps the Range ring colour "
-            "from Settings > Appearance."
+            "Each ring in its owner's player colour. GAIA keeps the Range ring and Aura ring "
+            "colours from Settings > Appearance."
         )
         range_menu.addAction(self.range_rings_by_owner_action)
 
@@ -668,6 +691,8 @@ class _ViewerMenusMixin:
         self.range_rings_buildings_action.toggled.connect(self._on_range_rings_buildings_toggled)
         self.range_rings_revealers_action.toggled.connect(self._on_range_rings_revealers_toggled)
         self.range_rings_selected_revealers_action.toggled.connect(self._on_range_rings_selected_revealers_toggled)
+        self.range_rings_selected_auras_action.toggled.connect(self._on_range_rings_selected_auras_toggled)
+        self.range_rings_auras_action.toggled.connect(self._on_range_rings_auras_toggled)
         self.player_cameras_action.toggled.connect(self._on_player_cameras_toggled)
         self.trigger_overlay_action.toggled.connect(self._on_trigger_overlay_toggled)
         self.trigger_ghosts_action.toggled.connect(self._on_trigger_ghosts_toggled)
@@ -857,6 +882,8 @@ class _ViewerMenusMixin:
         self.analysis_action.setEnabled(False)  # re-gated by _update_tool_enabled()
         self.analysis_action.triggered.connect(self._show_analysis)
         tools_menu.addAction(self.analysis_action)
+        tools_menu.addSeparator()
+        macro_menu.build(self, tools_menu)
         tools_menu.addSeparator()
         script_menu.build(self, tools_menu)
         addon_menu.build(self, tools_menu)
@@ -1097,6 +1124,9 @@ class _ViewerMenusMixin:
             "map_swap_players": self.swap_players_action,
             "launch_game": self.launch_game_action,
             "analysis_run": self.analysis_action,
+            "macro_record": self.macro_record_action,
+            "macro_run": self.macro_run_action,
+            "macro_manage": self.macro_manage_action,
             "script_open_folder": self.open_scripts_folder_action,
             "addon_open_folder": self.open_addons_folder_action,
             "view_isometric": self.iso_action,
@@ -1116,6 +1146,8 @@ class _ViewerMenusMixin:
             "view_range_rings_buildings": self.range_rings_buildings_action,
             "view_range_rings_revealers": self.range_rings_revealers_action,
             "view_range_rings_selected_revealers": self.range_rings_selected_revealers_action,
+            "view_range_rings_selected_auras": self.range_rings_selected_auras_action,
+            "view_range_rings_auras": self.range_rings_auras_action,
             "view_player_cameras": self.player_cameras_action,
             "view_trigger_overlay": self.trigger_overlay_action,
             "view_trigger_ghosts": self.trigger_ghosts_action,
@@ -1295,6 +1327,12 @@ class _ViewerMenusMixin:
     def _show_mirror_dialog(self) -> None:
         if self.scenario is None:
             return
+        self._macro_begin()
+        serial = self.edit_history.top_serial
         dialog = MirrorDialog(self, last=self._mirror_defaults)
         if dialog.exec_() == QDialog.Accepted:
             self._mirror_defaults = dialog.state()
+            # Accepted only once Apply (or the Preview it keeps) applied; a refusal keeps the dialog open.
+            # An already symmetric map pushes nothing, which is no step.
+            if self.edit_history.top_serial != serial:
+                self._macro_note("mirror", **dialog.step_values())

@@ -1,8 +1,8 @@
 """GH #142: View mode's info page gets a minimum pane width like the panels.
 
-The left stack's own minimum is settings.MIN_SPLIT_PANE, not the page's
-minimumSizeHint, so a pane dragged narrow in another mode kept clipping the
-player-stats table at 150% scaling (144 DPI) once View was entered.
+Entering View widens the pane to its drag floor, _info_drag_floor() (TASK-597),
+so a pane dragged narrow in another mode no longer clips the player-stats table
+at 150% scaling (144 DPI). tests/test_gh142_panel_widths.py holds the floor's own checks.
 """
 
 from __future__ import annotations

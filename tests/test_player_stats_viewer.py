@@ -373,7 +373,7 @@ def test_at_the_view_floor_a_hidden_note_still_copies_and_map_size_reads_as_free
         QApplication.processEvents()
         window.mode_combo.setCurrentText("View")
         QApplication.processEvents()
-        assert panel_width(window) == window.INFO_PAGE_MIN_USEFUL_WIDTH
+        assert panel_width(window) == window._info_drag_floor()
         window._select_player(1)
         tree = window.info_tree
         assert tree.header().isSectionHidden(2)

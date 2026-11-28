@@ -364,7 +364,7 @@ class DataModMenu(QObject):
         if self._pending is None:
             return
         window = self._window
-        if window._busy or window._stroke_in_progress():
+        if window._busy or window._replaying or window._stroke_in_progress():
             self._apply_timer.start()
             return
         (tables, mod), self._pending = self._pending, None
@@ -455,6 +455,11 @@ WARNING_TEXT: dict[str, WarningText] = {
         "terrain",
         "1 terrain is drawn without blending into its neighbours",
         "{n} terrains are drawn without blending into their neighbours",
+    ),
+    "tech_range": WarningText(
+        "none",
+        "Some technologies' range changes are left out of the Inspector's Range with technologies line",
+        "Some technologies' range changes are left out of the Inspector's Range with technologies line",
     ),
     dat_cache.OTHER_KIND: WarningText(
         "none",

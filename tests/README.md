@@ -66,6 +66,15 @@ corpus/slow, so it is fine). From the repo root:
 ls tests/test_*.py | xargs -P 16 -I{} sh -c '.venv/bin/python3 -m pytest --no-header -q -p no:cacheprovider {} > /dev/null 2>&1; s=$?; [ $s -eq 0 ] || [ $s -eq 5 ] || echo FAIL {}'
 ```
 
+A worker crash (a `Fatal Python error`, then `node down: Not properly
+terminated`) stops the run: `tests/conftest.py` defaults xdist's
+`--max-worker-restart` to 0, and xdist reports the crashed test as a failure
+and prints `worker gwN crashed and worker restarting disabled`. With restarts
+on, the loadgroup scheduler hands workers scopes the crashed one had
+already finished, which run nothing, and the run sits near 99%
+forever. Passing `--max-worker-restart N` brings restarts back with that
+risk.
+
 `test_lint.py` (default tier, runs `ruff check .`, see `ruff.toml`) fails
 outright, not skips, if ruff isn't installed. `.venv/bin/python3 -m pip install
 ruff` (`requirements-dev.txt`) before running the suite for the first time.

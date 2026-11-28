@@ -22,7 +22,7 @@ Opening another file, closing or quitting asks first when there are unsaved chan
 
 ## Save
 
-**File > Save** writes your changes back to the open file, and **File > Save As…** writes them to a new file. A new map, or a scenario recovered from an autosave, has no file yet, so Save asks for a name.
+**File > Save** writes your changes back to the open file, and **File > Save As…** writes them to a new file. A new map, or a scenario recovered from an autosave, has no file yet, so Save asks for a name. Save As adds `.aoe2scenario` when the name you type has no scenario extension, and asks first if that file already exists. An AoE2:DE scenario is never saved under an older game's `.scn`, `.scx` or `.scx2` name, so an older file can't be overwritten with one by mistake; an older-format scenario keeps its own extension instead, and so does an HD Edition `.scx` saved in HD's newer format.
 
 **File > Convert to Version 1.59…** upgrades an open 1.58 scenario to the format the September 2026 game update saves, so it gains the Capture Flag and can take pasted 1.59 triggers that use settings 1.58 lacks. A 1.59 scenario does not open in an older game. The conversion clears the undo history and writes nothing until you save: Save then overwrites the file as 1.59, while Save As keeps the 1.58 original.
 

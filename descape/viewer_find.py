@@ -12,7 +12,10 @@ from PyQt5.QtWidgets import (
 )
 
 from descape import (
+    civ_art,
+    civ_availability,
     debug_log,
+    disables_fields,
     find_objects,
     find_triggers,
     game_dataset,
@@ -21,10 +24,12 @@ from descape import (
     range_overlay,
     ruler,
     scenario_compat,
+    tech_range,
     trigger_range,
     unit_pick,
 )
 from descape.analysis_dialog import AnalysisDialog
+from descape.command_buttons import TECH
 from descape.edit_history import (
     RulerDiffRecord,
 )
@@ -211,15 +216,21 @@ class _ViewerFindMixin:
         self.map_view.set_trigger_range_effects(effects if isinstance(effects, tuple) else None)
         return effects
 
-    def _show_trigger_range_line(self, effects) -> None:
-        """The Inspector's half, for exactly one selected unit; any other
-        count hides the line. Ignores both View toggles: it never parses."""
+    def _one_selected_entry(self):
+        """The selection's entry when exactly one unit is selected, else None."""
         index = self.map_view._unit_index
         entries = [] if index is None else [e for e in map(index.entry_for_key, self._selection) if e is not None]
-        if len(entries) != 1:
+        return entries[0] if len(entries) == 1 else None
+
+    def _show_trigger_range_line(self, effects) -> None:
+        """The Inspector's half, for exactly one selected unit; any other
+        count hides the line. Ignores both View toggles: it never parses.
+        The technology line (slice 3) follows it."""
+        self._show_tech_range_line()
+        entry = self._one_selected_entry()
+        if entry is None:
             self.units_panel.show_trigger_ranges("")
             return
-        entry = entries[0]
         unit_const = entry.unit.unit_const
         ringable = range_overlay.is_ring_building(unit_const)
         ranges: tuple = ()
@@ -240,6 +251,68 @@ class _ViewerFindMixin:
         self.units_panel.show_trigger_ranges(
             *trigger_range.describe(ranges, unresolved, state=state, ringable=ringable)
         )
+
+    # -- technology range line (GH #49 slice 3) -----------------------------
+
+    def _tech_trigger_overrides(self, player: int):
+        """(`player`'s trigger enables and researches, file_overrides()' trigger
+        half, None) once the triggers are parsed, else (NO_OVERRIDES,
+        trigger_range.UNREAD or UNREADABLE): never forces the parse. Cached per
+        player behind (_trigger_gen, the manager), since a first parse does not bump _trigger_gen."""
+        scenario = self.scenario
+        version = scenario.vocabulary_version
+        if scenario.trigger_read_supported is False or not (
+            version and library_compat.vocabulary_is_available(version)
+        ):
+            return civ_availability.NO_OVERRIDES, trigger_range.UNREADABLE
+        if scenario._trigger_manager is None:
+            return civ_availability.NO_OVERRIDES, trigger_range.UNREAD
+        manager = parse_triggers(scenario)
+        if manager is None:
+            return civ_availability.NO_OVERRIDES, trigger_range.UNREADABLE
+        key = (self._trigger_gen, id(manager))
+        if self._tech_range_cache is None or self._tech_range_cache[0] != key:
+            self._tech_range_cache = (key, {})
+        per_player = self._tech_range_cache[1]
+        if player not in per_player:
+            per_player[player] = civ_availability.file_overrides(manager, None, player)
+        return per_player[player], None
+
+    def _tech_range_inputs(self, player: int):
+        """(civ, start age, Disables techs) for `player`, as edited: the stored
+        values overlaid with the pending Players edits and the Disables list."""
+        scenario = self.scenario
+        pending = self._pending_player_values()
+        civ_value = pending.get("civilization", {}).get(player, civ_availability.player_civ_value(scenario, player))
+        civ = civ_art.civ_index(civ_value, game_dataset.file_game(scenario))
+        age = pending.get("starting_age", {}).get(player, civ_availability.player_start_age(scenario, player))
+        if isinstance(age, bool) or age not in civ_availability.AGE_NAMES:
+            age = None
+        model = self.option_edits
+        try:
+            if model is not None and model.disables_supported:
+                listed = model.current_value(disables_fields.disables_field_id("techs", player))
+            else:
+                listed = disables_fields.current_ids(scenario, "techs", player)
+        except (KeyError, ValueError):
+            listed = ()
+        return civ, age, frozenset((tech, TECH) for tech in listed)
+
+    def _show_tech_range_line(self) -> None:
+        """The technology line for one selected player-owned ringable building,
+        hidden otherwise. Ignores the View toggles, as the trigger line does."""
+        entry = self._one_selected_entry() if self.scenario is not None else None
+        unit_const = None if entry is None else entry.unit.unit_const
+        if unit_const is None or entry.player_id == GAIA_PLAYER_ID or not range_overlay.is_ring_building(unit_const):
+            self.units_panel.show_tech_ranges("")
+            return
+        civ, start_age, listed = self._tech_range_inputs(entry.player_id)
+        triggers, state = self._tech_trigger_overrides(entry.player_id)
+        overrides = civ_availability.Overrides(triggers.enabled, triggers.disabled, listed)
+        result = tech_range.tech_ranges(
+            unit_const, range_overlay.base_max_range(unit_const), civ=civ, overrides=overrides, start_age=start_age
+        )
+        self.units_panel.show_tech_ranges(*tech_range.describe(result, triggers=state))
 
     def _sync_trigger_ranges(self) -> None:
         """Push the effects to MapView, then the Inspector line for the viewer's own selection."""
@@ -477,7 +550,10 @@ class _ViewerFindMixin:
     def _find_delete_keys(self, keys) -> tuple[int, int, int]:
         if self._find_op_refused():
             return 0, 0, 0
-        return self._delete_units(self._find_entries(keys))
+        query = self._find_macro_query(keys)
+        result = self._delete_units(self._find_entries(keys))
+        self._find_macro_note(query, "delete", blocked=result[2] > 0)
+        return result
 
     def _find_unresolved(self, keys, entries) -> dict:
         found = {unit_pick.unit_key(e.player_id, e.unit) for e in entries}
@@ -497,14 +573,20 @@ class _ViewerFindMixin:
         """`follow_writes` are the chosen tiers of _find_follow_preview()'s plan."""
         if self._find_op_refused():
             return 0, dict.fromkeys(keys, "busy")
+        # Retargeting trigger effects is a trigger edit, which a macro does not record.
+        query = self._find_macro_query(keys) if not follow_writes else None
+        if follow_writes:
+            self._macro_begin()
         entries = self._find_entries(keys)
         trig_model = self.trigger_edits if follow_writes else None
         replaced, refused = self._replace_units(entries, new_const, follow_writes, trig_model)
+        self._find_macro_note(query, "replace", blocked=bool(refused), replace_id=new_const)
         return replaced, {**self._find_unresolved(keys, entries), **refused}
 
     def _find_reassign_keys(self, keys, new_player: int) -> dict:
         if self._find_op_refused():
             return {}
+        query = self._find_macro_query(keys)
         remapped: dict = {}
         entries = self._find_entries(keys)
         changed, carried, refused, gaia_only, held = self._reassign_units(
@@ -518,6 +600,7 @@ class _ViewerFindMixin:
             status += f"; {refused} refused (garrisoned in a host not being reassigned)"
         status += _gaia_only_refused_note(gaia_only, held)
         self._log_status(status)
+        self._find_macro_note(query, "owner", blocked=refused + gaia_only + held > 0, owner=new_player)
         return remapped
 
     def _close_analysis_dialog(self) -> None:
@@ -554,8 +637,10 @@ class _ViewerFindMixin:
             return
         tile = finding.tile
         if finding.unit_key is None and finding.trigger_index is not None:
-            kind, entry_index = finding.trigger_entry or ("", -1)
-            self._reveal_trigger_entry(finding.trigger_index, kind, entry_index)
+            target = self._finding_trigger_target(finding)
+            if target is None:
+                return
+            self._reveal_trigger_entry(*target)
         if finding.unit_key is not None:
             # The pick index, and so selection, only exists in Units mode.
             self.mode_combo.setCurrentText("Units")
@@ -574,6 +659,40 @@ class _ViewerFindMixin:
         x = max(0, min(mm.map_width - 1, tile[0]))
         y = max(0, min(mm.map_height - 1, tile[1]))
         self.map_view.center_on_tile(x, y)
+
+    def _finding_trigger_target(self, finding: map_analysis.Finding) -> tuple[int, str, int] | None:
+        """(list index, entry kind, entry index) to reveal for a trigger finding,
+        followed by object identity through edits made since the run (TASK-719).
+        None, with a logged note, when its trigger has left the list; a moved
+        or removed entry reveals the trigger alone, never another entry."""
+        kind, entry_index = finding.trigger_entry or ("", -1)
+        trigger = finding.trigger_ref
+        manager = parse_triggers(self.scenario) if trigger is not None else None
+        if manager is None:
+            return finding.trigger_index, kind, entry_index
+        triggers = manager.triggers
+        index = finding.trigger_index
+        if not (0 <= index < len(triggers) and triggers[index] is trigger):
+            index = next((i for i, each in enumerate(triggers) if each is trigger), None)
+        if index is None:
+            self._log_status(
+                f'Map Analysis: trigger "{trigger.name}" is no longer in the trigger list; '
+                "Refresh the analysis to update its findings"
+            )
+            return None
+        entry = finding.entry_ref
+        if entry is None:
+            return index, kind, entry_index
+        entries = list(getattr(trigger, "conditions" if kind == "condition" else "effects", None) or ())
+        if not (0 <= entry_index < len(entries) and entries[entry_index] is entry):
+            entry_index = next((i for i, each in enumerate(entries) if each is entry), -1)
+        if entry_index < 0:
+            self._log_status(
+                f'Map Analysis: this {kind} has changed in trigger "{trigger.name}" since the analysis ran, '
+                "so only the trigger is selected; Refresh the analysis to update its findings"
+            )
+            return index, "", -1
+        return index, kind, entry_index
 
     def on_ruler_measured(self, measurement) -> None:
         """MapView's completed-measurement callback. Logs the same string the

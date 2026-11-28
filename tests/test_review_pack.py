@@ -242,6 +242,16 @@ def test_instruction_box_text_leaks_nothing_and_lands_in_a_neutral_directory() -
     assert set(gen.REACH) == set(gen.INJECTS), "every inject registers its reach"
 
 
+def test_gbg_objects_text_leaks_nothing_and_lands_in_a_neutral_directory() -> None:
+    """Spec only: its renders need the subscribed Galactic Battlegrounds mods, so --check stays local."""
+    gen = conftest.load_verify_module("gen_gbg_shell_review_pack")
+    spec = gen._spec()
+    rp.validate_spec(spec)
+    assert rp.leaks(spec, (*rp.LEAK_WORDS, "shell", "layer", "ring", "shadow")) == []
+    assert not {"shell", "gbg"} & set(gen.PACK_ID.lower().split("_")), "REVIEW.md prints this directory"
+    assert set(gen.EXPECTED_REACH) == set(gen.INJECTS), "every inject registers its reach"
+
+
 # ------------------------------------------------------------ framing rules
 
 

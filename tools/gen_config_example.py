@@ -409,7 +409,7 @@ range_rings_triggers: true
 
 # Each ring in its owner's player colour, View > Range Rings > Colour by
 # Owner. Applies to every ring layer. GAIA keeps the overlay_colors
-# range_ring colour. Default: false.
+# range_ring and range_aura colours. Default: false.
 range_rings_by_owner: false
 
 # A circle around every building that has a range, selected or not, in every
@@ -426,6 +426,15 @@ range_rings_selected_revealers: false
 # sight), in every mode, View > Range Rings > All Map Revealers. Hidden while
 # Show Invisible Objects is off. Default: false.
 range_rings_revealers: false
+
+# An outline around each selected hero or other aura unit showing the area its
+# aura reaches, View > Range Rings > Selected Auras. Only the auras the game
+# shows; no technology or trigger effects. Default: false.
+range_rings_selected_auras: false
+
+# An outline around every placed aura unit, selected or not, in every mode,
+# View > Range Rings > All Auras. Default: false.
+range_rings_auras: false
 
 # A camera glyph on each player's stored starting view tile, View > Player
 # Cameras. Default: false.

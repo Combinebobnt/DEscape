@@ -43,10 +43,13 @@ def _set_left(window, px: int) -> None:
     assert panel_width(window) == px, "the pane setup did not take"
 
 
-def _enter(window, mode: str, *, from_px: int, from_mode: str = "View") -> int:
-    """From `from_mode` with the left pane at `from_px`, switch to `mode`; returns the pane width after."""
+def _enter(window, mode: str, *, from_px: int, from_mode: str | None = None) -> int:
+    """From `from_mode` with the left pane at `from_px`, switch to `mode`; returns the pane width after.
+    The default is a mode with the plain floor, so a narrow `from_px` takes (View has one, TASK-597)."""
     from PyQt5.QtWidgets import QApplication
 
+    if from_mode is None:
+        from_mode = "Map Options" if mode == _PLAIN_FLOOR_MODE else _PLAIN_FLOOR_MODE
     assert from_mode != mode
     window.mode_combo.setCurrentText(from_mode)
     _set_left(window, from_px)
@@ -148,7 +151,7 @@ def test_the_view_stats_value_column_shows_in_full_at_the_floor() -> None:
 
     window = _blank_window()
     try:
-        assert _enter(window, "View", from_px=_NARROW_PX, from_mode=_PLAIN_FLOOR_MODE) == window.INFO_PAGE_MIN_USEFUL_WIDTH
+        assert _enter(window, "View", from_px=_NARROW_PX, from_mode=_PLAIN_FLOOR_MODE) == window._info_drag_floor()
         combo = window.stats_player_combo
         combo.setCurrentIndex(combo.findData(1))
         QApplication.processEvents()
@@ -197,7 +200,7 @@ def test_the_view_table_fits_the_floor_with_note_hidden_and_full_labels_in_toolt
     """
     window = _blank_window()
     try:
-        assert _enter(window, "View", from_px=_NARROW_PX, from_mode=_PLAIN_FLOOR_MODE) == window.INFO_PAGE_MIN_USEFUL_WIDTH
+        assert _enter(window, "View", from_px=_NARROW_PX, from_mode=_PLAIN_FLOOR_MODE) == window._info_drag_floor()
         _show_view_player(window, player_id)
         tree = window.info_tree
         assert (report := settled_horizontal_scroll(tree)) is None, report
@@ -445,10 +448,164 @@ def test_terrain_mode_cannot_be_dragged_below_its_names_and_controls() -> None:
     try:
         floor = check_terrain_fits_its_drag_floor(window)
         assert floor < window.terrain_panel.MIN_USEFUL_WIDTH, "the drag floor should stay below Terrain's entry widen"
-        window.mode_combo.setCurrentText("View")
+        window.mode_combo.setCurrentText(_PLAIN_FLOOR_MODE)
         QApplication.processEvents()
         set_panel_width(window, settings.MIN_SPLIT_PANE)
         QApplication.processEvents()
         assert panel_width(window) == settings.MIN_SPLIT_PANE
+    finally:
+        conftest.close_window(window)
+
+
+def _test_map_window():
+    window = conftest.shown_window(1500, 900)
+    window.load_scenario(conftest.TEST_MAP_PATH)
+    assert window.scenario is not None
+    return window
+
+
+def check_view_fits_its_drag_floor(window) -> int:
+    """View mode with the pane dragged as narrow as the splitter allows and every group expanded.
+    Pass conditions:
+    - the pane stops above MIN_SPLIT_PANE;
+    - nothing scrolls sideways, and every three-column row's Stat cell is at least its own size
+      hint, so no label elides;
+    - every spanned free-text row's tooltip is its full text.
+    Returns the narrowest pane width."""
+    from PyQt5.QtWidgets import QApplication
+
+    from descape import settings
+
+    window.mode_combo.setCurrentText("View")
+    QApplication.processEvents()
+    _expand_all(window.info_tree)
+    set_panel_width(window, settings.MIN_SPLIT_PANE)
+    QApplication.processEvents()
+    pane = panel_width(window)
+    assert pane > settings.MIN_SPLIT_PANE, "View has no drag floor"
+    _assert_view_labels_full(window.info_tree)
+    return pane
+
+
+def _expand_all(tree) -> None:
+    """expandAll() emits no expanded() signals, so refit as a user's clicks on the arrows would."""
+    tree.expandAll()
+    tree.fit_columns()
+
+
+def _assert_view_labels_full(tree) -> None:
+    """No sideways scroll, every three-column row's Stat cell at its size hint, spanned rows' tooltips whole."""
+    assert (report := settled_horizontal_scroll(tree)) is None, report
+    for item in _stat_rows(tree):
+        index = tree.indexFromItem(item, 0)
+        need = tree.sizeHintForIndex(index).width()
+        assert tree.visualRect(index).width() >= need, (item.text(0), tree.visualRect(index).width(), need)
+    for item in _spanned_text_rows(tree):
+        assert item.toolTip(0) == item.text(0), item.text(0)
+
+
+def _spanned_text_rows(tree) -> list:
+    """The spanned free-text rows ("File: ...", "XS script file: ..."): not section headers or the combo's row."""
+    from PyQt5.QtWidgets import QTreeWidgetItemIterator
+
+    rows = []
+    iterator = QTreeWidgetItemIterator(tree)
+    while iterator.value() is not None:
+        item = iterator.value()
+        if item.parent() is not None and item.isFirstColumnSpanned() and tree.itemWidget(item, 0) is None:
+            rows.append(item)
+        iterator += 1
+    return rows
+
+
+@pytest.mark.test_map
+@pytest.mark.font_sensitive
+def test_view_mode_cannot_be_dragged_below_its_stat_labels() -> None:
+    """GH #142 follow-up (TASK-597), on the test map: check_view_fits_its_drag_floor's
+    conditions, for Player 1 and for GAIA; leaving View for a plain-floor mode gives the pane back MIN_SPLIT_PANE."""
+    from PyQt5.QtWidgets import QApplication
+
+    from descape import settings
+
+    window = _test_map_window()
+    try:
+        floor = check_view_fits_its_drag_floor(window)
+        assert floor == window._info_drag_floor()
+        _show_view_player(window, 0)
+        _expand_all(window.info_tree)
+        set_panel_width(window, settings.MIN_SPLIT_PANE)
+        QApplication.processEvents()
+        assert panel_width(window) == window._info_drag_floor()
+        _assert_view_labels_full(window.info_tree)
+        window.mode_combo.setCurrentText(_PLAIN_FLOOR_MODE)
+        QApplication.processEvents()
+        set_panel_width(window, settings.MIN_SPLIT_PANE)
+        QApplication.processEvents()
+        assert panel_width(window) == settings.MIN_SPLIT_PANE
+    finally:
+        conftest.close_window(window)
+
+
+@pytest.mark.test_map
+def test_a_floating_view_panel_keeps_its_drag_floor() -> None:
+    """TASK-597, floating: the panel's own window resized to MIN_SPLIT_PANE keeps the pane at
+    least the floor, with every Stat label in full."""
+    from PyQt5.QtWidgets import QApplication
+
+    from descape import settings
+
+    window = _test_map_window()
+    try:
+        window.mode_combo.setCurrentText("View")
+        window.panel_dock.setFloating(True)
+        _expand_all(window.info_tree)
+        QApplication.processEvents()
+        window.panel_dock.resize(settings.MIN_SPLIT_PANE, 500)
+        QApplication.processEvents()
+        assert panel_width(window) >= window._info_drag_floor() > settings.MIN_SPLIT_PANE
+        _assert_view_labels_full(window.info_tree)
+    finally:
+        conftest.close_window(window)
+
+
+def test_a_stat_label_wider_than_the_cap_elides_at_the_cap() -> None:
+    """TASK-597: a 120-character Stat label caps the floor at INFO_DRAG_FLOOR_CAP; the label
+    elides at that floor and its tooltip still holds it in full."""
+    from PyQt5.QtWidgets import QApplication
+
+    from descape import settings
+    from descape.viewer_info import _add_info_row
+
+    window = _blank_window()
+    try:
+        window.mode_combo.setCurrentText("View")
+        label = "W" * 120
+        item = _add_info_row(window._info_sections["Technical"], label, "1", "")
+        window._apply_left_pane_floor()
+        set_panel_width(window, settings.MIN_SPLIT_PANE)
+        QApplication.processEvents()
+        assert window._info_drag_floor() == window.INFO_DRAG_FLOOR_CAP
+        assert panel_width(window) == window.INFO_DRAG_FLOOR_CAP
+        tree = window.info_tree
+        index = tree.indexFromItem(item, 0)
+        assert tree.visualRect(index).width() < tree.sizeHintForIndex(index).width()
+        assert item.toolTip(0) == label
+    finally:
+        conftest.close_window(window)
+
+
+def test_picking_a_stats_player_in_view_reapplies_the_floor(monkeypatch) -> None:
+    """TASK-597: a Player pick re-measures View's floor (GAIA's resource totals can widen Value);
+    the same pick in another mode does not."""
+    window = _blank_window()
+    try:
+        calls = []
+        monkeypatch.setattr(window, "_apply_left_pane_floor", lambda: calls.append(window.mode))
+        window.mode = "view"
+        _show_view_player(window, 0)
+        assert calls == ["view"]
+        window.mode = "players"
+        _show_view_player(window, 1)
+        assert calls == ["view"]
     finally:
         conftest.close_window(window)

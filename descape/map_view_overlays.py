@@ -87,6 +87,7 @@ class _MapViewOverlaysMixin:
         # transform would thin a real-width line unevenly around the ellipse.
         self._range_ring_pen = _pen("range_ring", 0)
         self._range_ring_trigger_pen = _pen("range_ring", 0, dash=self.RANGE_RING_TRIGGER_DASH)
+        self._aura_ring_pen = _pen("range_aura", 0)
         # Keyed on "full strength": True for the emphasised entry, False for its siblings.
         self._trigger_outline_pens = {}
         self._trigger_run_pens = {}
@@ -175,6 +176,9 @@ class _MapViewOverlaysMixin:
         if None in self._ring_layer_items:
             # The layer may hold only owner groups, hence the membership test.
             self._ring_layer_items[None].setPen(self._range_ring_pen)
+        for items in (self._aura_ring_items, self._aura_layer_items):
+            if None in items:
+                items[None].setPen(self._aura_ring_pen)
         if self._mirror_overlay_outline_item is not None:
             self._mirror_overlay_outline_item.setPen(self._mirror_overlay_outline_pen)
             self._mirror_overlay_fill_item.setBrush(QBrush(self._mirror_overlay_fill_color))

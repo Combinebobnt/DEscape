@@ -141,7 +141,7 @@ class _ViewerHistoryMixin:
         if box is not None:
             box.undo()
             return
-        if self.scenario is None:
+        if self.scenario is None or self._replaying:
             return
         self._move_history(self.edit_history.peek_undo(), self.edit_history.undo, "Undo")
 
@@ -150,7 +150,7 @@ class _ViewerHistoryMixin:
         if box is not None:
             box.redo()
             return
-        if self.scenario is None:
+        if self.scenario is None or self._replaying:
             return
         self._move_history(self.edit_history.peek_redo(), self.edit_history.redo, "Redo")
 
@@ -589,6 +589,8 @@ class _ViewerHistoryMixin:
             self._regate_swap()
             self._update_technical_info()
             self._refresh_colour_mood_preview()
+            # A civ, start age or Disables change moves the Inspector's technology range line (GH #49 slice 3).
+            self._show_tech_range_line()
         elif "trigger" in kinds:
             self._update_player_stats()
         if "messages" in kinds:

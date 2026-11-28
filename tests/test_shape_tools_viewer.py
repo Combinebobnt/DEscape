@@ -351,6 +351,24 @@ def test_shift_squares_a_rectangle_toward_the_drag() -> None:
         _close(window)
 
 
+def test_a_macro_records_a_shift_drag_by_its_raw_span() -> None:
+    """A recorded Shift-drag stores the raw directed span, not the snapped one:
+    (3, 50) -> (0, 60) snaps to an end at x = -7, off the map (GH #321)."""
+    from PyQt5.QtCore import Qt
+
+    window = _shape_window("draw_line")
+    try:
+        raw = (3, 50, 0, 60)
+        assert shape_tools.snapped_span("line", raw, True)[2] < 0
+        window.start_macro_recording()
+        _drag(window.map_view, raw[:2], raw[2:], modifiers=Qt.ShiftModifier)
+        recording = window.stop_macro_recording()
+        assert [(tuple(s.data["span"]), tuple(s.data["mods"])) for s in recording.steps] == [(raw, ("shift",))]
+        assert _painted(window)
+    finally:
+        _close(window)
+
+
 def test_shift_pressed_mid_drag_updates_the_preview_without_a_move() -> None:
     """Stage 5's whole point: mouseMoveEvent already carries modifiers, so
     Shift-then-move works for free -- pressing Shift and holding still is

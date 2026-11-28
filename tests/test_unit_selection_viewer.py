@@ -2039,15 +2039,17 @@ def test_range_rings_is_a_submenu_of_three_layers_and_colour_by_owner() -> None:
         view_menu = next(a.menu() for a in window.menuBar().actions() if a.text() == "&View")
         range_menu = next(a.menu() for a in view_menu.actions() if a.text() == "&Range Rings")
         actions = range_menu.actions()
-        assert actions[:5] == [
+        assert actions[:7] == [
             window.range_rings_action,
             window.range_rings_triggers_action,
             window.range_rings_buildings_action,
             window.range_rings_selected_revealers_action,
             window.range_rings_revealers_action,
+            window.range_rings_selected_auras_action,
+            window.range_rings_auras_action,
         ]
-        assert actions[5].isSeparator()
-        assert actions[6:] == [window.range_rings_by_owner_action]
+        assert actions[7].isSeparator()
+        assert actions[8:] == [window.range_rings_by_owner_action]
         assert window.range_rings_revealers_action.text() == "All Map &Revealers"
         view_actions = view_menu.actions()
         position = {a: i for i, a in enumerate(view_actions)}
@@ -2248,6 +2250,8 @@ def test_ring_layer_toggles_are_rebindable() -> None:
     assert ("view_range_rings_revealers", "Range Rings: All Map Revealers", "") in settings.REBINDABLE_ACTIONS
     row = ("view_range_rings_selected_revealers", "Range Rings: Selected Map Revealers", "")
     assert row in settings.REBINDABLE_ACTIONS
+    assert ("view_range_rings_selected_auras", "Range Rings: Selected Auras", "") in settings.REBINDABLE_ACTIONS
+    assert ("view_range_rings_auras", "Range Rings: All Auras", "") in settings.REBINDABLE_ACTIONS
 
 
 def test_map_revealers_ring_outside_units_mode_at_their_line_of_sight() -> None:

@@ -97,6 +97,7 @@ from __future__ import annotations
 import math
 import struct
 from collections.abc import Callable
+from dataclasses import replace
 from functools import partial
 
 import numpy as np
@@ -910,7 +911,37 @@ def analyze(
     checks["trigger_players"] = partial(check_trigger_players, defined_players=defined_players)
     for name in ("unknown_objects", "unknown_terrains", "garrison_fit"):
         checks[name] = partial(checks[name], foreign_data=foreign_data)
-    return AnalysisReport(tuple(check(loaded) for check in checks.values()))
+    return _with_trigger_refs(AnalysisReport(tuple(check(loaded) for check in checks.values())), loaded)
+
+
+def _with_trigger_refs(report: AnalysisReport, loaded: LoadedScenario) -> AnalysisReport:
+    """Each trigger finding with the trigger and entry objects its indices
+    name now, so the viewer can tell when a later edit moved or removed them
+    (TASK-719). parse_triggers() is memoized: these are the live objects the
+    trigger edit model edits, and an undo restores a trigger into the same
+    object."""
+    if not any(f.trigger_index is not None for result in report.results for f in result.findings):
+        return report
+    manager = parse_triggers(loaded)
+    if manager is None:
+        return report
+    triggers = manager.triggers
+
+    def attach(finding: Finding) -> Finding:
+        index = finding.trigger_index
+        if index is None or not 0 <= index < len(triggers):
+            return finding
+        trigger = triggers[index]
+        entry = None
+        if finding.trigger_entry is not None:
+            kind, position = finding.trigger_entry
+            entries = _read(trigger, "conditions" if kind == "condition" else "effects") or ()
+            entry = entries[position] if 0 <= position < len(entries) else None
+        return replace(finding, trigger_ref=trigger, entry_ref=entry)
+
+    return AnalysisReport(
+        tuple(replace(result, findings=tuple(attach(f) for f in result.findings)) for result in report.results)
+    )
 
 
 # -- map markers ----------------------------------------------------------------

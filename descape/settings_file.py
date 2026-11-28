@@ -127,6 +127,8 @@ PORTABLE_KEYS: dict[str, tuple[str, str]] = {
     "range_rings_revealers": (_VIEW, "Range Rings > All Map Revealers"),
     "range_rings_buildings": (_VIEW, "Range Rings > All Buildings"),
     "range_rings_selected_revealers": (_VIEW, "Range Rings > Selected Map Revealers"),
+    "range_rings_selected_auras": (_VIEW, "Range Rings > Selected Auras"),
+    "range_rings_auras": (_VIEW, "Range Rings > All Auras"),
     "range_rings_triggers": (_VIEW, "Range Rings > Trigger Changes"),
     "camera_markers": (_VIEW, "Show Player Cameras"),
     "trigger_overlay": (_VIEW, "Show Trigger Overlay"),

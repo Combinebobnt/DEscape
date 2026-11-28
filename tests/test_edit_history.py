@@ -1174,3 +1174,100 @@ def test_a_held_content_key_does_not_pin_an_evicted_record() -> None:
     gc.collect()
     assert ref() is None, "the held content_key kept the evicted record alive"
     assert hist.content_key != held
+
+
+# -- macro replay: top_serial, fold_since(), position_of() -------------------
+
+
+def _paint_n(hist, tiles, count, start=1):
+    for k in range(count):
+        hist.apply(f"paint {k}", tiles, _paint(tiles, k % len(tiles), start + k))
+
+
+def test_fold_since_makes_the_pushes_after_the_mark_one_undo_step() -> None:
+    hist = EditHistory()
+    tiles = [FakeTile() for _ in range(3)]
+    _paint_n(hist, tiles, 1)
+    mark = hist.top_serial
+    assert not hist.fold_since(mark, "Macro")
+    _paint_n(hist, tiles, 3, start=10)
+    assert hist.fold_since(mark, "Macro")
+    assert [r.label for r in hist.records] == ["paint 0", "Macro"]
+    assert hist.cursor == 2 and len(hist.records[-1].children) == 3
+    hist.undo(tiles)
+    assert [t.terrain_id for t in tiles] == [1, 0, 0]
+
+
+def test_fold_since_flattens_composites_and_keeps_a_finished_fold() -> None:
+    hist = EditHistory()
+    tiles = [FakeTile(), FakeTile()]
+    mark = hist.top_serial
+    hist.begin_stroke(tiles)
+    tiles[0].terrain_id = 1
+    inner = hist.build_stroke_record("a", tiles)
+    hist.push_composite_record(CompositeDiffRecord("pair", [CompositeDiffRecord("deep", [inner])]))
+    assert hist.fold_since(mark, "Macro")
+    folded = hist.records[-1]
+    assert folded.children == [inner]
+    serial = hist.top_serial
+    assert hist.fold_since(mark, "Macro") and hist.top_serial == serial
+
+
+def test_folding_after_every_step_keeps_older_history_under_a_small_cap() -> None:
+    # A step's push sits beside the macro's entry until its fold: two slots above the mark, never more.
+    hist = EditHistory(max_records=4)
+    tiles = [FakeTile() for _ in range(6)]
+    _paint_n(hist, tiles, 2)
+    mark = hist.top_serial
+    for k in range(5):
+        hist.apply(f"step {k}", tiles, _paint(tiles, k, 20 + k))
+        assert hist.fold_since(mark, "Macro")
+    assert [r.label for r in hist.records] == ["paint 0", "paint 1", "Macro"]
+    hist.undo(tiles)
+    assert [t.terrain_id for t in tiles] == [1, 2, 0, 0, 0, 0]
+
+
+def test_fold_since_keeps_a_save_below_the_mark_and_refuses_one_inside() -> None:
+    hist = EditHistory()
+    tiles = [FakeTile(), FakeTile()]
+    _paint_n(hist, tiles, 1)
+    hist.mark_saved()
+    mark = hist.top_serial
+    _paint_n(hist, tiles, 2, start=5)
+    assert hist.fold_since(mark, "Macro")
+    assert hist.saved_at_cursor == 1 and hist.is_dirty
+    hist.undo(tiles)
+    assert not hist.is_dirty
+    hist.redo(tiles)
+    _paint_n(hist, tiles, 1, start=9)
+    hist.mark_saved()
+    with pytest.raises(RuntimeError):
+        hist.fold_since(mark, "Macro")
+
+
+def test_fold_since_refuses_records_ahead_of_the_cursor() -> None:
+    hist = EditHistory()
+    tiles = [FakeTile()]
+    mark = hist.top_serial
+    _paint_n(hist, tiles, 2)
+    hist.undo(tiles)
+    with pytest.raises(RuntimeError):
+        hist.fold_since(mark, "Macro")
+
+
+def test_position_of_names_applied_undone_and_gone_states() -> None:
+    hist = EditHistory(max_records=2)
+    tiles = [FakeTile()]
+    origin = hist.top_serial
+    assert hist.position_of(origin) == 0
+    _paint_n(hist, tiles, 1)
+    first = hist.top_serial
+    _paint_n(hist, tiles, 1, start=4)
+    second = hist.top_serial
+    assert (hist.position_of(first), hist.position_of(second)) == (1, 2)
+    hist.undo(tiles)
+    assert hist.position_of(second) == 2 > hist.cursor
+    _paint_n(hist, tiles, 1, start=7)
+    assert hist.position_of(second) is None  # truncated
+    _paint_n(hist, tiles, 1, start=8)
+    assert hist.position_of(first) is None  # evicted by the cap

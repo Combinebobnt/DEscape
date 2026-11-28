@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """
 Regenerates descape/unit_stats.json: per-unit_const base in-game stats (hit
-points, attack, melee armour, pierce armour, range) plus a separate line of
-sight map (GH #153's map revealer rings), extracted from the
+points, attack, melee armour, pierce armour, range) plus separate line of
+sight (GH #153's map revealer rings) and aura (GH #39) maps, extracted from the
 game's own unit table via genieutils-py -- not game asset content itself,
 same reasoning as terrain_texture_map.json / tree_unit_ids.json /
 unit_render_data.json.
@@ -54,6 +54,30 @@ sentinel a reader could mistake for real data:
 - JSON keys use genieutils' own British spelling (`melee_armour`,
   `pierce_armour`) so a misread field is visible at a glance.
 
+**Auras (GH #39 part 2)** go in a third top-level map, `"auras"`, const ->
+sorted distinct `[range, "circle"|"square"]` pairs, outside `"stats"` for the
+reason `line_of_sight` is. An aura is a `bird.tasks` entry with
+`action_type == 155`: `work_range` is its radius in tiles, `work_value_1` the
+amount, `search_wait_time` the attribute, `class_id`/`unit_id` the targets.
+Its `combat_level_flag` is a bit field, a signed byte in genieutils (so masked
+with `& 0xFF`): 1 multiply instead of add, 2 circular (else rectangular),
+4 visible, 8 active ability (fires only on the unit's charge), 32 translucent,
+128 hide the powerup icon (official Update 128442 notes, the Genie Editor wiki
+and AoE2ScenarioParser's `combat_ability.py`, 2026-10-28). The unit's Combat
+Ability (`type_50.break_off_combat`, attribute 63) gates the task: 32 enables
+the aura and 64 turns it on the holder itself.
+
+The rule is the game's own display: Combat Ability `& 32` and not `& 64`, and
+a task with bit 4 set and bit 8 clear, range `> 0`. On build 26249352 that
+admits 39 consts (26 heroes, plus Strategos, Caravanserai, Fortified Outpost,
+Leviathan and others) out of 100 carrying a type-155 task. Dropped on purpose:
+active-only auras (Zhang Fei 2038), enabled but never visible ones (Tamar
+1822, Centurion 1790), visible ones whose Combat Ability lacks 32 (Richard the
+Lionheart 160 and 14 more classic heroes, off until a trigger enables them)
+and the inverted self-buffs. No technology, trigger or XS effect is applied.
+Every civ matches `civs[0]` on these tasks and bits. A `.dat` with no type-155
+tasks (a data mod, an older game) yields an empty map, never an error.
+
 Needs genieutils-py (`pip install -r requirements-dev.txt`) and a real AoE2DE
 install -- neither of which this repo depends on for normal use, only for
 regenerating this file if the game updates its unit table.
@@ -69,6 +93,30 @@ import json
 from pathlib import Path
 
 import _game_root
+
+_AURA_ACTION = 155
+_ABILITY_AURA, _ABILITY_SELF = 32, 64
+_FLAG_CIRCLE, _FLAG_VISIBLE, _FLAG_ACTIVE = 2, 4, 8
+
+
+def _aura_shapes(unit) -> list[list]:
+    """The unit's game-visible passive aura outlines, per the docstring's rule."""
+    type_50 = getattr(unit, "type_50", None)
+    bird = getattr(unit, "bird", None)
+    if type_50 is None or bird is None:
+        return []
+    ability = getattr(type_50, "break_off_combat", 0) & 0xFF
+    if not ability & _ABILITY_AURA or ability & _ABILITY_SELF:
+        return []
+    found = set()
+    for task in getattr(bird, "tasks", None) or ():
+        if getattr(task, "action_type", None) != _AURA_ACTION:
+            continue
+        flag = getattr(task, "combat_level_flag", 0) & 0xFF
+        if not flag & _FLAG_VISIBLE or flag & _FLAG_ACTIVE or task.work_range <= 0:
+            continue
+        found.add((float(task.work_range), "circle" if flag & _FLAG_CIRCLE else "square"))
+    return [list(pair) for pair in sorted(found)]
 
 
 def main() -> None:
@@ -97,9 +145,13 @@ def main() -> None:
 
     stats: dict[str, dict[str, float]] = {}
     line_of_sight: dict[str, float] = {}
+    auras: dict[str, list[list]] = {}
     for unit_const, unit in enumerate(units):
         if unit is None:
             continue
+        shapes = _aura_shapes(unit)
+        if shapes:
+            auras[str(unit_const)] = shapes
         if unit.line_of_sight > 0:
             line_of_sight[str(unit_const)] = unit.line_of_sight
         entry: dict[str, float] = {}
@@ -123,12 +175,16 @@ def main() -> None:
                 "_comment": "unit_const -> base in-game stats -- see tools/gen_unit_stats.py",
                 "stats": dict(sorted(stats.items(), key=lambda kv: int(kv[0]))),
                 "line_of_sight": dict(sorted(line_of_sight.items(), key=lambda kv: int(kv[0]))),
+                "auras": dict(sorted(auras.items(), key=lambda kv: int(kv[0]))),
             },
             indent=2,
         )
         + "\n"
     )
-    print(f"Wrote {len(stats)} unit stat entries and {len(line_of_sight)} line of sight entries to {out_path}")
+    print(
+        f"Wrote {len(stats)} unit stat entries, {len(line_of_sight)} line of sight entries"
+        f" and {len(auras)} aura entries to {out_path}"
+    )
 
 
 if __name__ == "__main__":

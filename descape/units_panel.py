@@ -348,6 +348,7 @@ class UnitsPanel(QWidget):
         self._unchanged_applied: frozenset[int] = frozenset()
         # GH #32: the shown garrison's GAIA-only occupants, by reference_id (show_garrison()).
         self._garrison_gaia_only: frozenset[int] = frozenset()
+        self._garrison_host: int | None = None  # the shown block's host reference_id (TASK-710)
         self._pending_name: str | None = None
         # The placing civ the pending name was last given for; refresh_portrait_civs() renames on a change.
         self._placing_civ: int | None = None
@@ -502,6 +503,47 @@ class UnitsPanel(QWidget):
         if self._pending_object_const is None:
             return None
         return place_random.choices(self._pending_object_const)
+
+    def pending_pick(self) -> int | None:
+        """The pick as made: a const, a random pick's id (GH #164), or None. pick_object() takes it back."""
+        return self._pending_object_const
+
+    def clear_pick(self) -> None:
+        self.catalog_view.clear_current()
+        self._clear_pending()
+
+    def pick_state(self) -> tuple:
+        """The pick with what pick_object() changes around it: the catalog's view, the
+        unchanged object kept listed, whether the pick holds the inspector's slot, and a random pick's roll."""
+        return (self._pending_object_const, self._keep_shown, self._pick_in_slot, self.catalog_view.view_state(), self._rolled_const)
+
+    def restore_pick_state(self, state: tuple) -> None:
+        """Puts pick_state() back, after Owner (whose filter can drop a pick). The view's signals are
+        blocked meanwhile: a row its restore makes current is not a pick."""
+        pick, keep_shown, in_slot, view_state, rolled = state
+        view = self.catalog_view
+        view.blockSignals(True)
+        try:
+            view.restore_view_state(view_state)
+        finally:
+            view.blockSignals(False)
+        if pick is None:
+            if self._pending_object_const is not None:
+                view.clear_current()
+                self._clear_pending()
+        elif pick != self._pending_object_const:
+            self._set_pending_object(pick)
+        if pick is not None and rolled != self._rolled_const:
+            # A run's placements re-roll a random pick: the ghost shows the user's roll again.
+            self._rolled_const = rolled
+            self._on_pending_changed()
+        if keep_shown != self._keep_shown:
+            self._keep_shown = keep_shown
+            self.refresh_owner_filter()
+        view.highlight(pick)
+        if in_slot != self._pick_in_slot:
+            self._pick_in_slot = in_slot
+            self._apply_slot()
 
     def selected_object_label(self) -> str | None:
         """The pending pick's name as "Placing:" shows it, or None with nothing picked."""
@@ -704,13 +746,14 @@ class UnitsPanel(QWidget):
         self.unit_field_labels["unit_const"] = self.selection_card.const_label
         self.unit_field_captions["unit_const"] = self.selection_card.const_caption
         selection_layout.addWidget(self.selection_card)
-        # GH #49 slice 2: what the triggers set a selected building's range to,
-        # filled by the viewer (show_trigger_ranges), hidden otherwise.
-        self.trigger_range_label = QLabel("")
-        self.trigger_range_label.setWordWrap(True)
-        self.trigger_range_label.setTextInteractionFlags(Qt.TextSelectableByMouse)
-        self.trigger_range_label.setVisible(False)
-        selection_layout.addWidget(self.trigger_range_label)
+        # GH #49 slices 2 and 3: what the triggers and the technologies set a selected building's
+        # range to, filled by the viewer (show_trigger_ranges, show_tech_ranges), hidden otherwise.
+        self.trigger_range_label, self.tech_range_label = QLabel(""), QLabel("")
+        for label in (self.trigger_range_label, self.tech_range_label):
+            label.setWordWrap(True)
+            label.setTextInteractionFlags(Qt.TextSelectableByMouse)
+            label.setVisible(False)
+            selection_layout.addWidget(label)
 
         self.unit_inspector_grid = QWidget()
         grid = QGridLayout(self.unit_inspector_grid)
@@ -1009,8 +1052,9 @@ class UnitsPanel(QWidget):
             self._leave_group_mode()
         finally:
             self._populating = False
-        # The viewer follows with show_trigger_ranges() for a building it has a line for.
+        # The viewer follows with show_trigger_ranges()/show_tech_ranges() for a building it has a line for.
         self.trigger_range_label.setVisible(False)
+        self.tech_range_label.setVisible(False)
         if entry is None:
             self._has_selection = False
             self._selection_count = 0
@@ -1022,9 +1066,10 @@ class UnitsPanel(QWidget):
             self._apply_slot()
             return
         unit = entry.unit
-        # The viewer follows a show_unit() with show_garrison() when the
-        # const is a host; anything else leaves the block hidden.
-        self.hide_garrison()
+        # The viewer's _apply_garrison_block() then shows or hides the block; the
+        # same host isn't hidden here, so it refreshes in place, focus kept (TASK-710).
+        if unit.reference_id != self._garrison_host:
+            self.hide_garrison()
         texts = {
             "rotation": f"{unit.rotation:g}",
             "reference_id": str(unit.reference_id),
@@ -1069,8 +1114,9 @@ class UnitsPanel(QWidget):
         # A garrison is per-host, so the block has nothing to say about a
         # 2+ selection (GH #42), like Reference ID and Garrisoned in.
         self.hide_garrison()
-        # The trigger range line is per unit too (GH #49 slice 2).
+        # The range lines are per unit too (GH #49 slices 2 and 3).
         self.trigger_range_label.setVisible(False)
+        self.tech_range_label.setVisible(False)
         units = [entry.unit for entry in entries]
         consts = {unit.unit_const for unit in units}
         common_const = next(iter(consts)) if len(consts) == 1 else None
@@ -1425,9 +1471,16 @@ class UnitsPanel(QWidget):
     def show_trigger_ranges(self, text: str, tooltip: str = "") -> None:
         """GH #49 slice 2's Inspector line (trigger_range.describe()), shown
         under the unit header; an empty `text` hides it."""
-        self.trigger_range_label.setText(text)
-        self.trigger_range_label.setToolTip(tooltip)
-        self.trigger_range_label.setVisible(bool(text))
+        self._show_range_line(self.trigger_range_label, text, tooltip)
+
+    def show_tech_ranges(self, text: str, tooltip: str = "") -> None:
+        """GH #49 slice 3's line (tech_range.describe()), under the trigger line."""
+        self._show_range_line(self.tech_range_label, text, tooltip)
+
+    def _show_range_line(self, label: QLabel, text: str, tooltip: str) -> None:
+        label.setText(text)
+        label.setToolTip(tooltip)
+        label.setVisible(bool(text))
         self._fit_inspector_height()
 
     def _fit_inspector_height(self) -> None:
@@ -1481,7 +1534,7 @@ class UnitsPanel(QWidget):
     # -- garrison block (GH #42) ---------------------------------------------
 
     def show_garrison(
-        self, rows, capacity: int, wrong_type: int = 0, can_paste: bool = False, cut=(), gaia_only=()
+        self, rows, capacity: int, wrong_type: int = 0, can_paste: bool = False, cut=(), gaia_only=(), host=None
     ) -> None:
         """The Garrison block for the one selected host.
 
@@ -1495,15 +1548,25 @@ class UnitsPanel(QWidget):
         `gaia_only` is the reference_ids of GAIA-only occupants (GH #32): a
         selection of only those greys out the Owner combo's player rows.
         Pick from map's checked state is not touched; see set_garrison_pick_armed().
+        `host` is the host's reference_id: the same host again keeps the
+        selected rows still listed (TASK-710). The caller re-reads its Edit actions.
         """
         rows = list(rows)
+        keep = set(self.garrison_selection()) if host is not None and host == self._garrison_host else set()
+        self._garrison_host = None if host == -1 else host
         self._garrison_gaia_only = frozenset(gaia_only)
         self.garrison_header.setText(f"<b>Garrison ({len(rows)} / {capacity})</b>")
-        self.garrison_tree.clear()
-        for label, owner, reference_id in rows:
-            item = QTreeWidgetItem([label, owner])
-            item.setData(0, Qt.UserRole, reference_id)
-            self.garrison_tree.addTopLevelItem(item)
+        # Signals held so the row buttons never pass through disabled, which would move focus.
+        self.garrison_tree.blockSignals(True)
+        try:
+            self.garrison_tree.clear()
+            for label, owner, reference_id in rows:
+                item = QTreeWidgetItem([label, owner])
+                item.setData(0, Qt.UserRole, reference_id)
+                self.garrison_tree.addTopLevelItem(item)
+                item.setSelected(reference_id in keep)
+        finally:
+            self.garrison_tree.blockSignals(False)
         self.set_garrison_cut(cut)
         notes = []
         if len(rows) > capacity:
@@ -1512,20 +1575,22 @@ class UnitsPanel(QWidget):
             notes.append(_GARRISON_WRONG_TYPE.format(count=wrong_type))
         self.garrison_note.setText(" ".join(notes))
         self.garrison_note.setVisible(bool(notes))
-        self.garrison_add_button.setEnabled(len(rows) < capacity)
+        self._set_block_widget_enabled(self.garrison_add_button, len(rows) < capacity)
         self.garrison_add_button.setToolTip(
             "" if len(rows) < capacity else f"Full: the game gives this one {capacity} places"
         )
         # An armed pick stays enabled so it can still be switched off.
-        self.garrison_pick_button.setEnabled(len(rows) < capacity or self.garrison_pick_button.isChecked())
-        self.garrison_paste_button.setEnabled(can_paste)
-        self._set_garrison_row_actions_enabled(False)
+        pick = self.garrison_pick_button
+        self._set_block_widget_enabled(pick, len(rows) < capacity or pick.isChecked())
+        self._set_block_widget_enabled(self.garrison_paste_button, can_paste)
+        self._garrison_selection_changed()
         for widget in (self.garrison_header, self.garrison_tree, self.garrison_buttons):
             widget.setVisible(True)
         self._fit_inspector_height()
 
     def hide_garrison(self) -> None:
         """Whenever the selection isn't a single unit that can hold one."""
+        self._garrison_host = None
         self.garrison_tree.clear()
         for widget in (self.garrison_header, self.garrison_tree, self.garrison_note, self.garrison_buttons):
             widget.setVisible(False)
@@ -1536,7 +1601,7 @@ class UnitsPanel(QWidget):
 
     def set_garrison_can_paste(self, can_paste: bool) -> None:
         """Paste's enablement alone, so a Copy or a Cut keeps its rows selected."""
-        self.garrison_paste_button.setEnabled(can_paste)
+        self._set_block_widget_enabled(self.garrison_paste_button, can_paste)
 
     def set_garrison_cut(self, reference_ids) -> None:
         """Draws the rows a pending Cut holds italic and dimmed, and every
@@ -1571,7 +1636,14 @@ class UnitsPanel(QWidget):
             self.garrison_delete_button,
             self.garrison_owner_combo,
         ):
-            widget.setEnabled(enabled)
+            self._set_block_widget_enabled(widget, enabled)
+
+    def _set_block_widget_enabled(self, widget, enabled: bool) -> None:
+        """TASK-710: a focused block widget being disabled hands focus to the
+        list first, so the keys keep reaching the Garrison block."""
+        if not enabled and widget.window().focusWidget() is widget:
+            self.garrison_tree.setFocus(Qt.OtherFocusReason)
+        widget.setEnabled(enabled)
 
     def _garrison_selection_changed(self) -> None:
         selected = self.garrison_selection()

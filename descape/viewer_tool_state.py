@@ -10,6 +10,7 @@ from descape import (
     brush,
     debug_log,
     legacy_write,
+    macro_menu,
     perf_trace,
     scenario_compat,
     scenario_convert,
@@ -307,6 +308,7 @@ class _ViewerToolStateMixin:
         launch_refusal = self._launch_refusal()
         self.launch_game_action.setEnabled(launch_refusal is None)
         self.launch_game_action.setToolTip(launch_refusal or viewer_game_launch.ACTION_TIP)
+        macro_menu.regate(self)
         self.resize_action.setEnabled(elevation_ok)  # square-only, see scenario_resize
         self.terrain_style_combo.setEnabled(has_map)
         for action in self.elevation_actions.values():
@@ -594,7 +596,8 @@ class _ViewerToolStateMixin:
             self.select_all_action.setToolTip("Select the whole map as a region")
             self.deselect_action.setToolTip("Clear the selected region")
             self.select_all_action.setEnabled(has_map)
-            self.deselect_action.setEnabled(has_map and self._region is not None)
+            # A recording may start with Deselect, so it stays on while one runs.
+            self.deselect_action.setEnabled(has_map and (self._region is not None or self._macro_recorder.is_recording))
         # A region enables it in any mode (Copy/Paste's reason above); so does a
         # unit selection where it is live, its bounding box the area (GH #196, TASK-359).
         scatter_ok = has_map and (self._region is not None or (self._selection_live() and bool(self._selection)))

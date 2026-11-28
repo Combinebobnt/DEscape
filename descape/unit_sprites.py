@@ -43,9 +43,12 @@ TEAM_COLORS below are the game's own, read from its
 resources/_common/palettes/spritecolors.json. The 256-entry playercolor_*.pal
 files are the legacy SLP path and must NOT be used for the tint: their entries
 128..255 are all black, while MAIN's luminance under the mask reaches 247, so
-indexing them by luminance paints most sprites black. (A mod's .smx stores a
-real playercolor index per pixel; smx_decoder turns that into MAIN's grey from
-playercolor_white.pal, and the tint above then applies unchanged.)
+indexing them by luminance paints most sprites black. A mod's .smx is the
+exception: it stores a real playercolor index per pixel, and the game's
+.smx shader reads that entry of the owner's playercolor_*.pal and nothing
+more. smx_decoder marks those pixels and _tinted() writes the owner's
+palette row (mod_graphics.player_rows()) there; without the palettes it
+falls back to a grey from playercolor_white.pal under the multiply above.
 """
 
 from __future__ import annotations
@@ -79,6 +82,7 @@ from descape import (
     mod_graphics,
     particle_art,
     perf_trace,
+    smx_decoder,
     terrain_palette,
     unit_kind,
     unit_rotation,
@@ -469,6 +473,8 @@ class _ByteLRU(OrderedDict):
         # unbounded number of them could accumulate.
         if isinstance(value, SpriteDraw):
             return value.rgba.nbytes
+        if isinstance(value, tuple) and value and isinstance(value[0], SpritePiece):
+            return sum(piece.draw.rgba.nbytes for piece in value)  # sprite_fade's cut pieces
         if isinstance(value, tuple):
             # A native entry: (main, playercolor or None, hotspot_x, hotspot_y).
             return value[0].nbytes + (0 if value[1] is None else value[1].nbytes)
@@ -754,7 +760,7 @@ def clear_caches(changed: frozenset[str] | None = None) -> None:
     editor_markers.clear_caches()
 
 
-_KEY_MARKERS = frozenset({"wall", "install", "mod", "deproject"})  # key-shape tags, never stems
+_KEY_MARKERS = frozenset({"wall", "install", "mod", "deproject", "alpha", "fade", "fade-pieces"})  # key tags, never stems
 
 
 def _drop_install_lacking_draws() -> None:
@@ -1699,7 +1705,8 @@ def _decode_mod_frame(file_name: str, frame_index: int, install_count: int):
     if fmt == "sld":
         return walked.decode_frame(mapped, data, kinds=kinds, window_to_main=True)
     return walked.decode_frame(
-        mapped, data, mod_graphics.palettes(), kinds=kinds, shades=mod_graphics.player_shades()
+        mapped, data, mod_graphics.palettes(), kinds=kinds, shades=mod_graphics.player_shades(),
+        rows=mod_graphics.player_rows(),
     )
 
 
@@ -2254,22 +2261,46 @@ def _cropped_to_ink(main: np.ndarray, playercolor: np.ndarray | None, hx: int, h
     return cropped_main, cropped_pc, hx - x0, hy - y0
 
 
-def _tinted(main: np.ndarray, playercolor: np.ndarray | None, team: tuple[int, int, int]):
+def _team_tint(slot: int) -> tuple[tuple[int, int, int], np.ndarray | None]:
+    """_tinted()'s (team, row) for a TEAM_COLORS slot."""
+    rows = mod_graphics.player_rows()
+    return TEAM_COLORS[slot], None if rows is None else rows[slot]
+
+
+_NO_ROW = np.zeros((0, 3), dtype=np.uint8)
+
+
+def _tinted(
+    main: np.ndarray, playercolor: np.ndarray | None, team: tuple[int, int, int], row: np.ndarray | None = None,
+):
     """main * team, applied through playercolor's coverage. See the module
-    docstring for why this is a multiply and not a palette lookup.
+    docstring for why this is a multiply and not a palette lookup. With the
+    team's (256, 3) palette `row`, a pixel a mod .smx marked
+    (smx_decoder.palette_marked()) then takes the row's colour at its index,
+    GAIA's included.
 
     Only covered pixels (alpha > 0 and a non-zero strength) run the float
     math. An uncovered pixel's result is exactly its own rgb (integers up to
     255 are exact in float32), so skipping it leaves the same bytes. Past the
-    early return the result is always a copy, even with nothing covered. The
+    early returns the result is always a copy, even with nothing covered. The
     native kernel's tint_rgba() is the same float32 math, op for op (GH #254:
     the box path tints at native size)."""
-    if playercolor is None or team == (255, 255, 255):
+    if playercolor is None:
         return main
+    if team == (255, 255, 255):
+        marked = None if row is None else smx_decoder.palette_marked(playercolor)
+        if marked is None or not marked.any():
+            return main
+        out = main.copy()
+        out[marked, :3] = row[playercolor[marked, 1]]
+        return out
     kernel = composite_backend.native
     if kernel is not None:
         out = np.array(main, order="C")
-        kernel.tint_rgba(out, np.ascontiguousarray(playercolor), *team)
+        kernel.tint_rgba(
+            out, np.ascontiguousarray(playercolor), *team,
+            _NO_ROW if row is None else np.ascontiguousarray(row, dtype=np.uint8),
+        )
         return out
     out = main.copy()
     covered = (playercolor[..., 3] > 0) & (playercolor[..., 0] > 0)
@@ -2277,6 +2308,8 @@ def _tinted(main: np.ndarray, playercolor: np.ndarray | None, team: tuple[int, i
     cov = (playercolor[covered, 0].astype(np.float32) / 255.0)[:, None]
     t = np.array(team, dtype=np.float32) / 255.0
     out[covered, :3] = np.clip(rgb * (1 - cov) + rgb * t * cov, 0, 255).astype(np.uint8)
+    if row is not None:
+        smx_decoder.apply_palette_team(out, playercolor, row)
     return out
 
 
@@ -2535,7 +2568,6 @@ def _draw_for_entry(
 
     art_scale = _art_scale(entry)
     scale = sprite_scale(half_w) * tree_scale * art_scale
-    team = TEAM_COLORS[team_index % len(TEAM_COLORS)]
     # Keyed on team_index, not player_id: two scenarios' player 1 can resolve
     # to different stored colors, and this cache is a process-global LRU that
     # would otherwise serve one scenario's tinted sprite to the other's.
@@ -2558,6 +2590,7 @@ def _draw_for_entry(
     hit = _scaled_cache.get_or_none(key)
     if hit is not None:
         return None if hit is _MISS else hit
+    team = _team_tint(team_index % len(TEAM_COLORS))
 
     native = _x2_native_frame(entry["file_name"], index) if want_x2 else None
     from_x2 = native is not None
@@ -2577,13 +2610,13 @@ def _draw_for_entry(
     if _area_path(scale, from_x2):
         # A nearest gather drops whole rows and columns shrinking (thin lines break), or doubles every few
         # enlarging (uneven blocks). Tinted at native: an area average does not commute with the tint's multiply.
-        rgba = _box_resize_rgba(_tinted(main, playercolor, team), width, height)
+        rgba = _box_resize_rgba(_tinted(main, playercolor, *team), width, height)
     else:
         # The nearest path tints the decimated pair: a gather and a per-pixel tint commute
         # exactly, and a native-size tint was ~16x the pixels at mip -2.
         small_main = _resize_rgba(main, width, height)
         small_pc = None if playercolor is None else _resize_rgba(playercolor, width, height)
-        rgba = _tinted(small_main, small_pc, team)
+        rgba = _tinted(small_main, small_pc, *team)
     draw = SpriteDraw(
         rgba=rgba,
         hotspot_x=round((hx - offset[0]) * scale),
@@ -2702,9 +2735,10 @@ def sprite_pieces_for(
     `art` as sprite_for()'s.
 
     `alpha` below 1.0 (Translucent Walls, GH #35, and a non-Alive Unit
-    State's fade, unit_state.py) returns _faded_draw()'s one flattened piece
-    at (0, 0) instead, or [] if it fails. The caller decides which units get
-    it. An editor marker above never fades.
+    State's fade, unit_state.py) returns sprite_fade.faded_pieces() instead:
+    one flattened piece at (0, 0), or a slotted composite's pieces each cut by
+    the later ones, or [] if it fails. The caller decides which units get it.
+    An editor marker above never fades.
     """
     category = unit_kind.invisible_category(unit_const)
     if category is not None:
@@ -2714,8 +2748,9 @@ def sprite_pieces_for(
     if entry is None:
         return []
     if alpha < 1.0:
-        draw = _faded_draw(unit_const, entry, rotation, team_index, half_w, tree_scale, seed, hero_glow, alpha)
-        return [] if draw is None else [SpritePiece(draw=draw, dx=0, dy=0)]
+        from descape import sprite_fade  # imports this module
+
+        return sprite_fade.faded_pieces(unit_const, entry, rotation, team_index, half_w, tree_scale, seed, hero_glow, alpha)
     return _opaque_pieces(unit_const, entry, rotation, team_index, half_w, tree_scale, seed, hero_glow)
 
 
@@ -2904,12 +2939,7 @@ def _assembled_with_origin(pieces: list[SpritePiece]) -> tuple[np.ndarray, int, 
         piece = pieces[0]
         return piece.draw.rgba, piece.dx - piece.draw.hotspot_x, piece.dy - piece.draw.hotspot_y
 
-    rects = []
-    for piece in pieces:
-        h, w = piece.draw.rgba.shape[:2]
-        x0 = piece.dx - piece.draw.hotspot_x
-        y0 = piece.dy - piece.draw.hotspot_y
-        rects.append((x0, y0, x0 + w, y0 + h))
+    rects = _piece_rects(pieces)
     ox = min(r[0] for r in rects)
     oy = min(r[1] for r in rects)
     out = np.zeros((max(r[3] for r in rects) - oy, max(r[2] for r in rects) - ox, 4), dtype=np.uint8)
@@ -2918,52 +2948,22 @@ def _assembled_with_origin(pieces: list[SpritePiece]) -> tuple[np.ndarray, int, 
     return out, ox, oy
 
 
-def _faded_draw(
-    unit_const: int, entry: dict, rotation: float, team_index: int, half_w: int,
-    tree_scale: float, seed: int | None, hero_glow: bool, alpha: float,
-) -> SpriteDraw | None:
-    """A unit's whole composite as one tinted, scaled SpriteDraw with `alpha`
-    applied (Translucent Walls, GH #35, or a Unit State fade). None on any
-    failure sprite_for() lists, or a lost parent piece.
-
-    The opaque path's own scaled pieces, flattened, so the alpha is uniform
-    within the unit and a flag over a tower or a pillar over a gate does not
-    stack. Flattening after the resize keeps every pixel where the layer-off
-    draw puts it; a native-scale flatten rounds one union hotspot instead of
-    each piece's, which moved composites by up to 1px. A flattened piece
-    loses any depth slot, so a faded composite paints at its anchor. Then the
-    alpha multiply, as round(a * alpha). tree_scale and hero_glow reach the
-    pieces as on the opaque path.
-
-    Cached in _scaled_cache under a key of its own, for the reasons
-    _draw_for_entry() gives for its own. _frame_key() resolves every piece's
-    frame, a seeded one included; _art_key() tells two owners' art apart."""
-    team_slot = team_index % len(TEAM_COLORS)
-    key = (
-        "fade", unit_const, _art_key(entry), _body_offset(entry), _frame_key(unit_const, entry, rotation, seed=seed),
-        team_slot, half_w, tree_scale, hero_glow, alpha, _hi_res, _smooth_shrink,
-    )
-    hit = _scaled_cache.get_or_none(key)
-    if hit is not None:
-        return None if hit is _MISS else hit
-    draw = _build_faded_draw(unit_const, entry, rotation, team_slot, half_w, tree_scale, seed, hero_glow, alpha)
-    _scaled_cache.put(key, _MISS if draw is None else draw)  # see _MISS
-    return draw
+def _piece_rects(pieces: list[SpritePiece]) -> list[tuple[int, int, int, int]]:
+    """Each piece's (x0, y0, x1, y1) relative to the unit's anchor."""
+    rects = []
+    for piece in pieces:
+        h, w = piece.draw.rgba.shape[:2]
+        x0 = piece.dx - piece.draw.hotspot_x
+        y0 = piece.dy - piece.draw.hotspot_y
+        rects.append((x0, y0, x0 + w, y0 + h))
+    return rects
 
 
-def _build_faded_draw(
-    unit_const: int, entry: dict, rotation: float, team_index: int, half_w: int,
-    tree_scale: float, seed: int | None, hero_glow: bool, alpha: float,
-) -> SpriteDraw | None:
-    """_faded_draw()'s uncached body."""
-    pieces = _opaque_pieces(unit_const, entry, rotation, team_index, half_w, tree_scale, seed, hero_glow)
-    assembled = _assembled_with_origin(pieces)
-    if assembled is None:
-        return None
-    rgba, ox, oy = assembled
-    rgba = rgba.copy()
+def _with_alpha(draw: SpriteDraw, alpha: float) -> SpriteDraw:
+    """A copy of `draw` with round(a * alpha); the given draw is untouched."""
+    rgba = draw.rgba.copy()
     rgba[..., 3] = np.rint(rgba[..., 3] * alpha).astype(np.uint8)
-    return SpriteDraw(rgba=rgba, hotspot_x=-ox, hotspot_y=-oy)
+    return SpriteDraw(rgba=rgba, hotspot_x=draw.hotspot_x, hotspot_y=draw.hotspot_y)
 
 
 def _frame_key(
@@ -3005,7 +3005,7 @@ def _art_key(entry: dict) -> tuple:
 def icon_for(
     unit_const: int, rotation: float, team_index: int, footprint_w: int, footprint_h: int,
     seed: int | None = None, art: tuple[int | None, int, int | None] | None = None,
-    clip: tuple[int, int, int, int] = (0, 0, 0, 0),
+    clip: tuple[int, int, int, int] = (0, 0, 0, 0), alpha: float = 1.0,
 ) -> SpriteDraw | None:
     """This unit's sprite fitted into a footprint_w x footprint_h pixel rect --
     Flat mode's counterpart to sprite_for() (P3-g7). None to fall back to the
@@ -3060,7 +3060,10 @@ def icon_for(
 
     `art` as sprite_for()'s. The cache is keyed on the resolved art
     (_art_key()), not the const, so one owner's art is never served to
-    another's (GH #48)."""
+    another's (GH #48).
+
+    `alpha` below 1.0 (a non-Alive Unit State, render_flat) is the alpha-1
+    icon with round(a * alpha), cached beside it; a marker ignores it."""
     if footprint_w <= 0 or footprint_h <= 0:
         return None
     category = unit_kind.invisible_category(unit_const)
@@ -3080,11 +3083,19 @@ def icon_for(
         _art_key(entry), frames, team_slot, footprint_w, footprint_h, _hi_res, _smooth_shrink,
         *(("deproject", clip) if deproject else ()),
     )
+    if alpha < 1.0:
+        faded_key = (*key, "alpha", alpha)
+        hit = _icon_cache.get_or_none(faded_key)
+        if hit is None:
+            base = icon_for(unit_const, rotation, team_index, footprint_w, footprint_h, seed, art, clip)
+            hit = _MISS if base is None else _with_alpha(base, alpha)
+            _icon_cache.put(faded_key, hit)
+        return None if hit is _MISS else hit
     hit = _icon_cache.get_or_none(key)
     if hit is not None:
         return None if hit is _MISS else hit
 
-    team = TEAM_COLORS[team_slot]
+    team = _team_tint(team_slot)
     draw = _deprojected_icon(art_const, entry, art_rotation, team, footprint_w, footprint_h, clip) if deproject else None
     if draw is None:
         draw = _build_icon(
@@ -3121,7 +3132,7 @@ def _deprojected_icon(
     src_h, src_w = main.shape[:2]
     scale = tile / (k * NATIVE_TILE_W / 2)
     w, h = max(1, round(src_w * scale)), max(1, round(src_h * scale))
-    rgba = _tinted(main, playercolor, team)
+    rgba = _tinted(main, playercolor, *team)
     rgba = _box_resize_rgba(rgba, w, h) if _area_path(scale, k == 2) else _resize_rgba(rgba, w, h)
     out = flat_deproject.deprojected(
         rgba, hx * w / src_w, hy * h / src_h, tile, tile, fw, fh, (right - left) / 2, (bottom - top) / 2,
@@ -3166,7 +3177,7 @@ def _build_icon(
     ih = min(fh, max(1, round(ink_h * scale)))
     if _area_path(scale, from_x2):
         # Shrinking x2, or resized at Default and above: area-resampled and tinted at native, as _draw_for_entry().
-        tinted = ink if len(pieces) > 1 else _tinted(ink, ink_pc, team)
+        tinted = ink if len(pieces) > 1 else _tinted(ink, ink_pc, *team)
         return SpriteDraw(rgba=_box_resize_rgba(tinted, iw, ih), hotspot_x=0, hotspot_y=0)
     if len(pieces) > 1:
         return SpriteDraw(rgba=_resize_rgba(ink, iw, ih), hotspot_x=0, hotspot_y=0)
@@ -3174,9 +3185,9 @@ def _build_icon(
     # array is smaller; composites stay native above because the blend doesn't commute.
     if iw * ih < ink_w * ink_h:
         small_pc = None if ink_pc is None else _resize_rgba(ink_pc, iw, ih)
-        rgba = _tinted(_resize_rgba(ink, iw, ih), small_pc, team)
+        rgba = _tinted(_resize_rgba(ink, iw, ih), small_pc, *team)
     else:
-        rgba = _resize_rgba(_tinted(ink, ink_pc, team), iw, ih)
+        rgba = _resize_rgba(_tinted(ink, ink_pc, *team), iw, ih)
     return SpriteDraw(rgba=rgba, hotspot_x=0, hotspot_y=0)
 
 
@@ -3201,7 +3212,7 @@ def _icon_ink(pieces: list[_NativePiece], team) -> tuple[np.ndarray, np.ndarray 
         return None if cropped is None else (cropped[0], cropped[1])
     assembly = _assembled_native([
         SpritePiece(
-            draw=SpriteDraw(rgba=_tinted(p.main, p.playercolor, team), hotspot_x=p.hotspot_x, hotspot_y=p.hotspot_y),
+            draw=SpriteDraw(rgba=_tinted(p.main, p.playercolor, *team), hotspot_x=p.hotspot_x, hotspot_y=p.hotspot_y),
             dx=p.dx, dy=p.dy,
         )
         for p in pieces

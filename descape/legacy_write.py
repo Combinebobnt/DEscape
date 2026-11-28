@@ -95,10 +95,13 @@ def max_elevation(scenario, default: int) -> int:
     return BAND_MAX_ELEVATION.get(scenario.source_format.data_version or "", 0)
 
 
+LEGACY_SUFFIXES = (".scn", ".scx", ".scx2")
+
+
 def save_suffix(scenario) -> str:
     """The suffix Save As offers: the file's own, else its band's."""
     suffix = scenario.path.suffix.lower()
-    if suffix in (".scn", ".scx", ".scx2"):
+    if suffix in LEGACY_SUFFIXES:
         return suffix
     return _SUFFIX.get(scenario.source_format.game or "", ".scx")
 

@@ -23,7 +23,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from testkit import gc_amortize, qt_capture, qt_window, settings_isolation, window_reaper
+from testkit import gc_amortize, qt_capture, qt_window, settings_isolation, window_reaper, xdist_crash
 
 # Helper modules the split test files import: rewritten like test files, so their asserts report values.
 pytest.register_assert_rewrite("trigger_panel_helpers", "unit_edit_viewer_helpers")
@@ -447,7 +447,9 @@ def close_window(window) -> None:
     """Close without the dirty-document modal. Same requirement
     stepped_window() documents: closeEvent() -> _confirm_discard_changes()
     pops a QMessageBox that blocks forever offscreen, and that prompt commits
-    a focused field first, so this commits it before mark_saved()."""
+    a focused field first, so this commits it before mark_saved(). A live
+    macro recording is dropped too: its save prompt would block the same way."""
+    window._macro_recorder.stop()
     window._commit_focused_field()
     window.edit_history.mark_saved()
     window.close()
@@ -542,6 +544,7 @@ _FONT_REFERENCE_TEXT = "Global Victory: Standard"
 def pytest_configure(config) -> None:
     """Fires the font/DPI pin at session start, ahead of any fixture. Not left
     to pytest_report_header: `--no-header` skips that hook."""
+    xdist_crash.fail_fast_on_worker_crash(config)
     if PYQT5_AVAILABLE:
         ensure_qapp()
     # A CI runner can create symlinks, so requires_symlinks skipping there would hide hard-rule guards.
@@ -857,10 +860,12 @@ def _aoe2_dataset():
 def _no_stubbed_cliff_families_left():
     """22 tests stub unit_sprites.graphic_map; a window built under one caches
     cliff_catalog.families() from the fake table (every cliff its own one-piece
-    family) for the rest of the xdist worker. Dropped after every test (~5 ms to refill)."""
+    family) for the rest of the xdist worker. Dropped after every test (~5 ms to refill),
+    with suffixes(), which is built from it: a warm suffixes() left families() cold (TASK-709)."""
     yield
     if "descape.cliff_catalog" in sys.modules:
         sys.modules["descape.cliff_catalog"].families.cache_clear()
+        sys.modules["descape.cliff_catalog"].suffixes.cache_clear()
 
 
 @pytest.fixture(autouse=True)
@@ -992,6 +997,8 @@ def _isolated_settings(tmp_path, monkeypatch):
     monkeypatch.delenv("AOE2DE_PROFILE_PATH", raising=False)
     # Windows auto-detects the profile from %USERPROFILE%\Games, not from the hidden install (TASK-409).
     monkeypatch.setenv("USERPROFILE", str(tmp_path / "userprofile"))
+    # TASK-261: macros land beside the redirected config.yaml, never in a developer's DESCAPE_MACRO_PATH.
+    monkeypatch.delenv("DESCAPE_MACRO_PATH", raising=False)
     # GH #58: a data mod's derived tables never reach the developer's real cache folder.
     from descape import dat_cache
 

@@ -40,10 +40,12 @@ from descape import (
     render_sloped,
     render_sprites,
     render_units,
+    sprite_fade,
     unit_pick,
     unit_sprites,
+    unit_state,
 )
-from descape.terrain_palette import BUILDING_TILE_SPANS, PLAYER_COLORS
+from descape.terrain_palette import BUILDING_TILE_SPANS, FOUNDATION_TERRAIN, PLAYER_COLORS
 from testkit.render_family import set_render_global
 
 from test_unit_sprites import CONST, FILE_NAME, build_sld
@@ -67,6 +69,7 @@ class Unit:
     y: float
     unit_const: int
     rotation: float = 0.0
+    status: int = unit_state.ALIVE
 
 
 class _MapManager:
@@ -549,6 +552,7 @@ def test_the_chunk_cache_renders_sprites_when_enabled(sprite_install):
 
 SLOT_CONST = CONST + 40
 SLOT_SPAN = (2, 2)
+REMOVE_STATE = 7
 BACK_FILE, FRONT_FILE = "t_slot_back_x1", "t_slot_front_x1"
 
 
@@ -652,6 +656,134 @@ def test_a_unit_paints_between_a_slotted_composites_pieces(slotted_composite_ins
     assert _visible(after, back) < _visible(before, back)
     assert _visible(after, front) == _visible(before, front)
     assert _visible(after, unit_colour) < _visible(solo, unit_colour)
+
+
+_FADE = unit_state.GHOST_ALPHA
+
+
+def _paint(pieces, order, origin, shape) -> np.ndarray:
+    """`pieces` source-over a mid-grey float canvas whose top-left sits at `origin` from the anchor."""
+    out = np.full((*shape, 3), 128.0)
+    for i in order:
+        piece = pieces[i]
+        h, w = piece.draw.rgba.shape[:2]
+        x0 = piece.dx - piece.draw.hotspot_x - origin[0]
+        y0 = piece.dy - piece.draw.hotspot_y - origin[1]
+        a = piece.draw.rgba[..., 3:4] / 255.0
+        view = out[y0 : y0 + h, x0 : x0 + w]
+        view[:] = piece.draw.rgba[..., :3] * a + view * (1.0 - a)
+    return out
+
+
+@pytest.mark.parametrize("smooth", [False, True], ids=["nearest", "smooth"])
+def test_a_faded_slotted_composite_keeps_its_pieces_and_paints_the_flatten(slotted_composite_install, monkeypatch, smooth):
+    """TASK-704: a Removed town centre keeps its pieces' slots, and its pieces,
+    painted in either order, give the flatten's pixels wherever every alpha
+    under them is 0 or 255. Elsewhere (Smooth Shrink's edges) they differ by
+    at most 8 of 255: 6.3 measured on the real town centres 71, 109, 142 at
+    half_w 16 to 64 (2026-11-28)."""
+    half_w = 32
+    monkeypatch.setattr(unit_sprites, "_smooth_shrink", smooth)
+    alive = unit_sprites.sprite_pieces_for(SLOT_CONST, 0.0, 1, half_w)
+    faded = unit_sprites.sprite_pieces_for(SLOT_CONST, 0.0, 1, half_w, alpha=_FADE)
+    assert len(alive) == 2
+    assert [(p.dx, p.dy, p.slot, p.ground) for p in faded] == [(p.dx, p.dy, p.slot, p.ground) for p in alive]
+    assert unit_sprites.sprite_pieces_for(SLOT_CONST, 0.0, 1, half_w, alpha=_FADE) == faded, "not served from cache"
+
+    flat = sprite_fade.faded_draw(SLOT_CONST, unit_sprites.graphic_map()[SLOT_CONST], 0.0, 1, half_w, 1.0, None, False, _FADE)
+    origin, shape = (-flat.hotspot_x, -flat.hotspot_y), flat.rgba.shape[:2]
+    expected = _paint([unit_sprites.SpritePiece(draw=flat, dx=0, dy=0)], [0], origin, shape)
+    binary = np.ones(shape, dtype=bool)
+    for piece in alive:
+        h, w = piece.draw.rgba.shape[:2]
+        x0, y0 = piece.dx - piece.draw.hotspot_x - origin[0], piece.dy - piece.draw.hotspot_y - origin[1]
+        a = piece.draw.rgba[..., 3]
+        binary[y0 : y0 + h, x0 : x0 + w] &= (a == 0) | (a == 255)
+    assert binary.mean() > 0.8, "the fixture is mostly antialiased, so the exact check covers little"
+    for order in ([0, 1], [1, 0]):
+        got = _paint(faded, order, origin, shape)
+        assert np.array_equal(np.rint(got[binary]), np.rint(expected[binary])), order
+        assert np.abs(got - expected).max() <= 8, order
+
+    monkeypatch.setattr(sprite_fade, "FADE_SLOTTED_IN_PLACE", False)
+    [one] = unit_sprites.sprite_pieces_for(SLOT_CONST, 0.0, 1, half_w, alpha=_FADE)
+    assert (one.dx, one.dy, one.slot) == (0, 0, None)
+    assert np.array_equal(one.draw.rgba, flat.rgba)
+
+
+def test_a_removed_slotted_composite_keeps_its_depth_keys(slotted_composite_install):
+    """A Removed building between whose slots a live unit stands puts its
+    faded pieces under the Alive building's keys, so the unit still paints
+    between them; the move/place ghost gets one draw per piece."""
+    def anchors(status):
+        building = Unit(5.0, 5.0, SLOT_CONST, status=status)
+        scn = _scenario([[], [building, Unit(4.5, 4.5, CONST)]])
+        _, elevations, proj = render_iso.render_terrain_iso_with_proj(scn, with_sprites=True)
+        sprites = render_sprites.sprite_draws_by_anchor(scn, proj, elevations)
+        ghost = render_sprites.unit_sprite_draws_at(scn, proj, elevations, None, 1, building)
+        return {key: len(entries) for key, entries in sprites.by_anchor.items()}, sprites, ghost
+
+    alive_keys, _, alive_ghost = anchors(unit_state.ALIVE)
+    removed_keys, sprites, removed_ghost = anchors(REMOVE_STATE)
+    assert removed_keys == alive_keys
+    assert len(removed_ghost) == len(alive_ghost) == 2
+    assert max(int(d.rgba[..., 3].max()) for d, *_ in removed_ghost) == round(255 * _FADE)
+    assert all(int(draw.rgba[..., 3].max()) < 255 for key in [(5, 4)] for draw, *_ in sprites.by_anchor[key])
+
+
+def test_a_removed_slotted_composite_still_paints_a_unit_between_its_pieces(slotted_composite_install, monkeypatch):
+    """TASK-704: the unit's own colour shows on exactly the pixels it shows on
+    beside the Alive building (over the back piece, under the front one); the
+    flatten (switch off) paints the whole building on one side of it."""
+    half_w = render_iso.render_terrain_iso_with_proj(_scenario([[], []]), with_sprites=True)[2].half_w
+    unit_colour = np.array(_piece_colour(unit_sprites.sprite_for(CONST, 0.0, 1, half_w)), dtype=np.uint8)
+
+    def unit_pixels(status):
+        scn = _scenario([[], [Unit(5.0, 5.0, SLOT_CONST, status=status), Unit(4.5, 4.5, CONST)]])
+        return np.all(render_iso.render_terrain_iso_with_proj(scn, with_sprites=True)[0] == unit_colour, axis=2)
+
+    alive = unit_pixels(unit_state.ALIVE)
+    solo = np.all(render_iso.render_terrain_iso_with_proj(
+        _scenario([[], [Unit(4.5, 4.5, CONST)]]), with_sprites=True)[0] == unit_colour, axis=2)
+    assert 0 < alive.sum() < solo.sum(), "the front piece covers none of the unit, so order is unobservable"
+    assert np.array_equal(unit_pixels(REMOVE_STATE), alive)
+    monkeypatch.setattr(sprite_fade, "FADE_SLOTTED_IN_PLACE", False)
+    assert not np.array_equal(unit_pixels(REMOVE_STATE), alive), "the flatten painted in depth order too"
+
+
+def test_a_removed_pasture_keeps_its_faded_pieces_and_an_outline_only_drape(slotted_composite_install, monkeypatch):
+    """TASK-704: a draped slotted composite (a pasture) takes both paths: cut
+    pieces under the Alive keys, and drape tiles with no farm terrain."""
+    monkeypatch.setitem(FOUNDATION_TERRAIN, SLOT_CONST, 7)
+    monkeypatch.setitem(render_sprites._DRAPED_BY_GAME, "aoe2", frozenset({SLOT_CONST}))
+
+    def layer(status):
+        scn = _scenario([[], [Unit(5.0, 5.0, SLOT_CONST, status=status)]])
+        _, elevations, proj = render_iso.render_terrain_iso_with_proj(scn, with_sprites=True)
+        return render_sprites.sprite_draws_by_anchor(scn, proj, elevations)
+
+    alive, removed = layer(unit_state.ALIVE), layer(REMOVE_STATE)
+    assert {k: len(v) for k, v in removed.by_anchor.items()} == {k: len(v) for k, v in alive.by_anchor.items()}
+    assert all(int(draw.rgba[..., 3].max()) < 255 for entries in removed.by_anchor.values() for draw, *_ in entries)
+    assert alive.farm_by_tile.keys() == removed.farm_by_tile.keys() and alive.farm_by_tile
+    assert all(tid == 7 for tid, _c, _m in alive.farm_by_tile.values())
+    assert all(tid is None for tid, _c, _m in removed.farm_by_tile.values())
+    assert any(mask for _t, _c, mask in removed.farm_by_tile.values()), "no outline edge kept"
+
+
+def test_a_data_mod_switch_keeps_installed_faded_draws(slotted_composite_install):
+    unit_sprites.sprite_pieces_for(SLOT_CONST, 0.0, 1, 32, alpha=_FADE)
+    unit_sprites.sprite_pieces_for(CONST, 0.0, 1, 32, alpha=_FADE)
+    unit_sprites.icon_for(SLOT_CONST, 0.0, 1, 64, 64, alpha=_FADE)
+    tags = ("fade", "fade-pieces", "alpha")
+
+    def held():
+        keys = [*unit_sprites._scaled_cache, *unit_sprites._icon_cache]
+        return {tag for tag in tags for key in keys if tag in key}
+
+    assert held() == set(tags)
+    unit_sprites._drop_install_lacking_draws()
+    assert held() == set(tags)
 
 
 def test_a_slotted_composite_stitches_across_chunk_boundaries(slotted_composite_install):

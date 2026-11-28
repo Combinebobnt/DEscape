@@ -154,6 +154,8 @@ def test_the_info_page_names_the_version_and_hides_the_tail(window, units_unknow
     assert "Scenario version: 1.60 (compatibility mode, read as 1.58)" in info
     for row in ("Trigger tail", "XS script file", "Embedded XS"):
         assert f"{row}: {scenario_compat.UNKNOWN}" in info
+    # The compatibility remark is a Note, so View's drag floor isn't pushed to its cap (TASK-597).
+    assert window._info_drag_floor() < window.INFO_DRAG_FLOOR_CAP
 
 
 def test_the_trigger_panel_and_map_analysis(window, units_unknown):

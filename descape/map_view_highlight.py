@@ -28,7 +28,7 @@ from descape.viewer_common import (
 )
 
 # GH #365's drag shapes: the press asks set_shape_press_query() for a latch, and they snap in unit_shape.
-_LATCHED_SHAPES = frozenset({"unit_line", "unit_shape"})
+_LATCHED_SHAPES = shape_tools.LATCHED_SHAPES
 
 
 # The tools with a hover ghost of the picked object (GH #128, GH #270).
@@ -388,36 +388,19 @@ class _MapViewHighlightMixin:
         warps per corner with elevation, so a screen angle is not even
         well-defined along the line's own length, and the same drag would
         paint different tiles per view style."""
-        ax, ay = self._shape_anchor
-        ex, ey = self._shape_end
         # GH #365's shapes snap once, in unit_shape.lattice_cells(), on the cell delta.
-        if self._shape_modifiers & Qt.ShiftModifier and self._drag_shape not in _LATCHED_SHAPES:
-            dx, dy = ex - ax, ey - ay
-            shape = self._drag_shape
-            if shape == "line":
-                dx, dy = shape_tools.snap_line_delta(dx, dy)
-            elif shape == "wall":
-                # 8 directions, not the line tool's 16: a wall run has no
-                # shallow-angle form to snap to (see snap_wall_delta).
-                dx, dy = shape_tools.snap_wall_delta(dx, dy)
-            else:
-                dx, dy = shape_tools.snap_square_delta(dx, dy)
-            ex, ey = ax + dx, ay + dy
-        return ax, ay, ex, ey
+        raw = (*self._shape_anchor, *self._shape_end)
+        return shape_tools.snapped_span(self._drag_shape, raw, bool(self._shape_modifiers & Qt.ShiftModifier))
 
     def _brush_union(self, tiles: list[tuple[int, int]]) -> list[tuple[int, int]]:
         """Every brush footprint along `tiles`, deduped, order preserved.
         dict.fromkeys rather than a set: the committed order is what
         EditHistory records, and a set would make it arbitrary per run."""
-        if self._brush_size <= 1 or self._map_width is None or self._map_height is None:
+        if self._map_width is None or self._map_height is None:
             return tiles
-        out: dict[tuple[int, int], None] = {}
-        for tx, ty in tiles:
-            for tile in brush.brush_tiles(
-                tx, ty, self._brush_size, self._brush_shape, self._map_width, self._map_height, self._brush_thickness
-            ):
-                out[tile] = None
-        return list(out)
+        return shape_tools.brush_union(
+            tiles, self._brush_size, self._brush_shape, self._brush_thickness, self._map_width, self._map_height
+        )
 
     def _shape_tiles(self, *, preview: bool) -> list[tuple[int, int]]:
         """The tile set this drag names. `preview=True` may return a cheaper
@@ -432,52 +415,56 @@ class _MapViewHighlightMixin:
             return []
         if self._map_width is None or self._map_height is None:
             return []
-        x0, y0, x1, y1 = self._shape_span()
+        span = x0, y0, x1, y1 = self._shape_span()
         width, height = self._map_width, self._map_height
         shape = self._drag_shape
+        if not preview:
+            # Qt-free, so a macro's replayed shape (TASK-261) commits exactly what a drag does.
+            return shape_tools.committed_tiles(
+                shape,
+                span,
+                width,
+                height,
+                brush_size=self._brush_size,
+                brush_shape=self._brush_shape,
+                brush_thickness=self._brush_thickness,
+                rect_filled=self._rect_filled,
+                latch=self._shape_latch,
+                shift=bool(self._shape_modifiers & Qt.ShiftModifier),
+            )
         if shape == "wall":
-            # No approximation: a wall run
-            # is bounded by the drag's own longer axis, so it can never
-            # reach the tile counts a filled rectangle can. No brush union
-            # either -- the tool has supports_brush=False, since a wall's
-            # shape is derived from tile adjacency and a dilated piece has
-            # no meaning.
-            # GH #124: the preview drops blocked tiles; the commit keeps the
-            # full path so the viewer can count and report them.
-            return self._drop_blocked(shape_tools.wall_path_tiles(x0, y0, x1, y1, width, height), preview)
+            # No approximation: a wall run is bounded by the drag's own longer
+            # axis, so it never reaches a filled rectangle's tile counts.
+            # GH #124: the preview drops blocked tiles; the commit keeps them.
+            return self._drop_blocked(shape_tools.wall_path_tiles(x0, y0, x1, y1, width, height))
         if shape in _LATCHED_SHAPES:
             # Must stay above the terrain-rectangle fallthrough below, which
             # would pick up Draw Rectangle's Filled state and the brush union.
-            return self._latched_shape_tiles((x0, y0), (x1, y1), preview)
+            return self._latched_shape_tiles((x0, y0), (x1, y1))
         if shape == "line":
             core = shape_tools.line_tiles(x0, y0, x1, y1, width, height)
-            if preview and len(core) * self._brush_size**2 > self.SHAPE_PREVIEW_TILE_LIMIT:
+            if len(core) * self._brush_size**2 > self.SHAPE_PREVIEW_TILE_LIMIT:
                 return core
             return self._brush_union(core)
         if self._rect_filled:
-            if preview:
-                return shape_tools.rect_perimeter_tiles(x0, y0, x1, y1, width, height)
-            return shape_tools.rect_tiles(x0, y0, x1, y1, width, height, filled=True)
+            return shape_tools.rect_perimeter_tiles(x0, y0, x1, y1, width, height)
         ring = shape_tools.rect_perimeter_tiles(x0, y0, x1, y1, width, height)
-        if preview and len(ring) * self._brush_size**2 > self.SHAPE_PREVIEW_TILE_LIMIT:
+        if len(ring) * self._brush_size**2 > self.SHAPE_PREVIEW_TILE_LIMIT:
             return ring
         return self._brush_union(ring)
 
-    def _latched_shape_tiles(self, anchor, end, preview: bool) -> list[tuple[int, int]]:
-        """GH #365: the latch's cells. A wall branch's are its tiles, blocked
-        ones dropped from the preview as for a wall run. A unit branch
-        commits the cells' low corners and previews their W x H blocks: a
-        Filled shape its outline, as Draw Rectangle does, and past
-        SHAPE_PREVIEW_TILE_LIMIT the cells' corner tiles alone."""
+    def _latched_shape_tiles(self, anchor, end) -> list[tuple[int, int]]:
+        """GH #365's preview of the latch's cells. A wall branch shows its
+        tiles less the blocked ones, as a wall run does; a unit branch the
+        cells' W x H blocks: a Filled shape its outline, as Draw Rectangle
+        does, and past SHAPE_PREVIEW_TILE_LIMIT the cells' corner tiles alone."""
         latch = self._shape_latch
         if latch is None:
             return []
         shift = bool(self._shape_modifiers & Qt.ShiftModifier)
         width, height = self._map_width, self._map_height
         if latch.branch == unit_shape.WALL:
-            return self._drop_blocked(unit_shape.lattice_cells(latch, anchor, end, shift, width, height), preview)
-        if not preview:
-            return unit_shape.lattice_cells(latch, anchor, end, shift, width, height)
+            return self._drop_blocked(unit_shape.lattice_cells(latch, anchor, end, shift, width, height))
         outline = dataclasses.replace(latch, filled=False) if latch.filled else latch
         cells = unit_shape.lattice_cells(outline, anchor, end, shift, width, height)
         if len(cells) * latch.W * latch.H > self.SHAPE_PREVIEW_TILE_LIMIT:
@@ -487,9 +474,9 @@ class _MapViewHighlightMixin:
             tiles.update(dict.fromkeys(unit_shape.cell_block(latch, cell, width, height)))
         return list(tiles)
 
-    def _drop_blocked(self, tiles: list[tuple[int, int]], preview: bool) -> list[tuple[int, int]]:
+    def _drop_blocked(self, tiles: list[tuple[int, int]]) -> list[tuple[int, int]]:
         """A wall drag's preview without the tiles latched in _drag_blocked, path order kept."""
-        if not preview or not self._drag_blocked:
+        if not self._drag_blocked:
             return tiles
         return [tile for tile in tiles if tile not in self._drag_blocked]
 

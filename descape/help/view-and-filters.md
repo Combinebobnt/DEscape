@@ -25,9 +25,10 @@ The View menu stays open while you tick its entries, so you can switch several i
 - **View > Range Rings > Trigger Changes** adds a dashed ring for each trigger that changes a selected building's range, as if that trigger fired once. Open Triggers mode once first so the triggers are read.
 - **View > Range Rings > All Buildings** circles every building that has a range, in every mode.
 - **View > Range Rings > Selected Map Revealers** and **View > Range Rings > All Map Revealers** circle the area a map revealer reveals.
+- **View > Range Rings > Selected Auras** and **View > Range Rings > All Auras** outline the area a hero's aura reaches, and that of other aura units such as the Strategos or the Caravanserai. Some buildings' auras are square. The colour is the Aura ring in **Settings > Appearance**.
 - **View > Range Rings > Colour by Owner** draws each ring in its owner's colour.
 
-No technology effects are applied, and siege units get no ring.
+No technology effects are applied (the Inspector's Range with technologies line lists them, see [Units](units.md)), and siege units get no ring. Auras ignore trigger changes, and only the auras the game shows are drawn.
 
 ### Distance Ticks, Grid and Footprint Outlines
 
@@ -63,7 +64,7 @@ The side panel, the status log, the minimap and Trigger Details can leave their 
 
 The Filters button on the toolbar shows or hides units by kind and owner, in every mode. Its menu stays open while you tick entries: Show GAIA, Show Trees, Show Walls, Show Buildings, Show Eye Candy, Show Obstacles, Show Invisible Objects, Show Garrisoned Units and Show Inactive Units, one entry per player, then All Players, No Players, **Filters > Show All** and **Filters > Hide All**.
 
-Hidden units can't be selected, and the Eraser never erases them, but **Edit > Find and Replace…** still finds them. Show Garrisoned Units starts off, as in the game: a garrisoned unit is stored at its host's position, so showing it stacks it on the host. A unit whose Unit State is anything but Alive draws faded, and unticking Show Inactive Units hides it. Filters reset at every launch, so a map never opens with units hidden by a choice you have forgotten.
+Hidden units can't be selected, and the Eraser never erases them, but **Edit > Find and Replace…** still finds them. Show Garrisoned Units starts off, as in the game: a garrisoned unit is stored at its host's position, so showing it stacks it on the host. A unit whose Unit State is anything but Alive draws faded (with Farm Terrain Overlay on, a farm shows only its outline), and unticking Show Inactive Units hides it. Filters reset at every launch, so a map never opens with units hidden by a choice you have forgotten.
 
 ## Themes and fonts
 

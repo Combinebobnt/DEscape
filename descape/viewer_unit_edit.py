@@ -453,7 +453,10 @@ class _ViewerUnitEditMixin:
         Ordering constraint: on a CompositeDiffRecord undo the terrain
         child's _apply_dirty() runs before this method, and the pre side must
         be read after it and before invalidate_units(), which replaces the
-        layer it reads. So it must not be hoisted out of this method.
+        layer it reads. So it must not be hoisted out of this method. Flat's
+        pre spill read (drawn_spill_tiles()) sits above invalidate_units() for
+        the same reason: the row splice or a wholesale rebuild rewrites the
+        row table it reads, and the post read comes after it.
 
         Today's reach-padded bbox is kept whenever the tight one can't be
         trusted (render_cache_splice.REACH_FALLBACK): a moved or placed wall,
@@ -470,9 +473,12 @@ class _ViewerUnitEditMixin:
         Flat has no elevation term and no dirty_screen_bbox_* counterpart --
         mirrors _apply_dirty_render's own Flat branch, patching
         render_paint.flat_tile_rects() of the touched tiles rather than a union
-        bbox, widened to their 8 neighbours when the edit moves, adds or
-        removes a wall or connector (a wall's drawn shape reads its 8-bit
-        neighbour mask). No blend ring (a unit edit moves no blend key). As the
+        bbox. The touched tiles include the ones an off-centre unit draws on
+        past its footprint, old and new (TASK-711): cache.drawn_spill_tiles()
+        read once before invalidate_units() and once after. They are widened
+        to their 8 neighbours when the edit moves, adds or removes a wall or
+        connector (a wall's drawn shape reads its 8-bit neighbour mask). No
+        blend ring (a unit edit moves no blend key). As the
         terrain branch does (TASK-338, TASK-442), the rects patch at the level in
         view only and every other resident level drops its chunks under them, so
         a wholesale source fallback rebuilds only the visible level's icon layer
@@ -519,7 +525,11 @@ class _ViewerUnitEditMixin:
         pre = post = REACH_FALLBACK
         visible_mip = None
         blocks = None
-        if self._render_style != "flat":
+        spill = set()
+        if self._render_style == "flat":
+            # Read before invalidate_units() rewrites the row table: the old draw's off-centre tiles.
+            spill = self._cache.drawn_spill_tiles(changed)
+        else:
             # A new list, never the caller's: it also feeds the pick index, which must not see host re-anchors.
             changed = changed + self._flag_flip_splices(changed)
             target = self.map_view.viewport_chunk_target()
@@ -543,6 +553,7 @@ class _ViewerUnitEditMixin:
             self._composite_deferred_terrain(terrain_bbox)
             return
         if self._render_style == "flat":
+            touched |= spill | self._cache.drawn_spill_tiles(changed)
             mm = self.scenario.map_manager
             tile_px = tile_pixels_for_map(mm.map_width, mm.map_height)
             connectors = unit_sprites.wall_connector_consts()

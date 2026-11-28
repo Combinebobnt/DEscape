@@ -51,6 +51,10 @@ TEXTURE_PARTS = ("terrain", "textures", "2x")
 PALETTE_PARTS = ("resources", "_common", "palettes")
 PALETTE_CONF = "palettes.conf"
 WHITE_PLAYER_PALETTE = "playercolor_white.pal"
+# palettes.conf number of each unit_sprites.TEAM_COLORS slot's playercolor_*.pal,
+# matched by name: GAIA white, then blue, red, green, yellow, teal, purple, grey,
+# orange (conf rows 55-62 run blue, red, green, yellow, orange, teal, purple, grey).
+TEAM_PALETTE_ROWS = (50, 55, 56, 57, 58, 60, 61, 62, 59)
 # What refresh() reports changed: the game's mod list, and what draws.
 MODS = "mods"
 ART = "art"
@@ -341,6 +345,7 @@ class _Palettes:
         self.files: dict[int, str] = {}
         self.loaded: dict[int, np.ndarray | None] = {}
         self.shades = None
+        self.rows: np.ndarray | bool | None = False  # False: not read yet
         if folder is None:
             return
         try:
@@ -381,6 +386,15 @@ class _Palettes:
             self.shades = smx_decoder.player_shades(white)
         return self.shades
 
+    def player_rows(self) -> np.ndarray | None:
+        if self.rows is False:
+            found = [self.get(number) for number in TEAM_PALETTE_ROWS]
+            if any(row is None or len(row) < 256 for row in found):
+                self.rows = None
+            else:
+                self.rows = np.ascontiguousarray(np.stack([row[:256, :3] for row in found]))
+        return self.rows
+
 
 def _get_palettes() -> _Palettes:
     global _palettes
@@ -401,3 +415,10 @@ def palettes() -> _Palettes:
 
 def player_shades() -> np.ndarray:
     return _get_palettes().player_shades()
+
+
+def player_rows() -> np.ndarray | None:
+    """(9, 256, 3) uint8: each TEAM_COLORS slot's playercolor palette, the
+    rows the game's .smx shader reads (TEAM_PALETTE_ROWS), or None when any is
+    missing (smx_decoder then falls back to player_shades())."""
+    return _get_palettes().player_rows()

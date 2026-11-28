@@ -775,7 +775,7 @@ class UnitPack:
         # The kernel never reads it behind a cleared mask; zeroed so a refreshed pack equals a fresh one.
         self.farm_rgb.reshape(-1, 3)[t_arr] = 0
         for t, (terrain_id, color, mask) in zip(farm_ts, farm_vals, strict=True):
-            self.farm_tid[t] = terrain_id
+            self.farm_tid[t] = -1 if terrain_id is None else terrain_id  # None: a non-Alive farm's outline only
             self.farm_mask[t] = mask
             self.farm_rgb[3 * t : 3 * t + 3] = color
             self.has_farms = True

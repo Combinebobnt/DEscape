@@ -192,6 +192,9 @@ class _ViewerToolbarMixin:
         """Titles the panel dock with the mode, and re-shows it if it was
         closed: a mode change means its page is about to be needed."""
         self.panel_dock.setWindowTitle(self.mode_combo.currentText())
+        if self._replaying:
+            # A macro run's own mode switches, there and back, leave a closed or tabbed panel as it was.
+            return
         self.panel_dock.show()
         self.panel_dock.raise_()
 
@@ -199,6 +202,9 @@ class _ViewerToolbarMixin:
         """GH #387: Trigger Details shows only in Triggers mode, re-shown if it
         was closed and raised in front of any dock tabbed with it; any other
         mode hides it, which drops its tab. View > Panels follows the mode."""
+        if self._replaying:
+            # A macro run leaves Triggers mode and comes back: the docks stay as the user left them.
+            return
         # First, so showing Objectives cannot take the front tab from Trigger Details.
         self._sync_objectives_dock()
         triggers = self.mode == "triggers"
@@ -1434,11 +1440,14 @@ class _ViewerToolbarMixin:
         minimumSizeHint width, read on each entry so it follows the content
         (TASK-362, user decision 2026-10-14); in Terrain mode
         TerrainPanel.drag_floor() (TASK-551); in Triggers mode the trigger
-        panel's minimumSizeHint width, set by its button rows (TASK-560);
+        panel's minimumSizeHint width, set by its button rows (TASK-560); in
+        View mode _info_drag_floor(), its stats labels (TASK-597);
         MIN_SPLIT_PANE in every other mode. Below the page's hint its placing
         card and category buttons clip."""
         floor = settings.MIN_SPLIT_PANE
-        if self.mode == "units":
+        if self.mode == "view":
+            floor = max(floor, self._info_drag_floor())
+        elif self.mode == "units":
             floor = max(floor, self.units_panel.minimumSizeHint().width())
         elif self.mode == "terrain":
             floor = max(floor, self.terrain_panel.drag_floor())

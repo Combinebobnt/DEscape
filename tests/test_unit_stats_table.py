@@ -77,3 +77,17 @@ def test_invisible_object_a_and_an_unknown_const_have_no_line_of_sight():
 def test_line_of_sight_stays_out_of_the_stats_entries():
     """A LOS key in "stats" would give every revealer a stats grid on its card."""
     assert unit_stats(837) == {"hp": 1}
+
+
+def test_auras_hold_the_game_visible_outlines_only():
+    """GH #39: radii and shapes read off the .dat by hand (2026-10-28)."""
+    from descape.unit_stats_table import _auras_table, auras
+
+    assert auras(1954) == ((10.0, "circle"),)  # Cao Cao
+    assert auras(1754) == ((8.0, "square"),)  # Caravanserai
+    assert auras(2104) == ((6.0, "circle"), (8.0, "circle"))  # Strategos
+    assert auras(2271) == ((12.0, "circle"),)  # Morai Polemarch
+    # Active only, aura off, hidden, inverted, a tree, unknown.
+    for const in (2038, 160, 1822, 2110, 411, 999999):
+        assert auras(const) == (), const
+    assert len(_auras_table()) == 39

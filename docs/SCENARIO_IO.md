@@ -113,7 +113,8 @@ string-table ids, triggers) and any family the band lacks raises
 terrain id or elevation the band's corpus never holds
 (`LEGAL_TERRAIN`, `BAND_MAX_ELEVATION`). A no-edit save is byte-identical.
 `check_destination()` refuses an `.aoe2scenario` name, so a save keeps the
-file's suffix; resize, Convert to Version and the fixture tools still call
+file's suffix, and refuses a `.scn`/`.scx`/`.scx2` name for a DE document
+(`refuse_legacy_suffix()`); resize, Convert to Version and the fixture tools still call
 `refuse_legacy()`. The viewer's locks ask the same table per family
 (`game_data_lock_reason(family)`), and a Save there always writes
 `.bak`/`.orig`.

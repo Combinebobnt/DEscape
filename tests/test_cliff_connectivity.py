@@ -208,6 +208,8 @@ ALL_SUFFIXES = range(1, 10)
 # and never read back off the resolver: arms with each leg tall (T) or thin
 # (t) -> (suffix, frames). Two frames are a straight's art twins. Where two
 # suffixes share a footprint (s9/s8, s5/s4, s6/s7) the commoner is listed.
+# These 20 classes and frames match the game's own cliff piece table (as
+# decoded by the Apache-2.0 AoE2RMSIDE project), but for two twins (s5, s9).
 SHAPE_TABLE = [
     ({N: T, S: T}, 1, (1, 2)),
     ({N: t, S: t}, 2, (7, 8)),

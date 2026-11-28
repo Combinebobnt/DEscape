@@ -542,6 +542,7 @@ def test_a_garrisoned_unit_is_unpickable_until_the_toggle_is_on() -> None:
 # --- Show Inactive Units (Unit State) -----------------------------------
 
 _REMOVE = 7  # Unit State "Remove"
+_ALIVE = 2
 
 
 def test_show_inactive_ships_checked_and_reaches_the_cache_and_summary() -> None:
@@ -674,6 +675,34 @@ def test_setting_a_selected_unit_inactive_with_the_filter_off_drops_it_from_the_
 
         window.undo()
         assert mv.pick_unit_at(pos) is not None, "undo brings it back into the index"
+    finally:
+        conftest.close_window(window)
+
+
+def test_a_script_state_write_with_the_filter_off_updates_the_pick_index() -> None:
+    """A script's editor.set_status() hides and shows the unit for picking as
+    the inspector's edit does: run_code()'s refresh rebuilds the index."""
+    from descape import scripting, unit_pick
+
+    window = conftest.blank_window()
+    try:
+        window.mode_combo.setCurrentText("Units")
+        house, _pos = _place_wall(window, _HOUSE_CONST)
+        window.show_inactive_action.setChecked(False)
+        mv = window.map_view
+        key = unit_pick.unit_key(1, house)
+        assert mv._unit_index.entry_for_key(key) is not None
+
+        def set_to(value: int):
+            return lambda run: scripting.call(
+                lambda editor: editor.set_status(house, value), run, title="t", label="Script t"
+            )
+
+        assert window.run_code("t", "Script t", set_to(_REMOVE)).ok
+        assert house.status == _REMOVE
+        assert mv._unit_index.entry_for_key(key) is None
+        assert window.run_code("t", "Script t", set_to(_ALIVE)).ok
+        assert mv._unit_index.entry_for_key(key) is not None
     finally:
         conftest.close_window(window)
 

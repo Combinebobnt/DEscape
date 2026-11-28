@@ -34,7 +34,7 @@ DESCAPE_CEILINGS = {
     "player_fields.py": 2200,  # baseline 2026-11-13
     "render_cache.py": 1700,  # baseline 2026-11-13
     "scenario_io.py": 1900,  # 2026-11-25: TASK-057 compat load seam and newest_structure_version()
-    "settings.py": 3900,  # 2026-11-25: TASK-270 saved-view keybind rows and store memo; memo globals live on this module
+    "settings.py": 4000,  # 2026-11-28: GH #39 aura ring toggles and keybind rows; memo globals live on this module
     "settings_dialog.py": 2600,  # baseline 2026-11-13
     "trigger_model.py": 1700,  # baseline 2026-11-13
     "unit_model.py": 2200,  # baseline 2026-11-13

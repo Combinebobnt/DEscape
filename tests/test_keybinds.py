@@ -206,6 +206,7 @@ def test_assigning_a_taken_keybind_auto_clears_the_conflict_and_warns() -> None:
 # Every checkable, non-radio keybind action. The Filters rows live only in the
 # Filters button's popup menu, so they're the ones most likely to stop firing.
 _TOGGLE_ACTION_IDS = (
+    "macro_record",
     "view_isometric",
     "view_distance_ticks",
     "view_show_sprites",
@@ -222,6 +223,8 @@ _TOGGLE_ACTION_IDS = (
     "view_range_rings_buildings",
     "view_range_rings_revealers",
     "view_range_rings_selected_revealers",
+    "view_range_rings_selected_auras",
+    "view_range_rings_auras",
     "view_player_cameras",
     "view_trigger_overlay",
     "view_trigger_ghosts",

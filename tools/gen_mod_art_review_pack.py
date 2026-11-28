@@ -13,6 +13,8 @@ pale terrain, so a reviewer can see which cell an object belongs to:
 - d: the same trees in Stepped with Mod Art off (the install's trees).
 - e: a player-1 Watch Tower (const 79), Stepped, Mod Art on.
 - f: checkered ground only, frame b's rect moved along +y: the specificity frame.
+- g, h, i: the same tower for GAIA, player 5 (teal) and player 8 (orange)
+  (TASK-673: a .smx player pixel takes its owner's palette row).
 
 Injects, each the one defect its check asks about:
 - `mod-off` (coarse): no mod resolves, so a, b, c draw the install's trees.
@@ -22,6 +24,9 @@ Injects, each the one defect its check asks about:
 - `no-tint`: an .smx frame's player-colour layer is dropped.
 - `shifted`: every .smx frame's hotspot moved one native tile width, and every
   Flat icon one tile, so the art lands beside its own tile.
+- `row-swap` (localized): teal's and orange's palette rows trade places.
+- `sld-tint`: no palette rows, so .smx player pixels take the old grey and
+  the .sld multiply, about half as bright.
 
 The reach inject the plan listed ("reach left at the constants") is replaced
 by tests/test_mod_graphics.py's synthetic wide-mod dirty-bbox test: no active
@@ -63,12 +68,13 @@ CHECKER = (14, 0)  # DESERT_SAND, GRASS_1: one diamond cell per tile
 OWN_CELL = 32  # SNOW: the pale cell under each object
 TREE_TILES = ((50, 50), (52, 50), (50, 52), (52, 52))
 TOWER_TILE = (70, 50)
+TOWER_TEAMS = {"e": 1, "g": 0, "h": 5, "i": 8}  # frame -> the tower's player
 GROUND_SHIFT_TILES = 30
 PAD_PX = 24
 STYLES = {"a": "flat", "b": "stepped", "c": "sloped"}
 
 
-def _scenario(with_trees: bool, with_tower: bool, pale: bool = True):
+def _scenario(with_trees: bool, with_tower: bool, pale: bool = True, tower_player: int = 1):
     from descape.scenario_io import BLANK_TEMPLATE_PATH, load_map_and_units
     from descape.unit_model import UnitEditModel
 
@@ -82,7 +88,7 @@ def _scenario(with_trees: bool, with_tower: bool, pale: bool = True):
         for x, y in TREE_TILES:
             model.add(0, TREE, x + 0.5, y + 0.5)
     if with_tower:
-        model.add(1, TOWER, TOWER_TILE[0] + 0.5, TOWER_TILE[1] + 0.5)
+        model.add(tower_player, TOWER, TOWER_TILE[0] + 0.5, TOWER_TILE[1] + 0.5)
     return loaded
 
 
@@ -156,12 +162,38 @@ def _inject_shifted():
     return [(smx_decoder.SMXFile, "decode_frame", moved), (RENDER, "_draw_unit", draw_left)]
 
 
+def _inject_row_swap():
+    """Teal's and orange's palette rows (TEAM_COLORS slots 5 and 8) trade places."""
+    from descape import mod_graphics
+
+    real = mod_graphics.player_rows
+
+    def swapped():
+        rows = real()
+        if rows is None:
+            return None
+        out = rows.copy()
+        out[[5, 8]] = rows[[8, 5]]
+        return out
+
+    return [(mod_graphics, "player_rows", swapped)]
+
+
+def _inject_sld_tint():
+    """No palette rows: .smx player pixels fall back to the grey and the .sld multiply."""
+    from descape import mod_graphics
+
+    return [(mod_graphics, "player_rows", lambda: None)]
+
+
 INJECTS = {
     "mod-off": _inject_mod_off,
     "wrong-palette": _inject_wrong_palette,
     "section-swap": _inject_section_swap,
     "no-tint": _inject_no_tint,
     "shifted": _inject_shifted,
+    "row-swap": _inject_row_swap,
+    "sld-tint": _inject_sld_tint,
 }
 COARSE_INJECT = "mod-off"
 
@@ -223,7 +255,8 @@ def _full_images(inject: str | None, extra=()) -> dict[str, np.ndarray]:
     from descape import asset_source, mod_graphics
 
     _setup()
-    trees, tower = _scenario(True, False), _scenario(False, True)
+    trees = _scenario(True, False)
+    towers = {fid: _scenario(False, True, tower_player=player) for fid, player in TOWER_TEAMS.items()}
     patches = ([] if inject is None else INJECTS[inject]()) + list(extra)
     out = {}
     with _patched(patches):
@@ -231,7 +264,8 @@ def _full_images(inject: str | None, extra=()) -> dict[str, np.ndarray]:
         asset_source.clear_art_caches()
         for fid, style in STYLES.items():
             out[fid] = _render(trees, style)
-        out["e"] = _render(tower, "stepped")
+        for fid, tower in towers.items():
+            out[fid] = _render(tower, "stepped")
         mod_graphics.set_enabled(False)
         asset_source.clear_art_caches()
         out["d"] = _render(trees, "stepped")
@@ -239,7 +273,7 @@ def _full_images(inject: str | None, extra=()) -> dict[str, np.ndarray]:
     return out
 
 
-FRAME_STYLES = {**STYLES, "d": "stepped", "e": "stepped"}
+FRAME_STYLES = {**STYLES, "d": "stepped", **dict.fromkeys(TOWER_TEAMS, "stepped")}
 
 
 def _grounds() -> dict[str, tuple[np.ndarray, np.ndarray]]:
@@ -321,19 +355,53 @@ def _measure(images: dict[str, np.ndarray]) -> dict[str, float]:
         out[f"{fid} foreign px"] = float((art & _foreign_px(images[fid])).sum())
     e = images["e"].astype(int)
     out["e blue px"] = float(((e[..., 2] > 100) & (e[..., 0] < 60) & (e[..., 1] < 60)).sum())  # band ~(0, 0, 140)
+    for fid, mask in _team_masks().items():
+        team = images[fid][mask][:, :3].astype(float)
+        if not len(team):
+            team = np.zeros((1, 3))
+        out[f"{fid} team luma"] = float((team @ np.array([0.299, 0.587, 0.114])).mean())
+        for c, name in enumerate("rgb"):
+            out[f"{fid} team {name}"] = float(team[:, c].mean())
     return out
 
 
+_TEAM_MASKS = None
+
+
+def _team_masks() -> dict[str, np.ndarray]:
+    """Per tower frame, the px its .smx player pixels draw: those a magenta palette row moves."""
+    global _TEAM_MASKS
+    if _TEAM_MASKS is None:
+        from descape import mod_graphics
+
+        real = mod_graphics.player_rows
+
+        def magenta():
+            rows = real()
+            return None if rows is None else np.broadcast_to(np.array([255, 0, 255], np.uint8), rows.shape).copy()
+
+        clean = _frame_images(None)
+        marked = _frame_images(None, [(mod_graphics, "player_rows", magenta)])
+        _TEAM_MASKS = {fid: rp.changed_pixels(clean[fid], marked[fid]) for fid in TOWER_TEAMS}
+    return _TEAM_MASKS
+
+
 # Which frames each inject must change, and only those: d (Mod Art off) and f (bare ground) never.
+_TOWERS = set(TOWER_TEAMS)
 EXPECTED_REACH = {
-    "mod-off": {"a", "b", "c", "e"},
-    "wrong-palette": {"a", "b", "c", "e"},
+    "mod-off": {"a", "b", "c"} | _TOWERS,
+    "wrong-palette": {"a", "b", "c"} | _TOWERS,
     "section-swap": {"a", "b", "c"},
-    "no-tint": {"e"},
-    "shifted": {"a", "b", "c", "e"},
+    "no-tint": _TOWERS - {"g"},  # GAIA's row is what the decoder leaves in MAIN
+    "shifted": {"a", "b", "c"} | _TOWERS,
+    "row-swap": {"h", "i"},
+    "sld-tint": _TOWERS,
 }
+SLD_TINT_LUMA_RATIO = 0.7  # of clean's team-px luma; the grey path is about half as bright
 BLUE_MIN_PX = 20  # clean e has 43; no-tint must leave none
-SHIFT_COVER_RATIO = 0.6  # of clean's own-cell share; shifted measured 0.39 (a), 0.46 (b, c), 0.06 (e)
+# Of clean's own-cell share. Shifted measured 0.41x (a), 0.60x (b, c), 0.21x (towers) on 2026-11-28;
+# the trees' clean share had drifted from 0.459 to 0.367 since 0.6 was set (0.46x then).
+SHIFT_COVER_RATIO = 0.7
 SPECKLE_RATIO = 3  # section-swap's foreign px in b over clean's; measured 12x (192 against 16)
 SECTION_SWAP_FRACTION = 0.10  # of the frame
 
@@ -351,6 +419,9 @@ def _spec() -> rp.PackSpec:
             ("d", "The same map area, angled view."),
             ("e", "A second map area, angled view."),
             ("f", "A third map area, angled view, same crop size and zoom as the second frame."),
+            ("g", "The same second map area, angled view."),
+            ("h", "The same second map area, angled view."),
+            ("i", "The same second map area, angled view."),
         )
     )
     ground = (
@@ -427,6 +498,29 @@ def _spec() -> rp.PackSpec:
             ),
             frames=("f",),
             answers=("OBJECTS-PRESENT", "GROUND-ONLY", "CANNOT-TELL"),
+        ),
+        rp.Check(
+            id="q7",
+            question=(
+                "First describe every colour on the building, including any band, trim or banner, and how light "
+                "or dark each is. Then name the hue of its team-colour band or trim, the strongly coloured part "
+                "that is not stone, wood, foliage or roof: BLUE, TEAL (green-blue or cyan), ORANGE, WHITE (white "
+                "or a very pale grey), or OTHER (any other colour, a mid or dark grey, or no such part)."
+            ),
+            frames=("e", "g", "h", "i"),
+            answers=("BLUE", "TEAL", "ORANGE", "WHITE", "OTHER", "CANNOT-TELL"),
+        ),
+        rp.Check(
+            id="q8",
+            question=(
+                "First describe the building's team-colour band or trim (the strongly coloured part that is not "
+                "stone, wood, foliage or roof): its colour, and how light it is compared with the lightest stone "
+                "on the same building. Then: VIVID if the band is a bright, strongly saturated colour about as "
+                "light as that stone or lighter, DEEP if it is a dark or dim shade of its colour, clearly darker "
+                "than that stone."
+            ),
+            frames=("e", "h", "i"),
+            answers=("VIVID", "DEEP", "CANNOT-TELL"),
         ),
     )
     return rp.PackSpec(
@@ -516,7 +610,7 @@ def check() -> None:
                 failures.append(f"no-tint: {m['e blue px']:.0f} saturated blue px left on the tower")
         elif m["e blue px"] < BLUE_MIN_PX:
             failures.append(f"{run}: {m['e blue px']:.0f} saturated blue px on the tower, under {BLUE_MIN_PX}")
-    for fid in ("a", "b", "c", "e"):
+    for fid in ("a", "b", "c", *TOWER_TEAMS):
         key = f"{fid} own-cell cover"
         if measured["shifted"][key] > SHIFT_COVER_RATIO * measured["clean"][key]:
             failures.append(f"shifted: {key} {measured['shifted'][key]:.3f} is not under "
@@ -524,6 +618,23 @@ def check() -> None:
     if measured["section-swap"]["b foreign px"] < SPECKLE_RATIO * max(1.0, measured["clean"]["b foreign px"]):
         failures.append(f"section-swap: b foreign px {measured['section-swap']['b foreign px']:.0f} not "
                         f"{SPECKLE_RATIO}x clean's {measured['clean']['b foreign px']:.0f}")
+    for fid in TOWER_TEAMS:
+        key = f"{fid} team luma"
+        if measured["sld-tint"][key] > SLD_TINT_LUMA_RATIO * measured["clean"][key]:
+            failures.append(f"sld-tint: {key} {measured['sld-tint'][key]:.0f} is not under "
+                            f"{SLD_TINT_LUMA_RATIO} x clean's {measured['clean'][key]:.0f}")
+
+    def team_rgb(run, fid):
+        return np.array([measured[run][f"{fid} team {c}"] for c in "rgb"])
+
+    for fid, other in (("h", "i"), ("i", "h")):
+        swapped = team_rgb("row-swap", fid)
+        if np.abs(swapped - team_rgb("clean", other)).sum() >= np.abs(swapped - team_rgb("clean", fid)).sum():
+            failures.append(f"row-swap: {fid}'s team colour is not nearer clean {other}'s than its own")
+    for fid in EXPECTED_REACH["row-swap"]:
+        comp = reach["row-swap"].get(fid, (0, 0))[1]
+        if comp >= coarse.get(fid, (0, 0))[1]:
+            failures.append(f"inject row-swap: {fid} component {comp}px is not under the coarse inject's")
     if failures:
         for f in failures:
             print(f"FAIL: {f}")

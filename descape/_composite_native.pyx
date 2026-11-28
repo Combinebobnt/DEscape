@@ -19,7 +19,7 @@ from libc.string cimport memcpy, memset
 
 # Bump on any signature or semantics change, together with
 # composite_backend.EXPECTED_KERNEL_ABI, so a stale build is never used.
-KERNEL_ABI = 11
+KERNEL_ABI = 12
 
 
 cdef inline bint _gather_scatter(
@@ -1520,22 +1520,33 @@ cdef inline uint8_t _clip_u8(float v) noexcept nogil:
     return <uint8_t>v
 
 
-def tint_rgba(uint8_t[:, :, ::1] out, const uint8_t[:, :, ::1] playercolor, int r, int g, int b):
+def tint_rgba(uint8_t[:, :, ::1] out, const uint8_t[:, :, ::1] playercolor, int r, int g, int b,
+              const uint8_t[:, ::1] row):
     """unit_sprites._tinted on `out`, a copy of main, in place: each pixel
     playercolor covers (alpha > 0 and red > 0) becomes rgb * (1 - cov) +
-    rgb * t * cov, with cov = red / 255 and t = (r, g, b) / 255."""
+    rgb * t * cov, with cov = red / 255 and t = (r, g, b) / 255. With a
+    (256, 3) `row` (else (0, 3)), a pixel smx_decoder marked (alpha > 0,
+    red 0, blue 255) becomes row[green]."""
     cdef Py_ssize_t h = out.shape[0], w = out.shape[1], y, x, c
     cdef float t[3]
     cdef float cov, keep, v
+    cdef bint lookup = row.shape[0] > 0
     if out.shape[2] != 4 or playercolor.shape[0] != h or playercolor.shape[1] != w or playercolor.shape[2] != 4:
         raise ValueError("out and playercolor must be (h, w, 4) and the same size")
+    if lookup and (row.shape[0] != 256 or row.shape[1] != 3):
+        raise ValueError("row must be (256, 3) or (0, 3)")
     t[0] = <float>r / <float>255.0
     t[1] = <float>g / <float>255.0
     t[2] = <float>b / <float>255.0
     with nogil:
         for y in range(h):
             for x in range(w):
-                if playercolor[y, x, 3] == 0 or playercolor[y, x, 0] == 0:
+                if playercolor[y, x, 3] == 0:
+                    continue
+                if playercolor[y, x, 0] == 0:
+                    if lookup and playercolor[y, x, 2] == 255:
+                        for c in range(3):
+                            out[y, x, c] = row[playercolor[y, x, 1], c]
                     continue
                 cov = <float>playercolor[y, x, 0] / <float>255.0
                 keep = <float>1.0 - cov

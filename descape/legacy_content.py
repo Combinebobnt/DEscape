@@ -299,7 +299,8 @@ def write_palettes(out: Path, raw: bytes, ramp) -> None:
     folder.mkdir(parents=True)
     (folder / PALETTE_NAME).write_bytes(raw)
     (folder / PALETTES_CONF).write_text(f"{PALETTE_ID},{PALETTE_NAME}\n", encoding="utf-8")
-    (folder / WHITE_PLAYER_PALETTE).write_text(jasc_palette(ramp), encoding="latin-1")
+    # Bytes, not text: Windows text mode turns the CRLF rows into CR CR LF, which shifts the count line.
+    (folder / WHITE_PLAYER_PALETTE).write_bytes(jasc_palette(ramp).encode("latin-1"))
 
 
 def jasc_palette(colours) -> str:

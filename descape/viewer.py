@@ -5,7 +5,7 @@ descape.scenario_write for the write path itself.
 
 This module is the main window. ViewerWindow owns the menus, toolbar, mode
 switching, the render pipeline and every edit callback, and is this module's
-class plus 24 mixins, one module per area:
+class plus 25 mixins, one module per area:
 
 - viewer.py: the class head, __init__, mode switching, the title, the Qt
   event overrides and icon re-ink, the status log, the info-tree and combo
@@ -39,6 +39,7 @@ class plus 24 mixins, one module per area:
 - viewer_region.py: region select, the clipboard and its dialogs, paste,
   lift and transform, fill, the eyedropper and mirror.
 - viewer_prefabs.py: Save as Prefab and the Prefabs tab's operations.
+- viewer_macros.py: macro recording hooks, replay and its session restore.
 - viewer_render.py: _apply_dirty, warms, placeholders, reach, the viewport,
   _render_current and refresh_map.
 - viewer_triggers.py: trigger editing, from _ensure_trigger_edits to
@@ -61,7 +62,7 @@ Rules of the split (tests/test_viewer_split.py checks them):
 
 - A mixin defines no __init__, no Qt event override and no signal: all
   instance state is created in ViewerWindow.__init__.
-- No name is defined by two of the 25 classes.
+- No name is defined by two of the 26 classes.
 - The mixins precede QMainWindow in ViewerWindow's bases.
 - A mixin module never imports this one at runtime. A module-level name two
   modules need lives in viewer_common.py.
@@ -171,6 +172,7 @@ from descape.edit_history import (
 from descape.favorites_dialog import UnitFavoritesDialog
 from descape.find_dialog import FindDialog
 from descape.history_dialog import EditHistoryDialog
+from descape.macro_recorder import MacroRecorder
 from descape.map_options_panel import MapOptionsPanel
 from descape.map_view import MapView
 from descape.messages_model import MessagesEditModel
@@ -211,7 +213,6 @@ from descape.viewer_common import (
     _LEFT_PAGE_INFO,
     HOVER_IDLE_TEXT,
     MINIMAP_DEBOUNCE_MS,
-    FontScaledWidth,
     StatRow,
     _RotationDrag,
     _sync_hi_res,
@@ -224,6 +225,7 @@ from descape.viewer_game_launch import _ViewerGameLaunchMixin
 from descape.viewer_history import _ViewerHistoryMixin
 from descape.viewer_info import _ViewerInfoMixin
 from descape.viewer_legacy_convert import _ViewerLegacyConvertMixin
+from descape.viewer_macros import _ViewerMacrosMixin
 from descape.viewer_menus import _ViewerMenusMixin
 from descape.viewer_objectives import _ViewerObjectivesMixin
 from descape.viewer_options import _ViewerOptionsMixin
@@ -428,13 +430,10 @@ class ViewerWindow(
     _ViewerUnitMoveMixin, _ViewerUnitPlaceMixin, _ViewerUnitOpsMixin,
     _ViewerUnitEditMixin, _ViewerHistoryMixin, _ViewerViewMixin,
     _ViewerTriggerOverlayMixin, _ViewerOptionsMixin, _ViewerToolStateMixin,
-    _ViewerStrokesMixin, _ViewerCloneStampMixin, _ViewerRegionMixin, _ViewerPrefabsMixin, _ViewerRenderMixin,
+    _ViewerStrokesMixin, _ViewerCloneStampMixin, _ViewerRegionMixin, _ViewerPrefabsMixin, _ViewerMacrosMixin, _ViewerRenderMixin,
     _ViewerTriggersMixin, _ViewerLegacyConvertMixin, _ViewerGameLaunchMixin, _ViewerFileMixin, _ViewerFindMixin, _ViewerInfoMixin,
     _ViewerObjectivesMixin, QMainWindow,
 ):
-    # GH #142: the View info page's minimumSizeHint width at the baseline font (the stats table).
-    # A class attribute: FontScaledWidth only resolves on attribute access through a class.
-    INFO_PAGE_MIN_USEFUL_WIDTH = FontScaledWidth(210)
     # File > Open Recent's Clear entry, None while the list is empty.
     clear_recent_action: QAction | None = None
     _icon_reink_pending = False
@@ -538,6 +537,12 @@ class ViewerWindow(
         # them regardless of enabled state. This flag is what actually
         # makes such a call a no-op rather than a reentrant interleave.
         self._busy = False
+        # TASK-261: the macro recording, a replay's flag and its commit signal, the status-bar label (macro_menu.py).
+        self._macro_recorder = MacroRecorder()
+        self._replaying = self._macro_hit = False
+        # A Unit Line or Unit Shape press's tool fields, for the step its release records.
+        self._macro_press_fields = None
+        self.macro_status_label = None
         # TASK-357: every first trigger parse shows progress, and offers Cancel inside this flag's span.
         self._trigger_read_cancellable = False
         # TASK-668: set by _run_first_trigger_parse(); no warm may start inside its processEvents().
@@ -561,6 +566,8 @@ class ViewerWindow(
         self._trigger_ref_cache: tuple[int, dict | None] | None = None
         # (_trigger_gen, trigger_range effects) behind _trigger_range_effects(); never a sentinel.
         self._trigger_range_cache: tuple[int, tuple] | None = None
+        # ((_trigger_gen, id(manager)), {player: Overrides}) behind _tech_trigger_overrides() (GH #49 slice 3).
+        self._tech_range_cache: tuple[tuple[int, int], dict] | None = None
         # The in-flight first-paint report a load is accumulating canvas
         # paint time into, or None when nothing is pending. See
         # _on_canvas_paint_timed().
@@ -899,7 +906,7 @@ class ViewerWindow(
         self.stats_player_combo = _ShrinkingComboBox()
         self.stats_player_combo.setSizeAdjustPolicy(QComboBox.AdjustToContents)
         self.stats_player_combo.setEnabled(False)
-        self.stats_player_combo.currentIndexChanged.connect(lambda _index: self._update_player_stats())
+        self.stats_player_combo.currentIndexChanged.connect(lambda _index: self._on_stats_player_picked())
         self._stats_player_row = QTreeWidgetItem(self._info_sections["Player"])
         self._stats_player_row.setFirstColumnSpanned(True)
         # Left-aligned at content width; fit_columns() keeps the cell inside the viewport, so a long label elides.
@@ -1328,7 +1335,7 @@ class ViewerWindow(
                 self._widen_left_column(TerrainPanel.MIN_USEFUL_WIDTH)
         if self.mode == "view":
             with perf_trace.phase("widen_left"):
-                self._widen_left_column(self.INFO_PAGE_MIN_USEFUL_WIDTH)
+                self._widen_left_column(self._info_drag_floor())
         if self.scenario is not None and self.scenario.trigger_read_supported != triggers_known:
             with perf_trace.phase("info"):
                 self._update_info()
@@ -1421,7 +1428,8 @@ class ViewerWindow(
         self._apply_toolbar_overflow()
 
     def closeEvent(self, event) -> None:
-        if not self._confirm_discard_changes():
+        # A recording's save prompt comes after the discard check, and its Cancel cancels the quit.
+        if not self._confirm_discard_changes() or not self.macro_stop_and_prompt(cancellable=True):
             event.ignore()
             return
         # The warm's real lifetime boundary. Without this a window closed

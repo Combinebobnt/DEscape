@@ -1,6 +1,6 @@
 # Map Tools
 
-These commands work on the whole map, or on many objects at once, from any mode. They live in the Map, Edit and Tools menus. Each one that changes the map is one undo step, except Resize Map, which cannot be undone. For an edit none of them covers, **Tools > Scripts** runs your own Python against the open map, also as one undo step, and **Tools > Addons** holds commands that addons add: see [Scripts and Addons](scripts-and-addons.md).
+These commands work on the whole map, or on many objects at once, from any mode. They live in the Map, Edit and Tools menus. Each one that changes the map is one undo step, except Resize Map, which cannot be undone. For an edit none of them covers, **Tools > Scripts** runs your own Python against the open map, also as one undo step, and **Tools > Addons** holds commands that addons add: see [Scripts and Addons](scripts-and-addons.md). To repeat a run of terrain edits at other spots, record it as a macro: see [Macros](macros.md).
 
 ## Resize Map
 
@@ -48,7 +48,7 @@ Its trigger checks report areas and locations off the map, a Create Object or Pl
 
 Its Train and research buttons check warns when a Change Train Location, Add Train Location or Change Research Location effect's button won't show: a unit the civ can't have, a tech the player's starting age already researched, one hidden by a lower-id unit, a covered tech, or a slot with no button.
 
-Each finding is an Error, a Warning or Info, and a check that could not run says why. Missing scenario instructions are listed but left out of the summary line's finding count, and a map whose only finding is that one counts as clean on every check: campaign scenarios usually keep their instructions outside the scenario file. Findings are marked on the map while the dialog is open. Double-click one to jump to its tile, unit or trigger (a trigger finding opens Triggers mode on that trigger), and press Refresh to check again after a fix.
+Each finding is an Error, a Warning or Info, and a check that could not run says why. Missing scenario instructions are listed but left out of the summary line's finding count, and a map whose only finding is that one counts as clean on every check: campaign scenarios usually keep their instructions outside the scenario file. Findings are marked on the map while the dialog is open. Double-click one to jump to its tile, unit or trigger (a trigger finding opens Triggers mode on that trigger), and press Refresh to check again after a fix. A trigger finding still finds its trigger after triggers are added, deleted or moved; when its trigger has been deleted since the check, or its condition or effect changed, it selects nothing in its place: the Status Log says so and asks for a Refresh, and a changed condition or effect selects only its trigger.
 
 ## Find and Replace
 

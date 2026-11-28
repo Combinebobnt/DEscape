@@ -846,6 +846,9 @@ _range_rings_revealers: bool | None = None
 _range_rings_buildings: bool | None = None
 # Rings on selected map revealers, beside Selected Buildings (_range_rings). Off by default.
 _range_rings_selected_revealers: bool | None = None
+# GH #39 part 2: aura outlines on the selection and on every aura unit. Off by default.
+_range_rings_selected_auras: bool | None = None
+_range_rings_auras: bool | None = None
 # GH #49 slice 2: a dashed ring per trigger that changes a selected building's
 # range. ON by default: it draws only once Selected Buildings is on anyway.
 _range_rings_triggers: bool | None = None
@@ -1054,6 +1057,36 @@ def set_range_rings_selected_revealers(enabled: bool) -> None:
     _range_rings_selected_revealers = enabled
     config = _load_config()
     config["range_rings_selected_revealers"] = enabled
+    _save_config(config)
+
+
+def get_range_rings_selected_auras() -> bool:
+    global _range_rings_selected_auras
+    if _range_rings_selected_auras is None:
+        _range_rings_selected_auras = bool(_load_config().get("range_rings_selected_auras", False))
+    return _range_rings_selected_auras
+
+
+def set_range_rings_selected_auras(enabled: bool) -> None:
+    global _range_rings_selected_auras
+    _range_rings_selected_auras = enabled
+    config = _load_config()
+    config["range_rings_selected_auras"] = enabled
+    _save_config(config)
+
+
+def get_range_rings_auras() -> bool:
+    global _range_rings_auras
+    if _range_rings_auras is None:
+        _range_rings_auras = bool(_load_config().get("range_rings_auras", False))
+    return _range_rings_auras
+
+
+def set_range_rings_auras(enabled: bool) -> None:
+    global _range_rings_auras
+    _range_rings_auras = enabled
+    config = _load_config()
+    config["range_rings_auras"] = enabled
     _save_config(config)
 
 
@@ -1401,6 +1434,8 @@ OVERLAY_COLORS: list[tuple[str, str, str]] = [
     # View > Layers > Fish Outlines (TASK-499).
     ("fish_outline", "Fish outlines", "#3cc8ff"),
     ("range_ring", "Range ring", "#404040"),
+    # View > Range Rings > Selected Auras / All Auras (GH #39), the Hero Glow gold.
+    ("range_aura", "Aura ring", "#ffcd32"),
     ("ruler_line", "Line and endpoints", "#ff8228"),
     ("ruler_label", "Label text", "#ffbe6e"),
     ("ruler_label_outline", "Label outline", "#000000"),
@@ -3072,6 +3107,10 @@ REBINDABLE_ACTIONS: list[tuple[str, str, str]] = [
     # Ships unbound, same reasoning as view_distance_ticks above.
     ("view_range_rings_selected_revealers", "Range Rings: Selected Map Revealers", ""),
     # Ships unbound, same reasoning as view_distance_ticks above.
+    ("view_range_rings_selected_auras", "Range Rings: Selected Auras", ""),
+    # Ships unbound, same reasoning as view_distance_ticks above.
+    ("view_range_rings_auras", "Range Rings: All Auras", ""),
+    # Ships unbound, same reasoning as view_distance_ticks above.
     ("view_player_cameras", "Player Cameras", ""),
     # Ships unbound, same reasoning as view_distance_ticks above.
     ("view_trigger_overlay", "Trigger Overlay", ""),
@@ -3126,6 +3165,10 @@ REBINDABLE_ACTIONS: list[tuple[str, str, str]] = [
     # titles a section by prefix and "tool" already means the toolbar tools.
     # Ships unbound, same reasoning as view_distance_ticks above.
     ("analysis_run", "Map Analysis", ""),
+    # Tools' macro rows (TASK-261), in menu order; ship unbound.
+    ("macro_record", "Record Macro", ""),
+    ("macro_run", "Run Macro Here", ""),
+    ("macro_manage", "Manage Macros", ""),
     # Tools > Scripts. "script_", not "tools_", for analysis_run's reason; ships unbound.
     ("script_open_folder", "Open Scripts Folder", ""),
     # Tools > Addons, likewise.
@@ -3262,6 +3305,7 @@ KEYBIND_SECTION_TITLES: dict[str, str] = {
     "map": "Map",
     "launch": "Game Launch",
     "analysis": "Analysis",
+    "macro": "Macros",
     "script": "Scripts",
     "addon": "Addons",
     "view": "View",

@@ -586,6 +586,28 @@ def test_every_waterfall_run_is_a_distinct_waterfall_with_ink_above_its_anchor(u
         assert int((ys < piece.draw.hotspot_y).sum()) >= floor * len(ys), (unit_const, variant)
 
 
+@pytest.mark.parametrize("unit_const", [
+    896, 1635,
+    pytest.param(2598, marks=pytest.mark.xfail(strict=True, reason="SWFALL's foam lands 2.6-4.2 tiles off its anchor")),
+])
+def test_every_waterfall_run_lands_its_foam_pool_on_its_own_tile(unit_const):
+    """The lowest third of each run's ink (the foam pool) has its centroid
+    inside the unit's own tile diamond around the hotspot. Measured 2026-11-28
+    at tile_px 32 / 64 / 128, diamond distance (1.0 = the tile's edge): at most
+    0.65 for the large runs, 2.64-4.21 for SWFALL, whose pivot sits on the
+    fall's edge."""
+    _require_install()
+    _stem, runs, _per_run = WATERFALLS[unit_const]
+    half_w, half_h = iso_geometry.half_dims(render_paint.SMALL_MAP_TILE_PIXELS)
+    for variant in range(runs):
+        (piece,) = unit_sprites.sprite_pieces_for(unit_const, float(variant), 0, half_w)
+        ys, xs = np.nonzero(piece.draw.rgba[..., 3] > 0)
+        foam = np.argsort(ys, kind="stable")[-(len(ys) // 3):]
+        dx = xs[foam].mean() - piece.draw.hotspot_x
+        dy = ys[foam].mean() - piece.draw.hotspot_y
+        assert abs(dx) / half_w + abs(dy) / half_h <= 1.0, (unit_const, variant, round(dx, 1), round(dy, 1))
+
+
 def _in_run_pairs(atlas: str, per_run: int) -> list[tuple[int, int]]:
     """(rotated, unrotated neighbour) index pairs inside one ImageAngles run."""
     folder = asset_source.get_install_path() / asset_source.PARTICLE_SUBPATH

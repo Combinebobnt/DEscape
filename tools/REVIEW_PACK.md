@@ -83,6 +83,21 @@ not vacuous.
    round only. A later round can still come back the other way, so a clean 3/3
    is not proof across rounds.
 
+## Checks logged untrusted
+
+A check whose matching inject has never flipped it in a blind pilot stays in
+its pack, but every verdict it returns is logged untrusted under rule 4. Its
+inject stays too, for `--check`'s reach and bound assertions only.
+
+- **native_tier's `ground_continuity`.** `column-shift` rolls one band of the
+  96 level's furrow texture by half a furrow period. Two blind pilots, before
+  and after the angled texture prefilter, answered `CONTINUOUS` on both
+  frames: reviewers drew a line along the strip's edge but read a half-period
+  jog of evenly spaced furrows as still in step. Sampling geometry at every
+  level, 96 included, is pinned by `tests/test_texture_continuity.py` on a
+  stand-in texture; the real 96 furrow texture's content has no trusted
+  check.
+
 ## What a verdict may not close
 
 - **Anything whose oracle is AoE2:DE itself** - ramp geometry, team-colour

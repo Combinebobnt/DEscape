@@ -94,7 +94,7 @@ def test_shared_reset_list_has_no_duplicates() -> None:
 
 
 def test_no_tool_hand_rolls_its_own_reset_list() -> None:
-    offenders = [path.name for path in sorted(TOOLS_DIR.glob("*.py")) if "setattr(settings_module" in path.read_text()]
+    offenders = [path.name for path in sorted(TOOLS_DIR.glob("*.py")) if "setattr(settings_module" in path.read_text(encoding="utf-8")]
     assert not offenders, (
         f"{offenders} reset descape.settings globals by hand, which is how eight copies drifted -- "
         "call testkit.settings_isolation.isolate_settings() instead."

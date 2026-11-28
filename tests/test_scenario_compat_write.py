@@ -77,7 +77,8 @@ def test_write_compat_refuses_the_guarded_destinations(tmp_path) -> None:
     subscribed.mkdir(parents=True)
     loop = tmp_path / "loop"
     loop.symlink_to(loop)
-    for path in (subscribed / "a.aoe2scenario", scenario_io.TEMPLATE_DIR / "a.aoe2scenario", loop / "a.aoe2scenario"):
+    older = tmp_path / "a.scx"  # AoE2:DE bytes never go to an older game's name
+    for path in (subscribed / "a.aoe2scenario", scenario_io.TEMPLATE_DIR / "a.aoe2scenario", loop / "a.aoe2scenario", older):
         with pytest.raises(WriteBlockedError):
             scenario_compat.write_compat(proxy, path, backup=False)
         assert not path.exists()

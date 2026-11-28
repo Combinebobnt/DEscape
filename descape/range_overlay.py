@@ -31,14 +31,22 @@ the base range dropped (they would sit on the solid ring), deduplicated and
 capped at MAX_TRIGGER_RINGS in trigger order. A building whose base range is
 0 still gets a dashed ring when a trigger gives it one. Buildings only, the
 selection ring's BUILDING_TILE_SPANS gate; the always-on layers get none.
+
+Auras (GH #39 part 2) outline the area a hero's, Strategos' or
+Caravanserai's buff reaches, from unit_stats_table.auras(): only the auras
+the game itself shows (an enabled, visible, passive type-155 task; the rule
+is in tools/gen_unit_stats.py), one outline per distinct range and shape. A
+circle is drawn like a range ring; a square is the tile-space rectangle
+aura_shape() gives. Base .dat only: no technology or trigger change applies.
 """
 
 from __future__ import annotations
 
 import math
+from dataclasses import dataclass
 
 from descape import iso_geometry, terrain_palette, trigger_range, unit_kind
-from descape.unit_stats_table import line_of_sight, unit_stats
+from descape.unit_stats_table import auras, line_of_sight, unit_stats
 
 # At most this many dashed trigger rings per building; the Inspector lists every value.
 MAX_TRIGGER_RINGS = 6
@@ -217,6 +225,62 @@ def ring_points(
         )
         for i in range(segments)
     )
+    return _project(samples, style, tile_px, proj, rise_px)
+
+
+@dataclass(frozen=True)
+class AuraShape:
+    """One aura outline in tiles: a circle (equal halves, its radius) or a
+    tile-space rectangle of half extents half_x by half_y."""
+
+    kind: str
+    half_x: float
+    half_y: float
+
+
+def aura_shape(range_tiles: float, kind: str, unit_const: int) -> AuraShape:
+    """The one named place the aura radius rules live, so the in-game pass can
+    flip them in a single edit. A non-building's circle is plain `range_tiles`
+    from its centre; a building's circle takes ring_radius_tiles()' footprint
+    edge rule, and a building's square is its footprint grown by `range_tiles`
+    on every side. A non-building's square is its point grown by the range."""
+    span = terrain_palette.BUILDING_TILE_SPANS.get(unit_const)
+    if kind == "circle":
+        radius = float(range_tiles) if span is None else ring_radius_tiles(range_tiles, span)
+        return AuraShape("circle", radius, radius)
+    sx, sy = span if span is not None else (0, 0)
+    return AuraShape("square", float(range_tiles) + sx / 2.0, float(range_tiles) + sy / 2.0)
+
+
+def aura_shapes(unit_const: int) -> tuple[AuraShape, ...]:
+    """Every aura outline `unit_const` shows, () for most consts. Uncached:
+    BUILDING_TILE_SPANS is read live, as is_ring_building() does."""
+    pairs = auras(unit_const)
+    if not pairs:
+        return ()
+    return tuple(aura_shape(rng, kind, unit_const) for rng, kind in pairs)
+
+
+def aura_points(
+    cx: float,
+    cy: float,
+    shape: AuraShape,
+    style: str,
+    tile_px: int | None = None,
+    proj: iso_geometry.IsoProjection | None = None,
+    rise_px: int = 0,
+) -> list[tuple[float, float]]:
+    """One aura outline around map point (cx, cy) in scene space, implicitly
+    closed like ring_points(). A circle is ring_points(); a square is its four
+    tile-space corners, exact under the projection at one fixed rise."""
+    if shape.kind == "circle":
+        return ring_points(cx, cy, shape.half_x, style, tile_px, proj, rise_px)
+    hx, hy = shape.half_x, shape.half_y
+    corners = ((cx - hx, cy - hy), (cx + hx, cy - hy), (cx + hx, cy + hy), (cx - hx, cy + hy))
+    return _project(corners, style, tile_px, proj, rise_px)
+
+
+def _project(samples, style, tile_px, proj, rise_px) -> list[tuple[float, float]]:
     if style == "flat":
         if tile_px is None:
             raise ValueError("flat needs tile_px")

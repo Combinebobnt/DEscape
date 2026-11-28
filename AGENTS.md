@@ -58,7 +58,11 @@ scope.
   `scenario_write.build_patched()`, which raises `LegacyEditNotAllowed` (a
   `WriteBlockedError`) for any other kind of edit and for a changed tile
   outside the band's corpus-measured terrain ids or elevation;
-  `check_destination()` refuses an `.aoe2scenario` name for one. The band
+  `check_destination()` refuses an `.aoe2scenario` name for one and,
+  mirrored, a `.scn`/`.scx`/`.scx2` name for any other document
+  (`refuse_legacy_suffix()`; an HD Edition header-3 file, which HD saves as
+  `.scx` too, may keep `.scx`), so DE bytes never replace an older game's
+  file. The band
   decides under the file's own game's data, the view-only Age of Kings /
   The Conquerors game's included, as under its stand-in's.
   `legacy_write._allow_for_oracle()` is for `tools/legacy_oracle_pairs.py`
@@ -108,8 +112,9 @@ scope.
     `UnitEditModel.set_cliff_frame()`, cliff consts only, a frame inside the
     const's count; frames chosen by `cliff_chain`; `tests/test_wall_run.py`,
     `tests/test_cliff_chain.py`.
-  - *Replace* (GH #144): `UnitEditModel.replace_type()`, by
-    `unit_model.replaced_rotation()`; `tests/test_unit_replace_type.py`.
+  - *Replace* (GH #144, and its recorded macro step, GH #321):
+    `UnitEditModel.replace_type()`, by `unit_model.replaced_rotation()`;
+    `tests/test_unit_replace_type.py`.
   - *Place Unit's placement rotation* (GH #172, the Unit Brush, GH #170,
     Unit Line / Unit Shape, GH #365, Scatter Units in Region's Random
     facing/variant box, and a script's `editor.add_unit()`):
@@ -123,6 +128,10 @@ scope.
     `UnitEditModel.import_units()`, which refuses a document that had units),
     the rule table only (`unit_rule()`); `tests/test_legacy_convert.py`,
     `tests/test_legacy_convert_oracle.py`.
+  - Not an exception: a macro's replay (GH #321, `descape/viewer_macros.py`)
+    drives the handlers a hand edit drives, so each exception above keeps its
+    scope; a step stores the inputs (pick, facing, cliff piece), never a
+    computed rotation, variant, wall index or cliff frame to write back.
 - Gates carry no rotation at all: every visible gate const has
   `angle_count == 1`, and a gate's orientation lives in its `unit_const`,
   one const per orientation, so "rotating" a gate means swapping the const
@@ -143,8 +152,9 @@ scope.
   existing unit's `unit_const`. Each raises outside its scope rather than
   silently no-op'ing, and that guard is what keeps this rule enforced rather
   than merely documented.
-  - `replace_type()`: Edit > Find and Replace only (GH #144), refusals in
-    `replace_refusal()`; `tests/test_unit_replace_type.py`.
+  - `replace_type()`: Edit > Find and Replace only (GH #144), and a macro's
+    recorded Find and Replace step replayed through the same callbacks (GH
+    #321), refusals in `replace_refusal()`; `tests/test_unit_replace_type.py`.
   - `set_unit_const()`: a gate's four orientation siblings, or a
     non-square object's (bridge, chain, longhouse, blocker) or a 1x1
     wooden bridge's own siblings, only (`descape/gate_orientation.py`,

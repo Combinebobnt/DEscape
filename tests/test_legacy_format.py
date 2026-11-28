@@ -292,6 +292,7 @@ def test_the_window_opens_only_an_allowed_familys_tools_on_a_legacy_document(tmp
             window.save()
             assert sorted(p.name for p in folder.iterdir()) == ["old.scx", "old.scx.bak", "old.scx.orig"]
             assert window._save_as_filter() == "The Conquerors scenario (*.scx)"
+            assert window._save_as_suffixed(str(folder / "copy")) == str(folder / "copy.scx")
             window._untitled = True  # a recovered autosave slot
             assert Path(window._save_as_start_path()).name == "Untitled.scx"
             window._untitled = False

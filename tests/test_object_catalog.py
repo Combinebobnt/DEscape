@@ -481,7 +481,9 @@ def test_civs_is_omitted_when_every_civ_can_and_only_set_with_a_location() -> No
     objects, techs = object_catalog.dat_objects(), object_catalog.dat_techs()
     assert "civs" not in objects[74] and "civs" not in techs[22], "Militia and Loom are for everyone"
     assert all("train" in row for row in objects.values() if "civs" in row)
-    assert all("research" in row for row in techs.values() if "civs" in row)
+    assert all(
+        "research" in row or "range" in row or "range_upgrades" in row for row in techs.values() if "civs" in row
+    )
     assert all(row["civs"] == sorted(row["civs"]) for row in [*objects.values(), *techs.values()] if "civs" in row)
 
 

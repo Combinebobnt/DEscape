@@ -7,16 +7,14 @@ import weakref
 from contextlib import contextmanager, suppress
 
 from PyQt5.QtCore import Qt
-from PyQt5.QtWidgets import (
-    QApplication,
-    QMessageBox,
-)
+from PyQt5.QtWidgets import QApplication
 
 from descape import (
     cliff_chain,
     debug_log,
     eraser,
     legacy_write,
+    macro_steps,
     perf_trace,
     place_rotation,
     render_cache_splice,
@@ -82,16 +80,27 @@ class _ViewerStrokesMixin:
     # one undo step, but repaints live as it's dragged. See edit_history.py's
     # module docstring for why nothing here writes to a tile directly.
 
-    def on_edit_stroke_start(self) -> None:
+    def on_edit_stroke_start(self, button=None) -> None:
+        """`button` is MapView's pressed one unless given (a macro replay gives it)."""
         if self.scenario is None:
             return
+        if button is None:
+            button = self.map_view.stroke_button()
         # A close or open mid-stroke skips the release's reset: never let a clone stroke's state reach this one.
         self._stroke_clone = self._clone_stroke = None
+        # Committed before this press's macro step opens, so their end hook records their own step, not this one.
+        if self._erase is not None:
+            self._end_erase_stroke()
+        if self._unit_brush is not None:
+            self._end_unit_brush_stroke()
+        if self._convert_model is not None:
+            self._end_convert_stroke()
+        self._macro_stroke_start(button)
         if self._current_tool == "convert":
             self._begin_convert_stroke()
             return
         if self._current_tool == "unit_brush":
-            self._begin_unit_brush_stroke()
+            self._begin_unit_brush_stroke(button)
             return
         if self._current_tool == "eraser":
             self._begin_erase_stroke()
@@ -102,7 +111,7 @@ class _ViewerStrokesMixin:
         # Stage 1 invariant, now live.
         if self._current_tool == "cliff":
             # GH #247: right erases, as in the in-game editor; left places.
-            if self.map_view.stroke_button() == Qt.RightButton:
+            if button == Qt.RightButton:
                 self._begin_cliff_erase()
             else:
                 self._begin_cliff_stroke()
@@ -173,6 +182,8 @@ class _ViewerStrokesMixin:
         for the whole event."""
         if self.scenario is None:
             return
+        if self._current_tool in macro_steps.UNIT_STROKE_TOOLS:
+            self._macro_stroke_event(tiles, modifiers)
         # On the open stroke, not the tool, matching on_edit_stroke_end.
         if self._erase is not None:
             with self._close_stroke_on_error(_STROKE_LABELS["eraser"]):
@@ -185,20 +196,26 @@ class _ViewerStrokesMixin:
         if self._current_tool == "unit_brush":
             # A press that opened nothing (a right press, no object, a wall): the drag paints nothing.
             return
-        if self._current_tool == "convert":
-            for x, y in tiles:
-                self._convert_stroke_tile(x, y)
-            return
-        if self._current_tool == "cliff":
-            for x, y in tiles:
-                self._cliff_stroke_tile(x, y)
-            # One preview per event, not per tile.
-            if self._cliff_stroke is not None:
-                self._show_cliff_run(self._cliff_stroke, self._cliff_stroke_existing, self._cliff_ghost_parts)
+        if self._current_tool in ("convert", "cliff"):
+            try:
+                if self._current_tool == "convert":
+                    for x, y in tiles:
+                        self._convert_stroke_tile(x, y)
+                    return
+                for x, y in tiles:
+                    self._cliff_stroke_tile(x, y)
+                # One preview per event, not per tile.
+                if self._cliff_stroke is not None:
+                    self._show_cliff_run(self._cliff_stroke, self._cliff_stroke_existing, self._cliff_ghost_parts)
+            except BaseException:
+                # The release still commits what the stroke did; a stroke that raised is not a step.
+                self._macro_drop_stroke()
+                raise
             return
         # Closed early by a raise below: the rest of this drag writes nothing.
         if not self.edit_history.in_stroke:
             return
+        self._macro_stroke_event(tiles, modifiers)
         label = terrain_target.stroke_label(
             self._current_tool, self._stroke_target, _STROKE_LABELS.get(self._current_tool, "Edit")
         )
@@ -226,6 +243,7 @@ class _ViewerStrokesMixin:
         try:
             yield
         except BaseException:
+            self._macro_drop_stroke()
             if self._erase is not None:
                 # The Eraser's own end closes its unit edit and tile stroke as one record.
                 with suppress(Exception):
@@ -430,6 +448,7 @@ class _ViewerStrokesMixin:
             # The History dialog's _notify rides inside commit_stroke, so it is part of this phase.
             with perf_trace.phase("stroke_commit"):
                 self.edit_history.commit_stroke(label, mm.terrain, self._stroke_written)
+        self._macro_stroke_done()  # before the resets: it reads the clone's offset and pair
         self._stroke_seen_state = {}
         self._stroke_painted = set()
         self._stroke_written = set()
@@ -444,11 +463,11 @@ class _ViewerStrokesMixin:
         # The tool's own label whatever the Target: tools/bench_gui_drag.py parses it.
         perf_trace.flush(base_label.lower().replace(" ", "-"))
 
-    def on_shape_commit(self, tiles, latch: unit_shape.ShapeLatch | None = None) -> None:
+    def on_shape_commit(self, tiles, latch: unit_shape.ShapeLatch | None = None, span=None, shift=False) -> None:
         """Draw Line / Draw Rectangle: one undo record per drag, applied at
-        release with the exact tile set MapView's preview named. MapView
-        computes that set (see its own _shape_tiles) so the committed shape
-        can never disagree with the previewed one.
+        release with the exact tile set MapView's preview named
+        (shape_tools.committed_tiles()). `span` and `shift` are the drag's
+        directed span for a macro step; a commit without one is not recorded.
 
         Shaped like on_fill() rather than the stroke handlers, for the same
         reason: there is no live drag to give feedback during, so per-event
@@ -458,6 +477,7 @@ class _ViewerStrokesMixin:
         in on_fill()'s busy/wait-cursor guard: a full-map filled rectangle
         is the same order of work as a full-map flood fill (~540ms in Flat),
         long enough that the window would otherwise look hung."""
+        self._macro_begin()
         if self.scenario is None or self._busy or not tiles:
             return
         # Unit Line and Unit Shape (GH #365) hand back the latch their press
@@ -465,16 +485,20 @@ class _ViewerStrokesMixin:
         # would send a unit pick to _commit_wall_run() and its refusal.
         if latch is not None:
             if latch.branch == unit_shape.WALL:
-                self._commit_wall_run(tiles, latch.consts[0], owner=latch.owner, rules=latch.rules)
+                done = self._commit_wall_run(tiles, latch.consts[0], owner=latch.owner, rules=latch.rules)
             else:
-                self._commit_unit_shape(tiles, latch)
+                done = self._commit_unit_shape(tiles, latch)
+            if done:
+                # The tool's fields as the press latched them, not as they stand at release.
+                self._macro_shape_done(span, shift, self._macro_press_fields)
             return
         # Place Unit's wall branch (GH #98) is the other non-terrain shape
         # commit, so this method's whole body below is the terrain branch.
         # Dispatched before the tree/eye-candy size prompt, which has nothing
         # to say about units.
         if self._current_tool in _WALL_TOOLS:
-            self._commit_wall_run(tiles, self.units_panel.selected_object_const())
+            if self._commit_wall_run(tiles, self.units_panel.selected_object_const()):
+                self._macro_shape_done(span, shift)
             return
         if self._refuse_legacy_terrain():
             return
@@ -492,15 +516,11 @@ class _ViewerStrokesMixin:
         # Off the Terrain target nothing is planted, so there is nothing to ask about.
         paints_units = on_base and any(self._terrain_unit_boxes())
         if paints_units and len(tiles) > TERRAIN_UNIT_CONFIRM_THRESHOLD:
-            reply = QMessageBox.question(
-                self,
-                "Large edit",
+            question = (
                 f"This covers {len(tiles)} tiles and can place a large number of "
-                f"trees/eye candy units, which may take a while. Continue?",
-                QMessageBox.Yes | QMessageBox.Cancel,
-                QMessageBox.Cancel,
+                f"trees/eye candy units, which may take a while. Continue?"
             )
-            if reply != QMessageBox.Yes:
+            if not self._confirm_large("Large edit", question):
                 return
 
         # GH #88: read before the busy guard disables the window (and with it the box).
@@ -542,6 +562,7 @@ class _ViewerStrokesMixin:
         else:
             changed = len(tile_record.changes) if tile_record is not None else 0
             self._log_status(self._layer_edit_status(label, target, terrain_id, changed, len(tiles)))
+        self._macro_shape_done(span, shift)
 
     def _replace_status(self, tile_record: TileDiffRecord | None) -> str:
         """The Replace Brush's release line on the Terrain target: how many tiles of the press tile's terrain became the pick."""
@@ -876,11 +897,13 @@ class _ViewerStrokesMixin:
         owner_text = "GAIA" if self._convert_destination == GAIA_PLAYER_ID else f"Player {self._convert_destination}"
         if not count:
             model.abort_unit_edit()
+            self._macro_stroke_done()
             if refused_note:
                 self._log_status(f"Converted 0 units to {owner_text}{refused_note}")
             return
         label = "Convert unit" if count == 1 else f"Convert {count} units"
         model.commit_unit_edit(label, self.edit_history)
+        self._macro_stroke_done()
         # rebuild_index is load-bearing: the pick index was left stale all stroke.
         self._after_unit_mutation(changed=pending, rebuild_index=True)
         self._update_title()
@@ -901,7 +924,7 @@ class _ViewerStrokesMixin:
     # Such a level already draws the add, so the add splice clears its new tiles
     # before drawing it (render_cache_splice._reanchor_units()), and it is drawn once.
 
-    def _begin_unit_brush_stroke(self) -> None:
+    def _begin_unit_brush_stroke(self, button) -> None:
         # A stroke that never reached its end is committed, as the Eraser's is: its adds are live.
         if self._unit_brush is not None:
             self._end_unit_brush_stroke()
@@ -909,7 +932,7 @@ class _ViewerStrokesMixin:
         if self._convert_model is not None:
             self._end_convert_stroke()
         # Left button only: the Eraser is one key away.
-        if self.map_view.stroke_button() != Qt.LeftButton:
+        if button != Qt.LeftButton:
             return
         consts = self.units_panel.selected_object_choices()
         if not consts:
@@ -1001,10 +1024,12 @@ class _ViewerStrokesMixin:
         count = self._unit_brush_owned(stroke) - self._unit_brush_base
         if not count:
             model.abort_unit_edit()
+            self._macro_stroke_done()
             self._log_status(self._unit_brush_status(stroke))
             return
         label = "Paint unit" if count == 1 else f"Paint {count} units"
         model.commit_unit_edit(label, self.edit_history)
+        self._macro_stroke_done()
         # rebuild_index is load-bearing: the pick index was left stale all stroke.
         # An add the plan never saw may have no splice either: None rebuilds the cache whole.
         self._after_unit_mutation(changed=pending if count == len(stroke.placed) else None, rebuild_index=True)
@@ -1025,24 +1050,17 @@ class _ViewerStrokesMixin:
             model.abort_unit_edit()
         self._log_status("Unit Brush: the document changed during the drag, so nothing was recorded")
 
-    def _commit_unit_shape(self, cells, latch: unit_shape.ShapeLatch) -> None:
+    def _commit_unit_shape(self, cells, latch: unit_shape.ShapeLatch) -> bool:
         """Unit Line and Unit Shape's unit branch (GH #365): one candidate per
         lattice cell through the Unit Brush's tail, as one undo record, or
         none when nothing was placed. A one-shot commit has no later call to
-        close a stuck edit, so the edit is closed in a finally."""
-        if len(cells) > TERRAIN_UNIT_CONFIRM_THRESHOLD:
-            reply = QMessageBox.question(
-                self,
-                "Large edit",
-                f"This places up to {len(cells)} objects, which may take a while. Continue?",
-                QMessageBox.Yes | QMessageBox.Cancel,
-                QMessageBox.Cancel,
-            )
-            if reply != QMessageBox.Yes:
-                return
+        close a stuck edit, so the edit is closed in a finally. Whether it placed any."""
+        question = f"This places up to {len(cells)} objects, which may take a while. Continue?"
+        if len(cells) > TERRAIN_UNIT_CONFIRM_THRESHOLD and not self._confirm_large("Large edit", question):
+            return False
         model = self._ensure_unit_edits()
         if model is None:
-            return
+            return False
         owners = sorted({unit_kind.placement_owner(const, latch.owner) for const in latch.consts})
         units = self.scenario.unit_manager.units
         base = sum(len(units[player]) for player in owners)
@@ -1071,6 +1089,7 @@ class _ViewerStrokesMixin:
                 self._update_title()
                 self._update_edit_actions()
         self._log_status(self._unit_brush_status(stroke, count, verb="Placed", label=latch.label))
+        return count > 0
 
     def _unit_brush_status(
         self, stroke: unit_brush.BrushStroke, count: int = 0, verb: str = "Painted", label: str | None = None
@@ -1401,6 +1420,9 @@ class _ViewerStrokesMixin:
         if tile_record is not None or unit_record is not None:
             self._update_title()
             self._update_edit_actions()
+        # Not a step when its units were out of reach (read-only, or a document swap mid-drag).
+        if stroke.model is not None or not stroke.targets.any_units:
+            self._macro_stroke_done()
         self._log_status(self._erase_status(stroke, tile_record))
 
     def _erase_status(self, stroke: eraser.EraseStroke, tile_record) -> str:

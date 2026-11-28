@@ -8,7 +8,7 @@ rest keep working.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Literal
 
 from descape.scenario_io import LoadedScenario
@@ -30,6 +30,10 @@ class Finding:
     unit_key: tuple[int, int] | None = None  # (player_id, reference_id)
     trigger_index: int | None = None  # a trigger list index, what TriggerPanel.select_trigger() takes
     trigger_entry: tuple[str, int] | None = None  # ("condition" or "effect", stored index) in that trigger
+    # The live trigger and entry objects at analysis time (analyze() fills them): an edit renumbers
+    # positions and trigger ids alike, so only identity tells a stale row (TASK-719).
+    trigger_ref: object = field(default=None, compare=False, repr=False)
+    entry_ref: object = field(default=None, compare=False, repr=False)
 
 
 @dataclass(frozen=True)

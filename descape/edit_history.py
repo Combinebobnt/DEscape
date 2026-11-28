@@ -541,6 +541,12 @@ class CompositeDiffRecord(DiffRecord):
         return indices
 
 
+def _flat_children(record: DiffRecord) -> list[DiffRecord]:
+    if isinstance(record, CompositeDiffRecord):
+        return [leaf for child in record.children for leaf in _flat_children(child)]
+    return [record]
+
+
 class EditHistory:
     """A cursor into a list of DiffRecords, not a pop-stack -- undo/redo move
     the cursor rather than destroying data, which is what made "jump to
@@ -832,6 +838,53 @@ class EditHistory:
             return False
         self.records[self.cursor - 1] = new
         self._serials[self.cursor - 1] = self._new_serial()
+        self._notify()
+        return True
+
+    @property
+    def top_serial(self) -> int:
+        """The serial of the record below the cursor, else the origin: a mark for
+        fold_since() and position_of(). Serials only grow, so every later push has a larger one."""
+        return self.serial_at(self.cursor)
+
+    def serial_at(self, position: int) -> int:
+        """The serial of the state at `position` (0 the origin, len(records) the newest)."""
+        return self._serials[position - 1] if position else self._origin
+
+    def position_of(self, serial: int) -> int | None:
+        """The cursor position that has the record holding `serial` applied (1 for
+        the oldest kept), 0 for the origin, None once the record is gone. A state
+        is applied while its position is at or below the cursor. Gone is the
+        cap's eviction (it was applied) or a push's truncation (it was undone):
+        the caller tells them apart by what it saw last."""
+        if serial == self._origin:
+            return 0
+        try:
+            return self._serials.index(serial) + 1
+        except ValueError:
+            return None
+
+    def fold_since(self, mark: int, label: str) -> bool:
+        """Folds every record pushed since `mark` (a top_serial) into one
+        CompositeDiffRecord labelled `label`, so a macro run is one undo step.
+        Composite children are flattened, since the viewer's undo refreshes read
+        top-level children only. Returns False when nothing was pushed."""
+        start = next((i for i in range(self.cursor) if self._serials[i] > mark), None)
+        if start is None:
+            return False
+        if self.can_redo:
+            raise RuntimeError("fold_since() with records ahead of the cursor")
+        if self.saved_at_cursor is not None and start < self.saved_at_cursor <= self.cursor:
+            raise RuntimeError("fold_since() across the saved state")
+        span = self.records[start : self.cursor]
+        if len(span) == 1 and isinstance(span[0], CompositeDiffRecord) and span[0].label == label:
+            return True  # already folded, nothing new since
+        record = CompositeDiffRecord(label, [child for r in span for child in _flat_children(r)])
+        del self.records[start:]
+        del self._serials[start:]
+        self.records.append(record)
+        self._serials.append(self._new_serial())
+        self.cursor = start + 1
         self._notify()
         return True
 

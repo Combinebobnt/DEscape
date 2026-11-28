@@ -7,7 +7,9 @@ import types
 
 from AoE2ScenarioParser.exceptions.asp_exceptions import UnsupportedAttributeError
 from PyQt5.QtWidgets import (
+    QApplication,
     QDialog,
+    QLabel,
 )
 
 from descape import (
@@ -593,7 +595,9 @@ class _ViewerUnitInspectorMixin:
             can_paste=can_paste,
             cut=marked,
             gaia_only=[o.reference_id for _pid, o in occupants if o.unit_const in gaia_only],
+            host=unit.reference_id,
         )
+        self._update_clipboard_actions()  # the refresh held the list's selection signal
 
     def _selected_host_entry(self):
         """The one selected unit's entry, or None -- the garrison block only
@@ -1089,3 +1093,89 @@ class _ViewerUnitInspectorMixin:
             for _pid, unit in changing:
                 model.reassign(unit, player_id)
         self._log_status(f"Reassigned {len(changing)} garrisoned unit(s) to {owner}{_gaia_only_refused_note(gaia_only)}")
+
+    # -- Edit > Cut/Copy/Paste outside Triggers mode ---------------------
+
+    def _update_region_and_units_clipboard_actions(self) -> None:
+        """_update_clipboard_actions()'s half for every mode but Triggers."""
+        # Phase 2.8's region pair, gated on the committed region and
+        # clipboard alone: a region survives a tool switch.
+        has_map = self.scenario is not None
+        # GH #192: in Units mode a unit selection takes Cut and Copy from the region.
+        units_selected = has_map and self.mode == "units" and bool(self._selection)
+        focus = self._units_clipboard_focus() if self.mode == "units" else "units"
+        if focus == "garrison":
+            self._mirror_garrison_buttons()
+            return
+        if focus == "text":
+            self._set_text_clipboard_actions(writable=True)  # TASK-710: as the keys do, with or without units
+            return
+        if self.mode == "units":
+            self.cut_action.setText("Cu&t Units")
+            self.cut_action.setToolTip("Cut the selected units and what they garrison, as one undo step")
+            self.cut_action.setEnabled(units_selected and focus == "units")
+        else:
+            self.cut_action.setText("Cu&t Triggers")
+            self.cut_action.setToolTip("Cut the selected triggers (Triggers mode only)")
+            self.cut_action.setEnabled(False)
+        if units_selected and focus == "label":
+            self.copy_action.setText("&Copy")
+            self.copy_action.setToolTip("Copy the selected text")
+            self.copy_action.setEnabled(True)
+        elif units_selected:
+            self.copy_action.setText("&Copy Units")
+            self.copy_action.setToolTip("Copy the selected units and what they garrison")
+            self.copy_action.setEnabled(True)
+        else:
+            self.copy_action.setText("&Copy Region")
+            self.copy_action.setToolTip("Copy the selected region's terrain, elevation and units")
+            self.copy_action.setEnabled(has_map and self._region is not None)
+        block = self._region_clipboard
+        if block is not None and not block.has_tiles:
+            self.paste_action.setText("&Paste Units")
+            self.paste_action.setToolTip("Paste the copied units centred on the hovered tile, as one undo step")
+        else:
+            self.paste_action.setText("&Paste Region")
+            self.paste_action.setToolTip("Paste the copied region at the hovered tile, as one undo step")
+        self.paste_action.setEnabled(has_map and block is not None)
+
+    def _mirror_garrison_buttons(self) -> None:
+        """With the Garrison list focused (TASK-341), each of Cut, Copy and
+        Paste mirrors the list's own button: its tooltip and enabled state."""
+        panel = self.units_panel
+        for action, verb, button in (
+            (self.cut_action, "Cu&t", panel.garrison_cut_button),
+            (self.copy_action, "&Copy", panel.garrison_copy_button),
+            (self.paste_action, "&Paste", panel.garrison_paste_button),
+        ):
+            action.setText(f"{verb} Garrisoned Units")
+            action.setToolTip(button.toolTip())
+            action.setEnabled(button.isEnabled())
+
+    def _click_garrison_button(self, button) -> None:
+        """The dispatch's Garrison branch: click() does nothing on a disabled
+        button, so the button's own gate applies. Focus stays on the list
+        while its clipboard changes, so the actions re-read it here."""
+        button.click()
+        self._update_clipboard_actions()
+
+    def _units_clipboard_focus(self) -> str:
+        """Who answers Edit > Cut, Copy and Paste in Units mode (GH #192).
+        "text" with a writable text field focused (a spin box's included,
+        TASK-710), whose own keys win through Qt's shortcut override, so the
+        items act on its text. With units selected: "garrison" with the
+        Inspector's Garrison list or one of its buttons focused (all three go
+        to its own buttons and clipboard, TASK-341), "label" with a selectable
+        label holding selected text focused (Copy copies that text). Else
+        "units", the map selection."""
+        widget = QApplication.focusWidget()
+        panel = self.units_panel
+        block = widget is not None and (widget is panel.garrison_tree or panel.garrison_buttons.isAncestorOf(widget))
+        if block and self._selection:
+            return "garrison"
+        editor = self._focused_editor()
+        if editor is not None and not editor.isReadOnly():
+            return "text"
+        if self._selection and isinstance(widget, QLabel) and self._owns_widget(widget) and widget.hasSelectedText():
+            return "label"
+        return "units"

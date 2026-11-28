@@ -1558,7 +1558,7 @@ class SettingsDialog(_SettingsDialogApplyMixin, _ElevStepRowsMixin, QDialog):
         size = settings.get_ui_font_size()
         apply_ui_font(QApplication.instance(), family, size)
         self._window._update_log_min_height()
-        self._window._apply_left_pane_floor()  # Units, Terrain and Triggers floors are font-measured
+        self._window._apply_left_pane_floor()  # Units, Terrain, Triggers and View floors are font-measured
         # Again once the posted relayout has run: until then a panel's minimumSizeHint is the old font's.
         QTimer.singleShot(0, self._window._apply_left_pane_floor)
         if not self._quiet_appliers:

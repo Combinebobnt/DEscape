@@ -5,9 +5,10 @@ the wheel anchor (D1). Its two entries, the settled level's and the coarser
 neighbour's (D2), run on the load warmer below every load entry and only once
 every other warm is idle (D3), sized to the chunk LRU (D5), re-armed only when
 their ranges change (D6) and never recomputed on a drain (D7). Every window
-here opts in (D9); the rest of the suite keeps today's warms. The roll that
-shows the payoff, no chunk composited in a zoom-out notch's paint, is in
-tests/test_placeholder_paint.py beside T3i.
+here opts in (D9); the rest of the suite keeps today's warms. The rolls that
+show the payoff, no chunk composited in a zoom-out notch's paint, are in
+tests/test_placeholder_paint.py beside T3i: one on the wheel's no-lattice
+fallback, one on the real notch lattice (TASK-712).
 """
 
 from __future__ import annotations
@@ -42,7 +43,8 @@ def _settled(*, anchor: str = "top-left", at=None, reach: bool = True, placehold
     points = {"top-left": QPoint(8, 8), "bottom-right": QPoint(vp.width() - 8, vp.height() - 8), "centre": vp.center()}
     _wheel_at(view, points[anchor])
     # No lattice: the reach runs to the coarser stop, past the ring. The lattice's last notch (TASK-611) adds about
-    # the ring at this size, so the wiring here would go vacuous; test_margin_warm pins the lattice extent.
+    # the ring at this size, so the wiring here would go vacuous; test_margin_warm pins the lattice extent,
+    # test_placeholder_paint's real-lattice roll its payoff.
     view._wheel_lattice = lambda: None
     _set_device_scale(window, scale)
     b = view._canvas_item.boundingRect()

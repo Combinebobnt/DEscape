@@ -49,7 +49,7 @@ second page; 0 is no button), and a tech's `research` lists its
 unit 118 (a building in a villager's build menu) also carries its raw
 `interface_kind`, which picks the menu page: 2 economic, 10 military.
 GH #230's `civs` key, only on objects with `train` and techs with
-`research`: the sorted civ indices that can have it, omitted when every civ
+`research`, `range` or `range_upgrades` (below): the sorted civ indices that can have it, omitted when every civ
 can and `[]` when none can (heroes, retired techs). It is derived, not
 measured: a fixed point per civ where a tech is available when its `civ` is
 -1 or that civ, it is not disabled, and its available required techs, plus
@@ -83,6 +83,19 @@ Castle 102, Imperial 103) among its required techs, else the highest age of
 those it requires. Measured in game (2026-10-16, Spanish): a player starting
 in a later age already has every generic tech of an earlier one (Loom at a
 Feudal start, Bloodlines at Imperial, Chemistry only at Post-Imperial).
+GH #49's tech range keys (descape/tech_range.py reads them), each omitted
+when empty: `range` lists `[type, A, B, amount]` for each command of type 0
+(set), 4 (add, an add of 0 left out) or 5 (multiply) on attribute 12 (max
+range), in command order, A a unit const or -1 and B then a unit class;
+the 200-series commands beside them are not read, and a team variant (10,
+14, 15) is refused. `range_upgrades` lists `[old, new]` for each type 3
+upgrade between two consts whose max ranges differ. A tech with either and
+no research location (a combo such as "Thalassocracy + Fletching", or a
+civ bonus) carries `after`, its required techs that have a research
+location (empty when it has none, as for 930 Fortified Church), refused
+unless every civ reaching it needs all of them; a command on a const that
+every civ reaching it has upgraded away, through those techs or the ones
+without a research location it reaches, is left out.
 An object's `civ_icons` key (GH #372) maps a civ index (as a string) to the
 `icon_id` of that civ's own copy, present only for the civs whose copy exists
 and differs from GAIA's, disabled copies included (scenarios place the monk,
@@ -419,10 +432,10 @@ def _one_civ(data, civ_index: int, implicit: dict[int, set[int]]) -> tuple[set[i
     return techs, units
 
 
-def _add_civs(entries: dict[str, dict], key: str, availability: dict, pick) -> None:
-    """Sets `civs` on every entry carrying `key`, omitted when all civs have it."""
+def _add_civs(entries: dict[str, dict], keys: tuple[str, ...], availability: dict, pick) -> None:
+    """Sets `civs` on every entry carrying one of `keys`, omitted when all civs have it."""
     for id_, entry in entries.items():
-        if key not in entry:
+        if not any(key in entry for key in keys):
             continue
         civs = [civ_index for civ_index, sets in availability.items() if int(id_) in pick(sets)]
         if len(civs) < len(availability):
@@ -466,6 +479,124 @@ def _add_gives(techs: dict[str, dict], objects: dict[str, dict], data) -> None:
         gives = sorted(units & trained)
         if gives:
             entry["gives"] = gives
+
+
+# Attribute commands (A unit or -1, B class or -1, C attribute, D amount) and the max range attribute.
+_SET_ATTRIBUTE = 0
+_ADD_ATTRIBUTE = 4
+_MULTIPLY_ATTRIBUTE = 5
+_TEAM_ATTRIBUTE_TYPES = (10, 14, 15)
+_RANGE_ATTRIBUTE = 12
+
+
+def _number(value: float) -> int | float:
+    return int(value) if float(value).is_integer() else round(value, 4)
+
+
+def _range_commands(commands, tech_id: int) -> list[list]:
+    """[type, A, B, amount] for each set, add or multiply of max range, in command order.
+    An add of 0 is left out; the 200-series is not read (meaning unknown)."""
+    found = []
+    for c in commands:
+        if c.c != _RANGE_ATTRIBUTE:
+            continue
+        if c.type in _TEAM_ATTRIBUTE_TYPES:
+            _game_root.refuse(
+                f"Tech {tech_id} changes a team's max range; the Inspector's technology range list needs re-checking",
+                "that change is not listed",
+                kind="tech_range",
+            )
+            continue
+        if c.type in (_SET_ATTRIBUTE, _ADD_ATTRIBUTE, _MULTIPLY_ATTRIBUTE) and not (c.type == _ADD_ATTRIBUTE and c.d == 0):
+            found.append([c.type, c.a, c.b, _number(c.d)])
+    return found
+
+
+def _max_range(units: list, unit_const: int) -> float | None:
+    unit = units[unit_const] if 0 <= unit_const < len(units) else None
+    type_50 = getattr(unit, "type_50", None) if unit is not None else None
+    return None if type_50 is None else type_50.max_range
+
+
+def _range_upgrades(commands, units: list) -> list[list[int]]:
+    """[old, new] for each type 3 upgrade between consts with a max range that differs."""
+    pairs: list[list[int]] = []
+    for c in commands:
+        if c.type != _UPGRADE_UNIT or [c.a, c.b] in pairs:
+            continue
+        old, new = _max_range(units, c.a), _max_range(units, c.b)
+        if old is not None and new is not None and old != new:
+            pairs.append([c.a, c.b])
+    return pairs
+
+
+def _add_ranges(techs: dict[str, dict], data, availability: dict) -> None:
+    """Sets `range` and `range_upgrades` (the module docstring) on each tech whose
+    effect has them, and `after` on such a tech with no research location."""
+    units = data.civs[0].units
+    researchable = {
+        tech_id
+        for tech_id, tech in enumerate(data.techs)
+        if tech is not None and any(loc.location_id >= 0 for loc in tech.research_locations)
+    }
+    for id_, entry in techs.items():
+        tech_id = int(id_)
+        tech = data.techs[tech_id]
+        commands = _commands(data, tech.effect_id)
+        ranges, upgrades = _range_commands(commands, tech_id), _range_upgrades(commands, units)
+        if not ranges and not upgrades:
+            continue
+        after: list[int] = []
+        if tech_id not in researchable:
+            after, ok = _after(tech_id, tech, data, availability, researchable)
+            if not ok:
+                continue
+            gone = _upgraded_away(tech_id, tech, after, data, availability, researchable)
+            ranges = [command for command in ranges if command[1] < 0 or command[1] not in gone]
+        if ranges:
+            entry["range"] = ranges
+        if upgrades:
+            entry["range_upgrades"] = upgrades
+        if tech_id not in researchable and (ranges or upgrades):
+            # Empty for a tech that fires on its own (930 Fortified Church): a civ bonus had from the start.
+            entry["after"] = after
+
+
+def _upgraded_away(tech_id: int, tech, after: list[int], data, availability: dict, researchable: set[int]) -> set[int]:
+    """The consts every civ reaching the tech has upgraded away by then, through
+    its `after` techs or the unresearchable required techs that civ reaches:
+    Thalassocracy's Docks become Harbors, 930/941's Monasteries Fortified Churches."""
+    def upgrades(req: int) -> set[int]:
+        return {c.a for c in _commands(data, data.techs[req].effect_id) if c.type == _UPGRADE_UNIT}
+
+    shared = set().union(*(upgrades(req) for req in after))
+    hidden = [req for req in tech.required_techs if 0 <= req < len(data.techs) and req not in researchable]
+    per_civ = [
+        set().union(*(upgrades(req) for req in hidden if req in civ_techs))
+        for civ_techs, _units in availability.values()
+        if tech_id in civ_techs
+    ]
+    return shared | (set.intersection(*per_civ) if per_civ else set())
+
+
+def _after(tech_id: int, tech, data, availability: dict, researchable: set[int]) -> tuple[list[int], bool]:
+    """(the researchable techs a tech with no research location fires after, whether
+    that list is sound): sound only when every civ reaching the tech needs all of them."""
+    required = [req for req in tech.required_techs if 0 <= req < len(data.techs)]
+    after = [req for req in required if req in researchable]
+    for civ_techs, _units in availability.values():
+        if tech_id not in civ_techs:
+            continue
+        needed = tech.required_tech_count - sum(req in civ_techs for req in required if req not in researchable)
+        if needed < len(after):
+            _game_root.refuse(
+                f"Tech {tech_id} fires after some of its researchable required techs, not all; "
+                "the Inspector's technology range list needs re-checking",
+                "its range change is not listed",
+                kind="tech_range",
+            )
+            return after, False
+    return after, True
 
 
 def _tech_entries(techs: list) -> dict[str, dict]:
@@ -520,8 +651,9 @@ def main() -> None:
     objects = _object_entries(data.civs[0].units, blank_ids, data.civs)
     techs = _tech_entries(data.techs)
     availability = _civ_availability(data)
-    _add_civs(objects, "train", availability, lambda sets: sets[1])
-    _add_civs(techs, "research", availability, lambda sets: sets[0])
+    _add_ranges(techs, data, availability)
+    _add_civs(objects, ("train",), availability, lambda sets: sets[1])
+    _add_civs(techs, ("research", "range", "range_upgrades"), availability, lambda sets: sets[0])
     _add_gives(techs, objects, data)
     _add_ages(techs, data)
     terrains = _terrain_entries(data.terrain_block.terrains)

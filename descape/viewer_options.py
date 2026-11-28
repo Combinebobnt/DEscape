@@ -355,13 +355,14 @@ class _ViewerOptionsMixin:
             m.set_exec_order(value)
 
     @contextmanager
-    def _option_edit(self, model: OptionsEditModel, field_id: str, label: str):
+    def _option_edit(self, model: OptionsEditModel, field_id: str, label: str, pick=None):
         """Shared undo/redo wiring for one OptionsEditModel field edit:
         reads `before` from the model, lets the caller mutate it, and on a
         successful exit pushes one OptionsDiffRecord and updates title/edit
         actions/status. Extracted out of _set_option_scalar() once a second
         call site needed it (Players mode, step 3c) -- that method said
-        this was coming the moment it did.
+        this was coming the moment it did. A macro records `pick`, if given,
+        in place of the value set.
 
         No begin/commit pair is needed, unlike the trigger side: the before
         value is readable from the model at any time, so there is no timing
@@ -370,10 +371,12 @@ class _ViewerOptionsMixin:
         recorded on a refused edit" behaviour _set_option_scalar() always
         had.
         """
+        self._macro_begin()
         before = model.current_value(field_id)
         yield model
         after = model.current_value(field_id)
         self.edit_history.push_options_record(OptionsDiffRecord(label, field_id, before, after))
+        self._macro_field_note("options", field_id, after if pick is None else pick, label)
         self._update_title()
         self._update_edit_actions()
         self._log_status(label)
@@ -618,38 +621,41 @@ class _ViewerOptionsMixin:
         self._apply_personality(player_id, key)
         QTimer.singleShot(0, self._repopulate_players)
 
-    def _apply_personality(self, player_id: int, key: str) -> None:
+    def _apply_personality(self, player_id: int, key: str) -> bool:
         """Resolve the picked choice (reading its script and includes now),
         then one OptionsDiffRecord whose value is the choice key, so
-        undo/redo replays the cached bytes."""
+        undo/redo replays the cached bytes. True once the pick is set, or already was."""
         model = self._ensure_option_edits()
         if model is None or not model.personality_supported:
             self._log_status("AI personality cannot be written back for this file.", level=debug_log.WARNING)
-            return
+            return False
         if key == STORED_PERSONALITY:
             choice = model.original_personality(player_id)
             label = f"(stored) {choice.stored_name}"
         else:
             choice = next((c for c in self._ai_scan() if c.key == key), None)
             if choice is None:
-                return
+                self._log_status(f"P{player_id} Personality not set: {key!r} is not in the AI folders", level=debug_log.WARNING)
+                return False
             label = personality_choice_label(choice)
             try:
                 choice = ai_scripts.resolve(choice, self._ai_roots)
             except ai_scripts.AiResolveError as e:
                 self._ai_unresolvable[key] = f"Cannot be used: {e}"
                 self._log_status(f"P{player_id} Personality not set: {e}", level=debug_log.WARNING)
-                return
+                return False
         field_id = player_fields.personality_field_id(player_id)
         original = model.original_personality(player_id)
         target = original.key if ai_scripts.matches_stored(choice, original.stored_name, original.ai_type) else choice.key
         if target == model.current_value(field_id):
-            return  # e.g. a same-named copy of what is already set
+            return True  # e.g. a same-named copy of what is already set
         try:
-            with self._option_edit(model, field_id, f"Set P{player_id} Personality: {label}"):
+            with self._option_edit(model, field_id, f"Set P{player_id} Personality: {label}", pick=key):
                 model.set_personality(player_id, choice)
         except (KeyError, ValueError) as e:
             self._log_status(f"P{player_id} Personality not set: {e}", level=debug_log.WARNING)
+            return False
+        return True
 
     def _editable_player_fields(self) -> frozenset[str]:
         """Which Players mode field ids (bare, not "player:<field>:<player>")
@@ -951,12 +957,13 @@ class _ViewerOptionsMixin:
         set_disabled_ids() uses, and for the same reason: this is a single
         user gesture, and two set_player_field() calls would cost two
         Ctrl+Z and leave a half-moved camera in between."""
+        self._macro_begin()
         specs = self._pov_specs()
         model = self._ensure_option_edits()
         if specs is None or model is None:
             self._repopulate_players()
             return
-        records = []
+        records, written = [], []
         for spec, value in zip(specs, (x, y), strict=True):
             field_id = player_fields.player_field_id(spec.field_id, player_id)
             try:
@@ -965,9 +972,10 @@ class _ViewerOptionsMixin:
             except (KeyError, ValueError) as e:
                 self._log_status(f"Player field {field_id} not set: {e}", level=debug_log.WARNING)
                 continue
+            written.append(OptionsDiffRecord(label, field_id, before, value))
             if model.current_value(field_id) == before:
                 continue
-            records.append(OptionsDiffRecord(label, field_id, before, value))
+            records.append(written[-1])
         if not records:
             self._repopulate_players()
             return
@@ -975,6 +983,8 @@ class _ViewerOptionsMixin:
             self.edit_history.push_options_record(records[0])
         else:
             self.edit_history.push_composite_record(CompositeDiffRecord(label, records))
+        # Both axes, an unchanged one too, so a run lands on this tile whatever the other map holds.
+        self._macro_field_records(written)
         self._update_title()
         self._update_edit_actions()
         self._log_status(label)
@@ -1097,6 +1107,7 @@ class _ViewerOptionsMixin:
         """
         if not changes:
             return
+        self._macro_begin()
         model = self._ensure_option_edits()
         if model is None or not model.disables_supported:
             self._repopulate_players()
@@ -1126,8 +1137,11 @@ class _ViewerOptionsMixin:
             self.edit_history.push_composite_record(
                 CompositeDiffRecord("Set disabled objects", records)
             )
+        self._macro_field_records(records)
         self._update_title()
         self._update_edit_actions()
+        # Pushed outside the undo dispatch, and reachable from Units mode: the technology range line follows.
+        self._show_tech_range_line()
         self._log_status(
             f"Set disabled objects ({len(records)} list{'' if len(records) == 1 else 's'})"
         )
@@ -1601,10 +1615,12 @@ class _ViewerOptionsMixin:
     def _messages_edit(self, model: MessagesEditModel, field_id: str, label: str):
         """Shared undo/redo wiring for one MessagesEditModel field edit, the
         Messages-mode counterpart to _option_edit()."""
+        self._macro_begin()
         before = model.current_value(field_id)
         yield model
         after = model.current_value(field_id)
         self.edit_history.push_messages_record(MessagesDiffRecord(label, field_id, before, after))
+        self._macro_field_note("messages", field_id, after, label)
         self._update_title()
         self._update_edit_actions()
         self._log_status(label)

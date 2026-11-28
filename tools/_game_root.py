@@ -85,6 +85,7 @@ WARNING_KINDS = (
     "invisible_rule",
     "terrain_class",
     "terrain_blend",
+    "tech_range",
 )
 # {"text", "kind", "subject"} records, insertion-ordered and de-duplicated on
 # text: per-civ loops repeat a message.

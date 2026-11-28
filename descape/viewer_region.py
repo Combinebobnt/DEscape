@@ -11,10 +11,7 @@ from typing import NamedTuple
 
 from AoE2ScenarioParser.exceptions.asp_exceptions import UnsupportedAttributeError
 from PyQt5.QtCore import Qt
-from PyQt5.QtWidgets import (
-    QApplication,
-    QMessageBox,
-)
+from PyQt5.QtWidgets import QApplication
 
 from descape import (
     clipboard_history,
@@ -144,6 +141,7 @@ class _ViewerRegionMixin:
         on_region_selected() call must not."""
         self.on_lift_finalize()
         self.on_region_selected(region)
+        self._macro_region_step(region)
 
     def select_all(self) -> None:
         if self.scenario is None:
@@ -153,6 +151,7 @@ class _ViewerRegionMixin:
         region = (0, 0, mm.map_width, mm.map_height)
         self.on_region_selected(region)
         self._log_status(f"Selected {mm.map_width}x{mm.map_height} region (whole map)")
+        self._macro_step("select_all")
 
     def deselect(self) -> None:
         if self.scenario is None:
@@ -160,6 +159,7 @@ class _ViewerRegionMixin:
         self.on_lift_finalize()
         self.on_region_selected(None)
         self._log_status("Deselected")
+        self._macro_step("deselect")
 
     def _units_select_active(self) -> bool:
         """Whether Select All, Deselect and Escape act on units (TASK-325)."""
@@ -366,7 +366,7 @@ class _ViewerRegionMixin:
         if self.scenario is None:
             self._log_status("Jump: no scenario is open")
             return
-        if self._busy or self._stroke_in_progress():
+        if self._busy or self._replaying or self._stroke_in_progress():
             self._log_status("Jump: an edit is still in progress")
             return
         start = self.edit_history.cursor
@@ -768,6 +768,7 @@ class _ViewerRegionMixin:
         elevation and the units Copy Region would capture, which keep their
         identity. A non-square quarter turn writes the turned rectangle about
         the same centre and leaves the tiles it no longer covers as they were."""
+        self._macro_begin()
         state = self._live_lift("region") or self._region_lift(verb)
         if state is not None:
             self._lift_step(state, step, verb)
@@ -1025,6 +1026,9 @@ class _ViewerRegionMixin:
             self.on_region_selected(region)
         self._set_lift(dataclasses.replace(state, element=element, record=record, region=region))
         self._log_status(self._lift_status(state, step, plan, first_step))
+        if state.kind == "region" and element != "id":
+            # Every step: its quiet undo hides the last one's step, and this push replaces it (macro_recorder).
+            self._macro_note("transform", element=element)
 
     def _lift_noun(self, state) -> str:
         if state.kind == "region":
@@ -1359,6 +1363,7 @@ class _ViewerRegionMixin:
         than only above some measured size, matching every other guarded
         method in this class -- the guard is cheap for the common small-fill
         case too."""
+        self._macro_begin()
         if self.scenario is None or self._busy:
             return
         mm = self.scenario.map_manager
@@ -1383,6 +1388,7 @@ class _ViewerRegionMixin:
             else:
                 reason = f"the layered terrain is already {name}"
             self._log_status(f"Fill at ({x}, {y}): {reason} (no change)")
+            self._macro_note("click", tile=[x, y])  # a no-op here may not be one at the next spot
             return
         # A fill of a terrain over itself changes no terrain_id on either
         # target: it only clears the region's layered terrain.
@@ -1411,10 +1417,8 @@ class _ViewerRegionMixin:
         if question is not None:
             # Its own phase, so the user's think time isn't read as untimed fill work.
             with perf_trace.phase("confirm_dialog"):
-                reply = QMessageBox.question(
-                    self, "Large fill", question, QMessageBox.Yes | QMessageBox.Cancel, QMessageBox.Cancel
-                )
-            if reply != QMessageBox.Yes:
+                confirmed = self._confirm_large("Large fill", question)
+            if not confirmed:
                 return
 
         # A Layer fill of the region's own base only clears, so History says so.
@@ -1461,6 +1465,7 @@ class _ViewerRegionMixin:
         # A layer-only edit changes no pixel while layered terrain is not drawn: say so.
         note = self._layer_visibility_note() if (clears_layers or not on_base) else ""
         self._log_status(f"{line} ({note})" if note else line)
+        self._macro_note("click", tile=[x, y])
 
     def on_click_edit(self, x: int, y: int, modifiers) -> None:
         """MapView's CLICK_TOOLS destination -- dispatches to whichever

@@ -1,7 +1,7 @@
 """The unit_state review pack: units whose Unit State is not Alive draw faded.
 
 Registered in gen_review_pack.py's PACKS; this module holds its scenes,
-frames, checks, injects and --check. Five frames, sprites on, at 64 px tiles
+frames, checks, injects and --check. Seven frames, sprites on, at 64 px tiles
 but rows_b at 48, where the rows' diagonal would not fit the band:
 
 - rows_a (Stepped) and rows_b (Flat): rows 1-3 of
@@ -13,11 +13,20 @@ but rows_b at 48, where the rows' diagonal would not fit the band:
   Remove in memory, the trees around it Alive.
 - rows_c (Stepped): rows_a's crop of the pair's alive file, every unit
   Alive: the specificity frame, where nothing can draw faded.
+- tc_between (Stepped, TASK-704): a Remove town centre on the blank template
+  with an Alive villager on TC_VILLAGER_TILE, a tile between its back and
+  front pieces in depth order, where the villager stands over the back wall.
+- farm (Stepped, TASK-704): a Remove farm beside an Alive one, Farm Overlay
+  on: the Remove one shows only its outline.
 
 Injects: `opaque` sets unit_state.GHOST_ALPHA to 1.0 (nothing fades) and
-`near-invisible` to 0.05. Both reach every ghosted unit, so neither is a
-localized inject; --check measures each one's reach and holds the
-discriminators the see and make-out checks rest on.
+`near-invisible` to 0.05. Both reach every ghosted sprite, so neither is a
+localized inject; a farm's drape takes no alpha, so neither reaches `farm`.
+`flatten` sets sprite_fade.FADE_SLOTTED_IN_PLACE False (the faded town centre
+paints whole at its anchor, over the villager) and reaches only tc_between;
+`full-drape` sets render_sprites.GHOST_FARM_OUTLINE_ONLY False (the Remove
+farm drapes its crop) and reaches only farm. --check measures each one's reach
+and holds the discriminators the see and make-out checks rest on.
 """
 
 from __future__ import annotations
@@ -26,11 +35,16 @@ from contextlib import contextmanager
 from pathlib import Path
 
 import numpy as np
+import pytest
 
-from descape import asset_source, batch_api, render_iso, render_sprites, render_units, unit_state
+from descape import asset_source, batch_api, render_iso, render_sprites, render_units, sprite_fade, unit_state
 from descape import iso_geometry as ig
+from descape.edit_history import EditHistory
 from descape.render_cache import FlatChunkCache, IsoChunkCache
+from descape.scenario_io import BLANK_TEMPLATE_PATH
+from descape.unit_model import UnitEditModel
 from testkit import review_pack as rp
+from testkit.render_family import RENDER, patch
 
 ROOT = Path(__file__).resolve().parent.parent
 FOREST_MAP = ROOT / "examples" / "8tp3w9j.aoe2scenario"
@@ -50,8 +64,29 @@ FRAMES = {
     "forest_a": ("forest", "stepped", TILE_PX),
     "forest_b": ("forest", "flat", TILE_PX),
     "rows_c": ("alive", "stepped", TILE_PX),
+    "tc_between": ("tc", "stepped", TILE_PX),
+    "farm": ("farms", "stepped", TILE_PX),
 }
-INJECTS = {"opaque": 1.0, "near-invisible": 0.05}
+TOWN_CENTER, VILLAGER, FARM = 109, 83, 50
+TC_POINT = (60.0, 60.0)  # footprint tiles 58..61
+# Over the town centre's back wall, under nothing: measured 2026-11-28, flatten covers 87 of its 175 px here.
+TC_VILLAGER_TILE = (59, 60)
+FARM_POINTS = ((60.5, 60.5), (64.5, 60.5))  # Remove, then Alive: 3x3 footprints a tile apart
+# name -> GHOST_ALPHA, or (target, switch) set False.
+INJECTS = {
+    "opaque": 1.0, "near-invisible": 0.05,
+    "flatten": (sprite_fade, "FADE_SLOTTED_IN_PLACE"),
+    "full-drape": (RENDER, "GHOST_FARM_OUTLINE_ONLY"),
+}
+# The frames each inject must change, the rest it must not (--check).
+INJECT_REACH = {
+    "opaque": {"rows_a", "rows_b", "forest_a", "forest_b", "tc_between"},
+    "near-invisible": {"rows_a", "rows_b", "forest_a", "forest_b", "tc_between"},
+    "flatten": {"tc_between"},
+    "full-drape": {"farm"},
+}
+# Frames whose ghosted unit is a drape, not a sprite: no ink share, no all-Alive equality under opaque.
+DRAPE_FRAMES = {"farm"}
 # Summed |dRGB| a pixel must differ from the bare ground by to count as visible ink.
 INK_DELTA = 30
 # Of the ink an Alive unit lays on its ground, the share a faded one must keep visible, and an
@@ -77,10 +112,32 @@ def _pair_tool():
     return gen_unit_state_pair
 
 
+def _placed(spots: list[tuple[int, tuple[float, float], int]]):
+    """The blank template with (const, point, status) units placed for player 1 through the edit model."""
+    loaded = batch_api.load(BLANK_TEMPLATE_PATH)
+    model = UnitEditModel(loaded)
+    model.begin_unit_edit([1])
+    units = [model.add(1, const, *point) for const, point, _status in spots]
+    model.commit_unit_edit("Place", EditHistory())
+    model.begin_unit_edit([1], fields_only=True)
+    for unit, (_const, _point, status) in zip(units, spots, strict=True):
+        if status != unit_state.ALIVE:
+            model.set_status(unit, status)
+    model.commit_unit_edit("State", EditHistory())
+    return loaded, [(1, unit) for unit in units]
+
+
 def _scene(name: str) -> tuple[object, list[tuple[int, object]]]:
     """(loaded, [(player, unit)] the frame is about), built once per process."""
     if name not in _SCENES:
-        if name == "forest":
+        if name == "tc":
+            tx, ty = TC_VILLAGER_TILE
+            loaded, picked = _placed([
+                (TOWN_CENTER, TC_POINT, REMOVE), (VILLAGER, (tx + 0.5, ty + 0.5), unit_state.ALIVE),
+            ])
+        elif name == "farms":
+            loaded, picked = _placed([(FARM, FARM_POINTS[0], REMOVE), (FARM, FARM_POINTS[1], unit_state.ALIVE)])
+        elif name == "forest":
             loaded = batch_api.load(FOREST_MAP)
             (x0, x1), (y0, y1) = FOREST_BLOCK
             picked = [
@@ -128,14 +185,15 @@ def _variant(loaded, picked, how: str | None):
 
 
 @contextmanager
-def _alpha(value: float | None):
-    real = unit_state.GHOST_ALPHA
-    if value is not None:
-        unit_state.GHOST_ALPHA = value
-    try:
+def _injected(inject: str | None):
+    """GHOST_ALPHA or a revert switch as `inject` sets it, restored on exit."""
+    how = INJECTS[inject] if inject else None
+    with pytest.MonkeyPatch.context() as mp:
+        if isinstance(how, tuple):
+            patch(mp, *how, False)
+        elif how is not None:
+            mp.setattr(unit_state, "GHOST_ALPHA", how)
         yield
-    finally:
-        unit_state.GHOST_ALPHA = real
 
 
 def frame_tile_px(frame_id: str) -> int:
@@ -155,13 +213,28 @@ def _cache(loaded, frame_id: str):
     return IsoChunkCache(loaded, elevations, proj, tile_px, sprites=True)
 
 
+def _footprint_box(cache, loaded, unit) -> tuple[int, int, int, int]:
+    """A Stepped unit's footprint diamond's level-0 box: a drape's drawing."""
+    mm = loaded.map_manager
+    x0, x1, y0, y1 = render_units.unit_tile_bounds(unit, mm.map_width, mm.map_height)
+    corners = [ig.tile_screen_origin(x, y, 0, cache.proj) for x in (x0, x1 - 1) for y in (y0, y1 - 1)]
+    return (
+        min(c[0] for c in corners), min(c[1] for c in corners),
+        max(c[0] for c in corners) + 2 * cache.tile_px, max(c[1] for c in corners) + cache.tile_px,
+    )
+
+
 def _unit_boxes(cache, loaded, picked, style: str) -> list[tuple[int, int, int, int]]:
-    """Level-0 canvas box of each picked unit's drawing: sprite ink in Stepped, its footprint in Flat."""
+    """Level-0 canvas box of each picked unit's drawing: sprite ink in Stepped (a drape's footprint), its
+    footprint in Flat."""
     mm = loaded.map_manager
     tile_px = cache.tile_px
     overrides = render_units.wall_variant_rotation_overrides(loaded)
     boxes = []
     for player, unit in picked:
+        if style != "flat" and render_sprites._terrain_overlay_for(unit.unit_const) is not None:
+            boxes.append(_footprint_box(cache, loaded, unit))
+            continue
         if style == "flat":
             x0, x1, y0, y1 = render_units.unit_tile_bounds(unit, mm.map_width, mm.map_height)
             boxes.append((x0 * tile_px, y0 * tile_px, x1 * tile_px, y1 * tile_px))
@@ -208,7 +281,7 @@ def _render(frame_id: str, how: str | None = None) -> np.ndarray:
 
 def frame_images(inject: str | None) -> dict[str, np.ndarray]:
     """Every frame at 1:1 under `inject` (None: as shipped)."""
-    with _alpha(INJECTS[inject] if inject else None):
+    with _injected(inject):
         return {frame_id: _render(frame_id) for frame_id in FRAMES}
 
 
@@ -218,11 +291,14 @@ _SEE_CAPTION = {
     "forest_a": "Part of a forest on a map, seen at an angle from above.",
     "forest_b": "Part of a forest on a map, seen straight down from above.",
     "rows_c": "Rows of objects on open grass, seen at an angle from above.",
+    "tc_between": "A large building and a small person on open grass, seen at an angle from above.",
+    "farm": "Two square fields on open grass, seen at an angle from above.",
 }
 
 
 def spec() -> rp.PackSpec:
-    """Five frames; a see-through check on each, make-out checks on the rows, gap checks on the forest."""
+    """Seven frames; a see-through check on each sprite frame, make-out checks on the rows, gap checks on
+    the forest, the person check on tc_between and the fields check on farm."""
     frames = tuple(rp.Frame(fid, f"{fid}.png", "raw", caption=_SEE_CAPTION[fid]) for fid in FRAMES)
 
     def see(fid: str) -> rp.Check:
@@ -256,6 +332,32 @@ def spec() -> rp.PackSpec:
             answers=("ALL", "SOME-MISSING", "CANNOT-TELL"),
         )
 
+    person = rp.Check(
+        id="person_tc_between",
+        question=(
+            "Frame tc_between shows a large building with a small person standing next to it. First describe "
+            "the building, the person and where the person stands relative to the building's walls, in your own "
+            "words.\n\n"
+            "Then the closed question. Is the whole person drawn on top of the building, with no part of the "
+            "building laid over any part of the person (CLEAR)? Or is some part of the person covered by, or seen "
+            "through, a part of the building drawn over it (COVERED)?"
+        ),
+        frames=("tc_between",),
+        answers=("CLEAR", "COVERED", "CANNOT-TELL"),
+    )
+    fields = rp.Check(
+        id="fields_farm",
+        question=(
+            "Frame farm shows two square fields side by side. First describe each field: its border and what "
+            "covers the ground inside it, in your own words.\n\n"
+            "Then the closed question. Is the ground inside both fields covered with crop or tilled soil, unlike "
+            "the grass around them (BOTH)? Or does exactly one field hold crop or tilled soil while the other "
+            "shows only the same grass as outside it, inside its border (ONE)? Or neither (NEITHER)?"
+        ),
+        frames=("farm",),
+        answers=("BOTH", "ONE", "NEITHER", "CANNOT-TELL"),
+    )
+
     def gap(fid: str) -> rp.Check:
         return rp.Check(
             id=f"gap_{fid}",
@@ -276,9 +378,10 @@ def spec() -> rp.PackSpec:
         title="Map objects review",
         frames=frames,
         checks=(
-            *(see(fid) for fid in FRAMES),
+            *(see(fid) for fid in FRAMES if fid not in DRAPE_FRAMES),
             make_out("rows_a"), make_out("rows_b"),
             gap("forest_a"), gap("forest_b"),
+            person, fields,
         ),
         preamble=(
             "These are offscreen renders from a map editor for a strategy game. Each frame is a crop, enlarged by "
@@ -342,9 +445,9 @@ def check() -> None:
         stray = int(np.count_nonzero(_inside(changed, frame_id))) if frame_id != SPECIFICITY else 0
         if stray:
             failures.append(f"{frame_id}: {stray} changed px fall outside every ghosted unit's box")
-        if not np.array_equal(injected["opaque"][frame_id], alive):
+        if frame_id not in DRAPE_FRAMES and not np.array_equal(injected["opaque"][frame_id], alive):
             failures.append(f"{frame_id}: opaque does not equal the all-Alive render")
-        if frame_id != SPECIFICITY:
+        if frame_id != SPECIFICITY and frame_id not in DRAPE_FRAMES:
             absent = _render(frame_id, "absent")
             shares = {
                 "clean": _visible_share(img, alive, absent),
@@ -363,10 +466,8 @@ def check() -> None:
             if np.any(mask):
                 touched[frame_id] = (int(np.count_nonzero(mask)), rp.largest_component_px(mask))
         print(f"reach: {name} -> " + ", ".join(f"{f} {px}px/{comp}max" for f, (px, comp) in sorted(touched.items())))
-        if SPECIFICITY in touched:
-            failures.append(f"inject {name} reaches the specificity frame {SPECIFICITY}")
-        if set(touched) != set(FRAMES) - {SPECIFICITY}:
-            failures.append(f"inject {name} touches {sorted(touched)}, not every ghosted frame")
+        if set(touched) != INJECT_REACH[name]:
+            failures.append(f"inject {name} touches {sorted(touched)}, not {sorted(INJECT_REACH[name])}")
 
     if failures:
         for failure in failures:
@@ -375,5 +476,6 @@ def check() -> None:
     print(
         f"OK: unit_state frames couple to its checks and land in {rp.MIN_LONG_EDGE}-{rp.MAX_LONG_EDGE} px, its text "
         f"leaks nothing, only ghosted units' boxes differ from the all-Alive render and never on {SPECIFICITY}, "
-        "opaque equals that render, both injects reach every ghosted frame, and the visible-ink shares hold"
+        "opaque equals that render on every sprite frame, each inject reaches exactly its frames, and the "
+        "visible-ink shares hold"
     )

@@ -134,3 +134,40 @@ def test_save_on_untitled_document_falls_through_to_save_as(tmp_path, monkeypatc
         assert window.scenario.path == dest
     finally:
         _close(window)
+
+
+def test_save_as_adds_the_suffix_and_refuses_an_older_formats_name(tmp_path, monkeypatch) -> None:
+    """A typed name with no scenario suffix gets .aoe2scenario (asking before it replaces
+    that file); an older game's .scx name is refused and the file there is untouched."""
+    from PyQt5.QtWidgets import QFileDialog, QMessageBox
+
+    typed, asked, blocked = [], [], []
+    monkeypatch.setattr(QFileDialog, "getSaveFileName", staticmethod(lambda *a, **k: (str(typed[-1]), "")))
+    monkeypatch.setattr(QMessageBox, "question", staticmethod(lambda *a, **k: asked.append(a[2]) or answer[0]))
+    monkeypatch.setattr(QMessageBox, "critical", staticmethod(lambda *a, **k: blocked.append(a[2])))
+    answer = [QMessageBox.No]
+
+    window = _window()
+    try:
+        window.new_map()
+        typed.append(tmp_path / "Battle v1.5")
+        window.save_as()
+        first = tmp_path / "Battle v1.5.aoe2scenario"
+        assert window.scenario.path == first and first.is_file() and asked == []
+
+        typed.append(tmp_path / "Battle v1.5")  # that file exists now: No keeps it, Yes replaces it
+        first.write_bytes(b"kept")
+        window.save_as()
+        assert asked == [f"{first} already exists. Replace it?"] and first.read_bytes() == b"kept"
+        answer[0] = QMessageBox.Yes
+        window.save_as()
+        assert first.read_bytes() != b"kept"
+
+        older = tmp_path / "old.scx"
+        older.write_bytes(b"an older game's scenario")
+        typed.append(older)
+        window.save_as()
+        assert len(blocked) == 1 and ".aoe2scenario" in blocked[0]
+        assert older.read_bytes() == b"an older game's scenario" and window.scenario.path == first
+    finally:
+        _close(window)

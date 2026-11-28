@@ -263,3 +263,44 @@ def test_a_rise_lifts_the_whole_ring_by_exactly_that_many_pixels(style: str) -> 
     for (gx, gy), (rx, ry) in zip(ground, raised, strict=True):
         assert rx == gx
         assert gy - ry == 20
+
+
+# --- auras (GH #39 part 2) ----------------------------------------------------
+
+_CAO_CAO = 1954
+_CARAVANSERAI = 1754  # 4x4
+_FORTIFIED_OUTPOST = 2415  # 1x1 building, circle range 10
+
+
+def test_aura_shape_radius_rules() -> None:
+    assert range_overlay.aura_shape(10.0, "circle", _CAO_CAO) == range_overlay.AuraShape("circle", 10.0, 10.0)
+    outpost = range_overlay.aura_shape(10.0, "circle", _FORTIFIED_OUTPOST)
+    assert outpost.half_x == outpost.half_y == 10.5
+    assert range_overlay.aura_shape(8.0, "square", _CARAVANSERAI) == range_overlay.AuraShape("square", 10.0, 10.0)
+    assert range_overlay.aura_shape(3.0, "square", _CAO_CAO) == range_overlay.AuraShape("square", 3.0, 3.0)
+    assert range_overlay.aura_shapes(_CARAVANSERAI) == (range_overlay.AuraShape("square", 10.0, 10.0),)
+    assert range_overlay.aura_shapes(_CASTLE_CONST) == ()
+
+
+def test_aura_points_square_corners_and_circle_delegation() -> None:
+    square = range_overlay.AuraShape("square", 2.0, 3.0)
+    flat = range_overlay.aura_points(10.0, 10.0, square, "flat", tile_px=_TILE_PX)
+    assert flat == [(x * _TILE_PX, y * _TILE_PX) for x, y in ((8, 7), (12, 7), (12, 13), (8, 13))]
+    proj = _proj()
+    stepped = range_overlay.aura_points(10.0, 10.0, square, "stepped", proj=proj, rise_px=24)
+    corners = [(8.0, 7.0), (12.0, 7.0), (12.0, 13.0), (8.0, 13.0)]
+    expected = [tuple(map(float, iso_geometry.map_point_to_screen(x, y, 24, proj))) for x, y in corners]
+    assert stepped == expected
+    circle = range_overlay.AuraShape("circle", 5.0, 5.0)
+    assert range_overlay.aura_points(10.0, 10.0, circle, "sloped", proj=proj, rise_px=8) == range_overlay.ring_points(
+        10.0, 10.0, 5.0, "sloped", proj=proj, rise_px=8
+    )
+
+
+@pytest.mark.parametrize(
+    "kwargs", [{"style": "flat"}, {"style": "stepped"}, {"style": "iso", "tile_px": _TILE_PX}]
+)
+def test_aura_points_refuses_missing_geometry_and_unknown_styles(kwargs) -> None:
+    square = range_overlay.AuraShape("square", 1.0, 1.0)
+    with pytest.raises(ValueError):
+        range_overlay.aura_points(1.0, 1.0, square, **kwargs)

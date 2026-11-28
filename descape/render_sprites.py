@@ -12,6 +12,7 @@ from descape import (
     games,
     iso_geometry,
     mod_graphics,
+    sprite_fade,
     unit_kind,
     unit_sprites,
     unit_state,
@@ -144,7 +145,8 @@ class SpriteLayer:
     id at EVERY footprint tile, exactly where _render_tile_iso already
     paints that tile's terrain -- so this is keyed by every covered tile,
     not just one. Value is (terrain_id, outline_color, edge_mask):
-    terrain_id feeds _render_tile_iso's terrain_override, outline_color and
+    terrain_id feeds _render_tile_iso's terrain_override (None for a
+    non-Alive farm: outline only, plain terrain under it), outline_color and
     edge_mask (a bitmask of iso_geometry.tile_edge_indices sides that sit on
     the footprint's OUTER boundary) drive the perimeter stroke that keeps a
     placed farm visually distinct from hand-painted farm terrain. A unit
@@ -155,7 +157,7 @@ class SpriteLayer:
     by_anchor: dict[tuple[int, int], list[tuple[object, int, int, int, float]]]
     bboxes: dict[tuple[int, int], tuple[int, int, int, int]]
     skip_ids: frozenset[int]
-    farm_by_tile: dict[tuple[int, int], tuple[int, tuple[int, int, int], int]]
+    farm_by_tile: dict[tuple[int, int], tuple[int | None, tuple[int, int, int], int]]
 
 
 # iso_geometry.tile_edge_indices side names this farm-outline edge_mask packs,
@@ -193,14 +195,26 @@ def draped_sprite_consts() -> frozenset[int]:
     return _DRAPED_BY_GAME.active()
 
 
+# Revert switch: False drapes a non-Alive farm's terrain at full strength, only its outline greyed.
+GHOST_FARM_OUTLINE_ONLY = True
+
+
+def _drape_terrain(unit, terrain_id: int) -> int | None:
+    """The farm terrain a draped unit's tiles take: None for a non-Alive one,
+    which shows its greyed outline over the real terrain (TASK-704)."""
+    return None if GHOST_FARM_OUTLINE_ONLY and unit_state.is_ghosted(unit) else terrain_id
+
+
 def _farm_footprint_tiles(
-    bounds: tuple[int, int, int, int], terrain_id: int, color: tuple[int, int, int]
-) -> dict[tuple[int, int], tuple[int, tuple[int, int, int], int]]:
+    bounds: tuple[int, int, int, int], terrain_id: int | None, color: tuple[int, int, int]
+) -> dict[tuple[int, int], tuple[int | None, tuple[int, int, int], int]]:
     """One draped unit's farm_by_tile entries: every footprint tile maps to
     (terrain_id, outline colour, the EDGE_* bits on the footprint's outer
-    boundary). Shared by the iso sprite walk and flat_farm_tiles()."""
+    boundary). Shared by the iso sprite walk and flat_farm_tiles(). A None
+    terrain_id (a non-Alive farm under GHOST_FARM_OUTLINE_ONLY) keeps the
+    tile's own terrain, so only the greyed outline shows."""
     tile_x0, tile_x1, tile_y0, tile_y1 = bounds
-    farm_tiles: dict[tuple[int, int], tuple[int, tuple[int, int, int], int]] = {}
+    farm_tiles: dict[tuple[int, int], tuple[int | None, tuple[int, int, int], int]] = {}
     for ty in range(tile_y0, tile_y1):
         for tx in range(tile_x0, tile_x1):
             mask = 0
@@ -218,7 +232,7 @@ def _farm_footprint_tiles(
 
 def flat_farm_tiles(
     scenario: LoadedScenario, unit_filter: UnitFilter = UnitFilter()
-) -> tuple[dict[tuple[int, int], tuple[int, tuple[int, int, int], int]], set[int]]:
+) -> tuple[dict[tuple[int, int], tuple[int | None, tuple[int, int, int], int]], set[int]]:
     """Top-down Flat's farm drape (GH #150): (by_tile, unit_ids), by_tile in
     SpriteLayer.farm_by_tile's shape and unit_ids the id(unit) of every unit
     that contributed. Walks players then units in list order, so a later
@@ -226,7 +240,7 @@ def flat_farm_tiles(
     the caller paints each entry at its own tile_px."""
     mm = scenario.map_manager
     tile_w, tile_h = mm.map_width, mm.map_height
-    by_tile: dict[tuple[int, int], tuple[int, tuple[int, int, int], int]] = {}
+    by_tile: dict[tuple[int, int], tuple[int | None, tuple[int, int, int], int]] = {}
     unit_ids: set[int] = set()
     overlay: dict[int, int | None] = {}
     for player_id, units in enumerate(scenario.unit_manager.units):
@@ -241,7 +255,7 @@ def flat_farm_tiles(
             if bounds is None:
                 continue
             color = _unit_color(unit, scenario.player_colors[player_id])
-            by_tile.update(_farm_footprint_tiles(bounds, terrain_id, color))
+            by_tile.update(_farm_footprint_tiles(bounds, _drape_terrain(unit, terrain_id), color))
             unit_ids.add(id(unit))
     return by_tile, unit_ids
 
@@ -367,7 +381,7 @@ class _SpriteContribution:
     skip_id: int
     by_anchor: dict[tuple[int, int], list[tuple[object, int, int, int, float]]]
     bboxes: dict[tuple[int, int], tuple[int, int, int, int]]
-    farm_tiles: dict[tuple[int, int], tuple[int, tuple[int, int, int], int]]
+    farm_tiles: dict[tuple[int, int], tuple[int | None, tuple[int, int, int], int]]
 
 
 def _sprite_keeps_own_point(unit_const: int) -> bool:
@@ -509,7 +523,8 @@ def _resolve_unit_sprite(
     Filters' Show Walls owns, gates included (GH #35). A unit whose Unit
     State is not Alive (unit_state.is_ghosted()) multiplies in
     unit_state.GHOST_ALPHA and draws no garrison flag: a removed host holds
-    nothing at map start.
+    nothing at map start. Its farm drape keeps its tiles but not its farm
+    terrain (_drape_terrain()), so only its greyed outline shows.
 
     A multi-tile unit that does not keep its own point paints each piece per
     screen column (TASK-221, _sprite_columns()) while `sliced` and
@@ -542,11 +557,11 @@ def _resolve_unit_sprite(
         alpha=(wall_alpha if is_faded_wall else 1.0) * (unit_state.GHOST_ALPHA if ghost else 1.0),
     )
     # A pasture (draped_sprite_consts()) carries both: its drape plus its annex-tree art.
-    farm_tiles: dict[tuple[int, int], tuple[int, tuple[int, int, int], int]] = {}
+    farm_tiles: dict[tuple[int, int], tuple[int | None, tuple[int, int, int], int]] = {}
     terrain_id = _terrain_overlay_for(unit.unit_const) if with_farms else None
     if terrain_id is not None and (not pieces or unit.unit_const in draped_sprite_consts()):
         player_color = scenario.player_colors[player_id]
-        farm_tiles = _farm_footprint_tiles(bounds, terrain_id, _unit_color(unit, player_color))
+        farm_tiles = _farm_footprint_tiles(bounds, _drape_terrain(unit, terrain_id), _unit_color(unit, player_color))
     if not pieces:
         if not farm_tiles:
             return None
@@ -663,7 +678,7 @@ def _sprite_memo_invariants(
     return (
         proj, mm.map_width, mm.map_height, corner_rise is not None, with_farms, tree_scale, hero_glow, wall_alpha,
         mod_graphics.generation(), unit_sprites.hi_res_generation(), game_dataset.generation(),
-        SPRITE_COLUMN_SLICING,
+        SPRITE_COLUMN_SLICING, GHOST_FARM_OUTLINE_ONLY, sprite_fade.FADE_SLOTTED_IN_PLACE,
     )
 
 
@@ -706,7 +721,7 @@ def _accumulate_contribution(
     by_anchor: dict[tuple[int, int], list],
     bboxes: dict[tuple[int, int], tuple[int, int, int, int]],
     skip_ids: set[int],
-    farm_by_tile: dict[tuple[int, int], tuple[int, tuple[int, int, int], int]],
+    farm_by_tile: dict[tuple[int, int], tuple[int | None, tuple[int, int, int], int]],
 ) -> None:
     """Merges one unit's contribution into a layer's four collections, in
     place. The wholesale walk and the chunk caches' unit splice both call it,
@@ -819,7 +834,7 @@ def sprite_draws_by_anchor_sliced(
     by_anchor: dict[tuple[int, int], list] = {}
     bboxes: dict[tuple[int, int], tuple[int, int, int, int]] = {}
     skip_ids: set[int] = set()
-    farm_by_tile: dict[tuple[int, int], tuple[int, tuple[int, int, int], int]] = {}
+    farm_by_tile: dict[tuple[int, int], tuple[int | None, tuple[int, int, int], int]] = {}
     if memo is not None:
         invariants = _sprite_memo_invariants(
             proj, scenario.map_manager, corner_rise, with_farms, tree_scale, hero_glow, wall_alpha,

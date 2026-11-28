@@ -44,6 +44,30 @@ if TYPE_CHECKING:
     from descape.viewer import ViewerWindow
 
 
+def mirror_plan(window: ViewerWindow, values: dict):
+    """The terrain half for `values` (step_values()' keys) on the window's map. Shared with a macro's replay."""
+    return plan_mirror(
+        window.scenario.map_manager, values["mode_id"], values["slice"], values["terrain"], values["elevation"]
+    )
+
+
+def mirror_unit_plan(window: ViewerWindow, values: dict, plan, model):
+    """The units half, for a built unit edit `model`; plan_mirror()'s own source_indices name the source."""
+    loaded = window.scenario
+    return plan_mirror_units(
+        loaded.map_manager,
+        values["mode_id"],
+        values["slice"],
+        loaded.unit_manager.units,
+        plan.source_indices,
+        player_ids=player_fields.defined_player_ids(loaded, window._pending_options()),
+        ownership_steps=values["ownership_steps"],
+        referencing=model.referencing,
+        unreachable=plan.unreachable,
+        overlaps=values["overlaps"],
+    )
+
+
 class MirrorDialog(QDialog):
     """Map mirroring (Stage 1: terrain + elevation). The repo's first
     accept/reject dialog, with a third "Preview" state in between. When it
@@ -283,19 +307,22 @@ class MirrorDialog(QDialog):
         self._undo_own_preview()
         self._refresh_overlay_and_summary()
 
-    def _compute_plan(self):
-        mode = self._current_mode()
-        mm = self._window.scenario.map_manager
+    def step_values(self) -> dict:
+        """What is applied, as a macro step stores it (GH #321): the Units box as it
+        stands (a read-only file unticks it), ownership_steps 0 when not rotating."""
         slice_index = self.slice_combo.currentData()
-        if slice_index is None:
-            slice_index = 0
-        return plan_mirror(
-            mm,
-            mode.mode_id,
-            slice_index,
-            self.terrain_checkbox.isChecked(),
-            self.elevation_checkbox.isChecked(),
-        )
+        return {
+            "mode_id": self.mode_combo.currentData(),
+            "slice": 0 if slice_index is None else slice_index,
+            "terrain": self.terrain_checkbox.isChecked(),
+            "elevation": self.elevation_checkbox.isChecked(),
+            "units": self.units_checkbox.isChecked(),
+            "overlaps": self.overlaps_combo.currentData(),
+            "ownership_steps": self.ownership_spin.value() if self.ownership_checkbox.isChecked() else 0,
+        }
+
+    def _compute_plan(self):
+        return mirror_plan(self._window, self.step_values())
 
     def _compute_unit_plan(self, plan):
         """The units half, or None when the Units box is off or this file's
@@ -311,21 +338,7 @@ class MirrorDialog(QDialog):
             self._units_read_only = True
             self.units_checkbox.setChecked(False)
             return None
-        mode = self._current_mode()
-        slice_index = self.slice_combo.currentData() or 0
-        loaded = self._window.scenario
-        return plan_mirror_units(
-            loaded.map_manager,
-            mode.mode_id,
-            slice_index,
-            loaded.unit_manager.units,
-            plan.source_indices,
-            player_ids=player_fields.defined_player_ids(loaded, self._window._pending_options()),
-            ownership_steps=self.ownership_spin.value() if self.ownership_checkbox.isChecked() else 0,
-            referencing=model.referencing,
-            unreachable=plan.unreachable,
-            overlaps=self.overlaps_combo.currentData(),
-        )
+        return mirror_unit_plan(self._window, self.step_values(), plan, model)
 
     def _refresh_overlay_and_summary(self) -> None:
         if self._window.scenario is None:

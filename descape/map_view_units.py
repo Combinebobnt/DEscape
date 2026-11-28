@@ -412,15 +412,17 @@ class _MapViewUnitsMixin:
 
         Trigger Changes (GH #49 slice 2) adds the dashed rings in their own
         items, evaluated per draw from the live entry against the pushed index,
-        so a move out of an effect's area needs no extra push. Both path sets
-        are built first and reconciled separately: a building with base range
-        0 (a House) has a dashed ring and no solid one."""
-        if not (self._range_rings_enabled or self._range_rings_selected_revealers):
+        so a move out of an effect's area needs no extra push. Selected Auras
+        (GH #39) adds each selected unit's aura outlines in a third set. All
+        three are built first and reconciled separately: a building with base
+        range 0 (a House) has a dashed ring and no solid one."""
+        if not (self._range_rings_enabled or self._range_rings_selected_revealers or self._aura_rings_selected):
             self._clear_unit_range_rings()
             return
         index = self._trigger_range_index if self._range_rings_enabled and self._trigger_rings_enabled else None
         paths: dict = {}
         trigger_paths: dict = {}
+        aura_paths: dict = {}
         for entry in entries:
             radius = range_overlay.selection_ring_radius(
                 entry.unit.unit_const,
@@ -431,6 +433,11 @@ class _MapViewUnitsMixin:
             points = self._range_ring_points(entry, radius)
             if points:
                 _add_closed_polygons(paths.setdefault(key, QPainterPath()), [points])
+            shapes = range_overlay.aura_shapes(entry.unit.unit_const) if self._aura_rings_selected else ()
+            anchor = self._range_ring_anchor(entry) if shapes else None
+            if anchor is not None:
+                outlines = [self._aura_points_at(shape, *anchor) for shape in shapes]
+                _add_closed_polygons(aura_paths.setdefault(key, QPainterPath()), outlines)
             if index is None:
                 continue
             radii = range_overlay.trigger_ring_radii(
@@ -448,6 +455,13 @@ class _MapViewUnitsMixin:
         self._reconcile_ring_items(
             self._trigger_ring_items, trigger_paths, self._range_ring_trigger_pen, self.RANGE_RING_TRIGGER_DASH
         )
+        self._reconcile_ring_items(self._aura_ring_items, aura_paths, self._aura_ring_pen, None)
+
+    def _aura_points_at(self, shape, cx: float, cy: float, rise_px: int):
+        """One aura outline (GH #39) on _range_ring_anchor()'s anchor."""
+        if self._terrain_style == "flat":
+            return range_overlay.aura_points(cx, cy, shape, "flat", tile_px=self._tile_pixels or 1)
+        return range_overlay.aura_points(cx, cy, shape, self._terrain_style, proj=self._iso_proj, rise_px=rise_px)
 
     def _reconcile_ring_items(self, items: dict, paths: dict, configured_pen: QPen, dash) -> None:
         """Brings one ring item dict (colour group -> item) in line with
@@ -469,10 +483,15 @@ class _MapViewUnitsMixin:
                 item.setPath(path)
 
     def _clear_unit_range_rings(self) -> None:
-        for item in (*self._range_ring_items.values(), *self._trigger_ring_items.values()):
+        for item in (
+            *self._range_ring_items.values(),
+            *self._trigger_ring_items.values(),
+            *self._aura_ring_items.values(),
+        ):
             self.scene().removeItem(item)
         self._range_ring_items = {}
         self._trigger_ring_items = {}
+        self._aura_ring_items = {}
 
     def set_range_rings_triggers(self, enabled: bool) -> None:
         """View > Range Rings > Trigger Changes (GH #49 slice 2): the dashed
@@ -504,7 +523,15 @@ class _MapViewUnitsMixin:
         """View > Range Rings > Selected Map Revealers: the selection's rings
         also cover map revealers, at their line of sight. Scene items only."""
         self._range_rings_selected_revealers = enabled
-        if not (enabled or self._range_rings_enabled):
+        if not (enabled or self._range_rings_enabled or self._aura_rings_selected):
+            self._clear_unit_range_rings()
+        self.refresh_unit_highlight()
+
+    def set_range_rings_selected_auras(self, enabled: bool) -> None:
+        """GH #39: View > Range Rings > Selected Auras, the selection's aura
+        outlines. Scene items only."""
+        self._aura_rings_selected = enabled
+        if not (enabled or self._range_rings_enabled or self._range_rings_selected_revealers):
             self._clear_unit_range_rings()
         self.refresh_unit_highlight()
 
@@ -526,6 +553,11 @@ class _MapViewUnitsMixin:
         self._ring_layer_buildings = enabled
         self.refresh_ring_layer()
 
+    def set_ring_layer_auras(self, enabled: bool) -> None:
+        """GH #39: View > Range Rings > All Auras. Scene items only, as above."""
+        self._ring_layer_auras = enabled
+        self.refresh_ring_layer()
+
     def refresh_ring_layer_owner_colors(self) -> None:
         """For a player colour edit, after set_team_colors(): only
         owner-coloured rings have anything to recolour."""
@@ -533,7 +565,8 @@ class _MapViewUnitsMixin:
             self.refresh_ring_layer()
 
     def _ring_layer_wanted(self) -> bool:
-        return (self._ring_layer_revealers or self._ring_layer_buildings) and self._unit_index is not None
+        wanted = self._ring_layer_revealers or self._ring_layer_buildings or self._ring_layer_auras
+        return wanted and self._unit_index is not None
 
     def refresh_ring_layer(self) -> None:
         """Rebuilds the always-on rings (GH #153 / #155) from the live index,
@@ -548,7 +581,11 @@ class _MapViewUnitsMixin:
         depends on but the projection, which invalidates the whole set: this
         runs synchronously on every unit edit, and sampling 1300 rings from
         scratch measured ~275 ms against the footprint layer's 45-80 ms.
-        Only rings still drawn are kept, so the set never outgrows the map."""
+        Only rings still drawn are kept, so the set never outgrows the map.
+
+        All Auras (GH #39) builds a second path set into its own items and
+        pen, sharing the polygon cache under ("aura", kind, half_x, half_y,
+        *anchor) keys, which cannot collide with a ring's (radius, *anchor)."""
         if not self._ring_layer_wanted():
             self._clear_ring_layer()
             return
@@ -556,41 +593,43 @@ class _MapViewUnitsMixin:
         previous = self._ring_layer_polygons if projection == self._ring_layer_projection else {}
         polygons: dict = {}
         paths: dict = {}
+        aura_paths: dict = {}
+
+        def add(target: dict, key, group, points_fn, *args) -> None:
+            polygon = polygons.get(key) or previous.get(key)
+            if polygon is None:
+                polygon = QPolygonF([QPointF(x, y) for x, y in points_fn(*args)])
+            polygons[key] = polygon
+            path = target.setdefault(group, QPainterPath())
+            path.addPolygon(polygon)
+            path.closeSubpath()
+
         for entry in self._unit_index.entries:
             radius = range_overlay.persistent_ring_radius(
                 entry.unit.unit_const, revealers=self._ring_layer_revealers, buildings=self._ring_layer_buildings
             )
-            if radius is None:
+            shapes = range_overlay.aura_shapes(entry.unit.unit_const) if self._ring_layer_auras else ()
+            if radius is None and not shapes:
                 continue
             anchor = self._range_ring_anchor(entry)
             if anchor is None:
                 continue
-            ring_key = (radius, *anchor)
-            polygon = polygons.get(ring_key) or previous.get(ring_key)
-            if polygon is None:
-                polygon = QPolygonF([QPointF(x, y) for x, y in self._range_ring_points_at(radius, *anchor)])
-            polygons[ring_key] = polygon
-            path = paths.setdefault(self._owner_group_key(entry.player_id, self._range_rings_by_owner), QPainterPath())
-            path.addPolygon(polygon)
-            path.closeSubpath()
+            group = self._owner_group_key(entry.player_id, self._range_rings_by_owner)
+            if radius is not None:
+                add(paths, (radius, *anchor), group, self._range_ring_points_at, radius, *anchor)
+            for shape in shapes:
+                key = ("aura", shape.kind, shape.half_x, shape.half_y, *anchor)
+                add(aura_paths, key, group, self._aura_points_at, shape, *anchor)
         self._ring_layer_polygons = polygons
         self._ring_layer_projection = projection
-        for key in [k for k in self._ring_layer_items if k not in paths]:
-            self.scene().removeItem(self._ring_layer_items.pop(key))
-        for key, path in paths.items():
-            item = self._ring_layer_items.get(key)
-            if item is None:
-                # Cosmetic width 0 for an owner group too: see _range_ring_pen.
-                pen = self._range_ring_pen if key is None else QPen(QColor(*key), 0)
-                item = self._ring_layer_items[key] = self.scene().addPath(path, pen)
-                item.setZValue(self.RANGE_RING_Z)
-            else:
-                item.setPath(path)
+        self._reconcile_ring_items(self._ring_layer_items, paths, self._range_ring_pen, None)
+        self._reconcile_ring_items(self._aura_layer_items, aura_paths, self._aura_ring_pen, None)
 
     def _clear_ring_layer(self) -> None:
-        for item in self._ring_layer_items.values():
+        for item in (*self._ring_layer_items.values(), *self._aura_layer_items.values()):
             self.scene().removeItem(item)
         self._ring_layer_items = {}
+        self._aura_layer_items = {}
         self._ring_layer_polygons = {}
 
     def refresh_unit_highlight(self) -> None:

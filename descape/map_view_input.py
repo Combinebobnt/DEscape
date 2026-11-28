@@ -650,11 +650,11 @@ class _MapViewInputMixin:
             if event.button() == Qt.LeftButton and self._shape_anchor is not None:
                 tiles = self._shape_tiles(preview=False)
                 latch = self._shape_latch
+                # A macro step stores the raw directed span and Shift (TASK-261): a snapped end can leave the map.
+                span, shift = (*self._shape_anchor, *self._shape_end), bool(self._shape_modifiers & Qt.ShiftModifier)
                 self._cancel_shape()
-                if tiles and latch is not None:
-                    self._on_shape_commit(tiles, latch=latch)
-                elif tiles:
-                    self._on_shape_commit(tiles)
+                if tiles:
+                    self._on_shape_commit(tiles, latch=latch, span=span, shift=shift)
             return
         # b1.5's move-by-drag: the matching half of the press-time bookkeeping
         # above. Cleared unconditionally either way -- a drag is decided once,

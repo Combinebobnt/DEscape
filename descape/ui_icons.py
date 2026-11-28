@@ -64,6 +64,8 @@ ACTION_ICONS: dict[str, str] = {
     "map_swap_players": "map-swap-players",
     "launch_game": "launch-game",
     "analysis_run": "map-analysis",
+    "macro_run": "macro-run",
+    "macro_manage": "macro-manage",
     "script_open_folder": "file-open",
     "addon_open_folder": "file-open",
     "view_zoom_native": "view-zoom-native",

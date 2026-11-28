@@ -21,6 +21,7 @@ from descape import (
     game_dataset,
     garrison,
     gate_orientation,
+    macro_steps,
     object_catalog,
     perf_trace,
     place_rotation,
@@ -165,6 +166,7 @@ class _ViewerUnitPlaceMixin:
         _place_into_garrison()); the placement rules then play no part."""
         if self.scenario is None:
             return
+        self._macro_begin()
         object_id = self.units_panel.selected_object_const()
         point = self._placement_point(pos, modifiers, unit_const=object_id)
         if point is None:
@@ -172,22 +174,30 @@ class _ViewerUnitPlaceMixin:
         if object_id is None:
             self._log_status("Place Unit: choose an object first")
             return
+        # TASK-549: pointed at a host that can hold anything, the object goes inside or nowhere.
+        # Picked by sprite on screen, so a macro does not record it.
+        host = self._place_garrison_host(pos, object_id)
+        if host is not None:
+            self._place_into_garrison(host, object_id, *self._place_owner_rotation(object_id))
+            return
+        self._place_unit_at(*point, object_id)
+
+    def _place_owner_rotation(self, object_id: int) -> tuple[int, int, float]:
+        """(player, chosen owner, rotation) a click places `object_id` with."""
         # TASK-288: GAIA-only objects always go to GAIA, whatever the combo says.
         chosen = self.units_panel.owner_id()
         player = unit_kind.placement_owner(object_id, chosen)
         # GH #172: the same value on_place_preview's ghost was built with.
-        rotation = place_rotation.rotation_for(self._pending_place_rotation(object_id), object_id, player)
-        # TASK-549: pointed at a host that can hold anything, the object goes inside or nowhere.
-        host = self._place_garrison_host(pos, object_id)
-        if host is not None:
-            self._place_into_garrison(host, object_id, player, chosen, rotation)
-            return
+        return player, chosen, place_rotation.rotation_for(self._pending_place_rotation(object_id), object_id, player)
+
+    def _place_unit_at(self, x: float, y: float, object_id: int) -> None:
+        """A Place Unit click's plain place at the map point (x, y), which a macro's place step replays."""
+        player, chosen, rotation = self._place_owner_rotation(object_id)
         # The same label as _unit_edit's own op, so the lazy model build lands inside it.
         with perf_trace.op("Place unit"):
             model = self._ensure_unit_edits()
             if model is None:
                 return
-            x, y = point
             gate_plan, gate_walls = self._gate_plan(model, object_id, x, y)
             if not self._restrictions_lifted():
                 reason = placement_rules.refusal(self.scenario, object_id, x, y, exclude=gate_walls)
@@ -217,6 +227,7 @@ class _ViewerUnitPlaceMixin:
                     if index is not None:
                         with perf_trace.phase("unit_index_patch"):
                             unit_pick.patch_index_for_add(self.scenario, index, player, unit, self._unit_filter)
+        self._macro_note("place", point=[x, y])
         owner_text = "GAIA" if player == GAIA_PLAYER_ID else f"Player {player}"
         status = f"Placed {_unit_name(object_id)} for {owner_text} at ({x:g}, {y:g})"
         if rotation:
@@ -664,6 +675,7 @@ class _ViewerUnitPlaceMixin:
         """
         if self.scenario is None:
             return
+        self._macro_begin()
         object_id = self.units_panel.selected_object_const()
         selected = self._selected_unit_entries()
         mm = self.scenario.map_manager
@@ -706,9 +718,16 @@ class _ViewerUnitPlaceMixin:
         if params.unit_const is None:
             self._log_status("Scatter: choose an object in the Units panel first")
             return
+        pick = self.units_panel.pending_pick()
+        if self._scatter_place(params, random_label) and params.from_region:
+            # Around the selected units is not a step: the selection's keys mean nothing on another map.
+            self._macro_note("scatter", **macro_steps.scatter_fields(params, pick))
+
+    def _scatter_place(self, params, random_label: str | None) -> bool:
+        """Place mode's values-to-run seam, which a macro's replay also calls: whether it placed any."""
         model = self._ensure_unit_edits()
         if model is None:
-            return
+            return False
         player = unit_kind.placement_owner(params.unit_const, params.player)
         requested = params.requested(len(params.tiles))
         name = random_label if params.unit_consts else _unit_name(params.unit_const)
@@ -728,7 +747,7 @@ class _ViewerUnitPlaceMixin:
         if not specs:
             # Every multi-tile pick overhung the eligible tiles (TASK-277): no edit, so no empty undo step.
             self._log_status(f"Scatter: no {name} fits the eligible tiles, so nothing was placed")
-            return
+            return False
         # splices=None, so one wholesale _after_unit_mutation() for the whole
         # scatter, the same trade the wall run makes.
         with self._unit_edit(model, "Scatter units", [player]):
@@ -749,6 +768,7 @@ class _ViewerUnitPlaceMixin:
         if placed and not self._unit_filter.matches(player, placed[0]):
             status += " (a Filters toggle is hiding it, so it won't be visible)"
         self._log_status(status)
+        return True
 
     def _selected_unit_entries(self) -> list:
         """The unit selection as index entries, sorted by unit key so a
@@ -1181,6 +1201,7 @@ class _ViewerUnitPlaceMixin:
             return
         nodes = stroke.nodes()
         if not nodes:
+            self._macro_stroke_done()
             return
         model = self._ensure_unit_edits()
         if model is None:
@@ -1210,6 +1231,7 @@ class _ViewerUnitPlaceMixin:
                     GAIA_PLAYER_ID, node.unit_const, node.x, node.y,
                     rotation=float(node.rotation), initial_animation_frame=node.rotation,
                 )
+        self._macro_stroke_done()
         # object_catalog.object_name(), not the usual _unit_name(): cliffs
         # are largely absent from the four library datasets _unit_name()'s
         # combined_object_name() merges (confirmed for 1339/2178/2199), so
@@ -1308,9 +1330,10 @@ class _ViewerUnitPlaceMixin:
             rules=not self._restrictions_lifted(),
             pending=self._place_rotation,
         )
+        self._macro_press_fields = self._macro_shape_press_fields()
         return dataclasses.replace(latch, label=self.units_panel.selected_object_label() or "")
 
-    def _commit_wall_run(self, tiles, unit_const, owner: int | None = None, rules: bool | None = None) -> None:
+    def _commit_wall_run(self, tiles, unit_const, owner: int | None = None, rules: bool | None = None) -> bool:
         """Places a whole wall run (any tile list: a Place Unit drag or a
         Unit Shape outline) as one undo record, with `unit_const` from the
         Units catalog and `owner` the chosen owner (read now when None; a
@@ -1327,16 +1350,17 @@ class _ViewerUnitPlaceMixin:
 
         GAIA is allowed: render_units.stored_rotation() keeps a GAIA wall's index
         (all 9 wall-family consts are rotation_is_variant), so it draws shaped.
+        Returns whether it placed the run.
         """
         tool_name = _TOOL_LABELS.get(self._current_tool, "Place Unit")
         # For Place Unit the pick can change mid-drag after the press latched "wall".
         if unit_const not in _wall_consts():
             self._log_status(f"{tool_name}: pick a wall in the catalog")
-            return
+            return False
         player = self.units_panel.owner_id() if owner is None else owner
         model = self._ensure_unit_edits()
         if model is None:
-            return
+            return False
         mm = self.scenario.map_manager
         existing_tiles, existing_walls = wall_run.wall_scene(
             self.scenario, mm.map_width, mm.map_height
@@ -1366,7 +1390,7 @@ class _ViewerUnitPlaceMixin:
                 reason += f"; {terrain} ({plan.refused} tiles)"
             hint = ". Tick Free placement to place it anyway." if plan.refused else ""
             self._log_status(f"{tool_name}: {reason}{hint}")
-            return
+            return False
         name = _unit_name(unit_const)
         label = "Place wall" if len(plan.nodes) == 1 else f"Place {len(plan.nodes)} walls"
         # splices=None, so one wholesale _after_unit_mutation() per drag --
@@ -1390,3 +1414,4 @@ class _ViewerUnitPlaceMixin:
             status += " (a Filters toggle is hiding it, so it won't be visible)"
         self._log_status(status)
         self._set_last_wall(unit_const)
+        return True

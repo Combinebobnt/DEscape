@@ -91,6 +91,8 @@ MEMOIZED_GLOBALS = (
     "_range_rings_revealers",
     "_range_rings_buildings",
     "_range_rings_selected_revealers",
+    "_range_rings_selected_auras",
+    "_range_rings_auras",
     "_range_rings_triggers",
     "_camera_markers",
     "_trigger_overlay",

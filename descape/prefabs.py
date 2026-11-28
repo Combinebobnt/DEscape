@@ -30,16 +30,14 @@ import json
 import math
 import re
 import struct
-import unicodedata
 import zlib
 from dataclasses import dataclass, field
 from pathlib import Path
 
 import numpy as np
 
-from descape import asset_source, clipboard_history, games
+from descape import asset_source, clipboard_history, games, store_names
 from descape.region_clipboard import RegionBlock, RegionUnit
-from descape.scenario_io import is_workshop_subscribed
 from descape.yaml_file_io import atomic_write, is_int
 
 FORMAT_ID = "descape-prefab"
@@ -48,11 +46,10 @@ SUFFIX = ".descape-prefab"
 PREFAB_DIRNAME = "prefabs"
 HEADER_MAX_BYTES = 256 * 1024
 BODY_MAX_BYTES = 64 * 1024 * 1024
-NAME_MAX = 80
-SLUG_MAX = 48
+NAME_MAX = store_names.NAME_MAX
+SLUG_MAX = store_names.SLUG_MAX
 THUMBNAIL_MAX = clipboard_history.THUMBNAIL_MAX_TILES
 _F32_MAX = struct.unpack("<f", b"\xff\xff\x7f\x7f")[0]
-_WINDOWS_DEVICES = frozenset(["con", "prn", "aux", "nul"] + [f"com{i}" for i in range(1, 10)] + [f"lpt{i}" for i in range(1, 10)])
 
 # The saved RegionUnit fields, in body order. A new RegionUnit field is saved
 # only once it is added here (tests/test_prefabs.py fails until it is placed).
@@ -122,26 +119,10 @@ def prefab_dir() -> Path:
 
 def name_problem(name) -> str | None:
     """Why `name` (already stripped) can't name a prefab, or None."""
-    if not isinstance(name, str) or not name:
-        return "a prefab needs a name"
-    if len(name) > NAME_MAX:
-        return f"a prefab name is at most {NAME_MAX} characters"
-    if name != name.strip():
-        return "a prefab name may not start or end with a space"
-    if any(unicodedata.category(c) == "Cc" for c in name):
-        return "a prefab name may not contain control characters"
-    if not _encodable(name):
-        return "a prefab name may not contain unpaired surrogates"
-    return None
+    return store_names.name_problem(name, "prefab")
 
 
-def _encodable(text: str) -> bool:
-    """False for a lone surrogate, which JSON can carry but neither a prefab nor a scenario can save."""
-    try:
-        text.encode("utf-8")
-    except UnicodeEncodeError:
-        return False
-    return True
+_encodable = store_names.encodable
 
 
 def _checked_name(name: str) -> str:
@@ -154,9 +135,7 @@ def _checked_name(name: str) -> str:
 
 def slug_for(name: str) -> str:
     """The file stem a name gets before any collision suffix."""
-    ascii_name = unicodedata.normalize("NFKD", name).encode("ascii", "ignore").decode("ascii").lower()
-    slug = re.sub(r"[^a-z0-9]+", "-", ascii_name).strip("-")[:SLUG_MAX].strip("-") or "prefab"
-    return f"{slug}-prefab" if slug in _WINDOWS_DEVICES else slug
+    return store_names.slug_for(name, "prefab")
 
 
 def _free_path(folder: Path, name: str) -> Path:
@@ -470,12 +449,8 @@ def find_by_name(name: str, folder: Path | None = None) -> Path | None:
 
 
 def _guard(folder: Path) -> None:
-    try:
-        blocked = is_workshop_subscribed(folder)
-    except (OSError, RuntimeError) as e:  # a symlink loop raises on every Python version
-        raise PrefabWriteBlocked(f"refusing to write a prefab to a folder that cannot be resolved ({e}): {folder}") from e
-    if blocked:
-        raise PrefabWriteBlocked(f"refusing to write a prefab into a subscribed-mods (mods/subscribed/) folder: {folder}")
+    if reason := store_names.write_refusal(folder, "prefab"):
+        raise PrefabWriteBlocked(reason)
 
 
 def ensure_dir(folder: Path | None = None) -> Path:

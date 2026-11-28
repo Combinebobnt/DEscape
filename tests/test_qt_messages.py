@@ -4,6 +4,8 @@ requestActivate() warning (GH #236) and prints every other message.
 
 from __future__ import annotations
 
+import sys
+
 import pytest
 
 from descape import qt_messages
@@ -115,6 +117,10 @@ def test_install_twice_is_a_no_op(installed):
 
 @pytest.mark.no_qt_log
 @pytest.mark.skipif(not conftest.PYQT5_AVAILABLE, reason="PyQt5 not importable")
+@pytest.mark.skipif(
+    sys.platform == "win32",
+    reason="with no console attached, Qt's Windows default handler writes to OutputDebugString, not stderr",
+)
 def test_uninstall_hands_messages_back_to_qt(installed, capfd):
     """GH #236 review: Qt's default handler prints everything, the Wayland warning included."""
     from PyQt5.QtCore import qWarning

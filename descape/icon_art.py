@@ -680,6 +680,21 @@ ICON_SHAPES: dict[str, tuple[Shape, ...]] = {
         ("ring", Role.INK, (8.5, 8.5, 10, 10, 2.0)),
         ("line", Role.INK, (17, 17, 22, 22, 2.6)),
     ),
+    # A list of recorded steps with a play mark.
+    "macro-run": (
+        ("line", Role.INK, (2, 5, 12, 5, 2.0)),
+        ("line", Role.INK, (2, 10, 12, 10, 2.0)),
+        ("line", Role.INK, (2, 15, 9, 15, 2.0)),
+        ("poly", RED, (13, 11, 23, 17, 13, 23)),
+    ),
+    # A list of recorded steps beside a pencil.
+    "macro-manage": (
+        ("line", Role.INK, (2, 5, 13, 5, 2.0)),
+        ("line", Role.INK, (2, 10, 13, 10, 2.0)),
+        ("line", Role.INK, (2, 15, 9, 15, 2.0)),
+        ("line", RED, (12, 22, 21, 13, 3.0)),
+        ("line", Role.INK, (20, 12, 22.5, 9.5, 2.0)),
+    ),
     # --- View ---
     # A magnifier reading 1:1.
     "view-zoom-native": (

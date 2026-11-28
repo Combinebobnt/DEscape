@@ -65,7 +65,7 @@ class _ViewerUnitMoveMixin:
     def _needs_unit_index(self) -> bool:
         """Units mode needs the pick index, and so do View > Footprint
         Outlines, View > Layers > Fish Outlines (TASK-499) and the always-on
-        Range Rings layers (GH #153 / #155), which are reachable from every
+        Range Rings layers (GH #153 / #155, GH #39's All Auras), which are reachable from every
         mode. Without those terms the overlays
         silently draw nothing outside Units mode, since the index is built on
         demand rather than at load. A kept unit selection needs it too, so its
@@ -76,6 +76,7 @@ class _ViewerUnitMoveMixin:
             or self._layers.fish_outlines
             or settings.get_range_rings_revealers()
             or settings.get_range_rings_buildings()
+            or settings.get_range_rings_auras()
             or self._unit_picker is not None
             or bool(self._selection)
         )

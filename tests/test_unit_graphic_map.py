@@ -1071,6 +1071,51 @@ def test_a_ships_shadow_twin_leaves_its_hull_and_sails(gen, lenient):
     assert lenient == []
 
 
+def _layered_shell(*parts: tuple[str, int]) -> list:
+    """TASK-699: a legacy shell over (file_name, layer) deltas in .dat order."""
+    shell = _graphic(0, "None", deltas=[_delta(i + 1) for i in range(len(parts))])
+    return [shell, *(_graphic(i + 1, name, layer=layer) for i, (name, layer) in enumerate(parts))]
+
+
+def _ring_shell() -> list:
+    """GB's shield generator: a ring on layer 9 before its body's shadow (5) and body (20)."""
+    return _layered_shell(("SHLDRING1_x1", 9), ("BSHLDG3_S-C1_x1", 5), ("BSHLDG3-C1_x1", 20))
+
+
+def test_a_ring_before_its_body_gives_way_to_the_top_layer_when_lenient(gen, lenient):
+    graphics = _ring_shell()
+    assert gen._resolve_modern_graphic(graphics, 0).file_name == "BSHLDG3-C1_x1"
+    entry, kind = gen._entry_for(_units(45), graphics, Path("no-graphics"), 45, {})
+    assert (entry, kind) == ({
+        "graphic_id": 3, "file_name": "BSHLDG3-C1_x1", "angle_count": 1, "mirroring_mode": 0, "frame_count": 10,
+    }, "plain")
+    assert _kinds(lenient) == [("parts_dropped", 45)]
+    assert _texts(lenient)[0].endswith("(drawn as 'BSHLDG3-C1_x1' alone)")
+
+
+def test_a_power_part_gives_way_to_the_first_body_on_the_top_layer_when_lenient(gen, lenient):
+    graphics = _layered_shell(
+        ("POWER2_x1", 9), ("None", 9), ("BPOWER3_S-C1_x1", 5), ("BPOWER3-C1_x1", 20), ("BPOWER3_LT-C1_x1", 20),
+    )
+    assert gen._resolve_modern_graphic(graphics, 0).file_name == "BPOWER3-C1_x1", "first in .dat order, not the light"
+
+
+def test_a_flyers_shadow_only_part_gives_way_to_its_higher_body_when_lenient(gen, lenient):
+    graphics = _layered_shell(("LETDEFENDS_x1", 19), ("LETDEFENDF_x1", 22))
+    assert gen._resolve_modern_graphic(graphics, 0).file_name == "LETDEFENDF_x1"
+    entry, _kind = gen._entry_for(_units(45, type_=70), graphics, Path("no-graphics"), 45, {})
+    assert entry["file_name"] == "LETDEFENDF_x1"
+
+
+def test_a_shadow_twin_on_a_higher_layer_never_becomes_the_body(gen, lenient):
+    graphics = _layered_shell(("lwacolshp_x1", 5), ("lwacolshp_s_x1", 20))
+    assert gen._resolve_modern_graphic(graphics, 0).file_name == "lwacolshp_x1", "the twin rule runs first"
+
+
+def test_the_top_layer_rule_is_off_when_strict(gen):
+    assert gen._resolve_modern_graphic(_ring_shell(), 0).file_name == "SHLDRING1_x1"
+
+
 def _named_shell(*deltas: str) -> list:
     """GH #272: GB's Heavy Weapons Factory, a modern-named shell nothing ships over its body and shadow."""
     names = deltas or ("BHVWEA3_S-C1_x1", "BHVWEA3-C1_x1", "POWER-OFF-C1_x1")

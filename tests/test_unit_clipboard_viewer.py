@@ -970,15 +970,36 @@ def test_ctrl_x_cuts_from_the_map_and_stays_with_a_focused_spin_box() -> None:
         _close(window)
 
 
-def test_the_focused_garrison_list_takes_cut_copy_and_paste_from_the_window() -> None:
+def _float_editor_panel(window) -> None:
+    """The editor panel dock as its own active window (AGENTS.md "Panel layouts")."""
+    from PyQt5.QtWidgets import QApplication
+
+    dock = window.panel_dock
+    dock.setFloating(True)
+    QApplication.processEvents()
+    assert dock.isFloating() and dock.isWindow()
+    dock.activateWindow()
+    QApplication.setActiveWindow(dock)
+    QApplication.processEvents()
+
+
+def _inside(window, host) -> int:
+    return len([u for u in _units(window) if u.garrisoned_in_id == host.reference_id])
+
+
+@pytest.mark.parametrize("floating", [False, True], ids=["docked", "floating"])
+def test_the_focused_garrison_list_takes_cut_copy_and_paste_from_the_window(floating) -> None:
     """TASK-341 item 7: with the Garrison list focused, all three keys act on
-    its rows through its own buttons, and Paste never reaches the map."""
+    its rows through its own buttons, and Paste never reaches the map. A
+    paste keeps the list focused with its rows selected (TASK-710)."""
     import unit_edit_viewer_helpers as helpers
     from PyQt5.QtCore import Qt
     from PyQt5.QtTest import QTest
 
     window = _shown_units_window()
     try:
+        if floating:
+            _float_editor_panel(window)
         panel = window.units_panel
         tree = panel.garrison_tree
         tower, occupants = helpers._tower_with_two_inside(window)
@@ -1010,10 +1031,15 @@ def test_the_focused_garrison_list_takes_cut_copy_and_paste_from_the_window() ->
         _ctrl(tree, Qt.Key_V)
         assert _unit_count(window) == count + 1
         assert window.edit_history.peek_undo().label == "Paste into garrison"
-        assert len([u for u in _units(window) if u.garrisoned_in_id == tower.reference_id]) == 3
+        assert _inside(window, tower) == 3
+        assert tree.hasFocus(), "the paste's refresh keeps the list focused"
+        assert panel.garrison_selection() == [occupants[0].reference_id]
+        assert _edit_state(window)[:2] == [("Cu&t Garrisoned Units", True), ("&Copy Garrisoned Units", True)]
 
-        # The paste's refresh hides and re-shows the Garrison block (show_unit()), which drops focus.
-        _focus(tree)
+        _ctrl(tree, Qt.Key_V)
+        assert _unit_count(window) == count + 2
+        assert _inside(window, tower) == 4, "the second Ctrl+V lands inside the host, not on the map"
+
         helpers._select_rows(window, {occupants[1].reference_id})
         _ctrl(tree, Qt.Key_X)
         assert window._garrison_cut is not None, "Ctrl+X marked the row"
@@ -1022,7 +1048,7 @@ def test_the_focused_garrison_list_takes_cut_copy_and_paste_from_the_window() ->
         _ctrl(tree, Qt.Key_V)
         assert window.edit_history.peek_undo().label == "Move into garrison"
         assert occupants[1].garrisoned_in_id == other.reference_id
-        assert _unit_count(window) == count + 1
+        assert _unit_count(window) == count + 2
     finally:
         QTest.keyRelease(window, Qt.Key_Control)
         _close(window)
@@ -1084,4 +1110,226 @@ def test_copy_with_a_labels_text_selected_copies_that_text() -> None:
         assert _unit_count(window) == count
     finally:
         QTest.keyRelease(window, Qt.Key_Control)
+        _close(window)
+
+
+# -- TASK-710: a focused text field, and the Garrison block's own buttons -------
+
+
+def test_a_focused_spin_box_takes_cut_copy_and_paste_as_text() -> None:
+    """The spin box keeps the keys for its text (Qt's shortcut override), so
+    the Edit items act on that text too, never on the units or the map."""
+    from PyQt5.QtCore import QPoint
+    from PyQt5.QtWidgets import QApplication, QLineEdit, QMenu
+
+    window = _shown_units_window()
+    edit_menu = next(m for m in window.menuBar().findChildren(QMenu) if m.title() == "&Edit")
+    try:
+        (entry,) = _select(window, _REF_ARCHER_P1)
+        assert window.copy_units(), "a units entry is active, so a map paste could happen"
+        window.on_hover((60, 70))
+        count = _unit_count(window)
+        spin = window.units_panel.unit_field_editors["x"]
+        _focus(spin)
+        spin.selectAll()
+        text = spin.findChild(QLineEdit).selectedText()
+        assert text
+
+        assert _edit_state(window) == [("Cu&t", True), ("&Copy", True), ("&Paste", True)]
+        assert window.cut_action.toolTip() == "Cut the selected text"
+        assert window.paste_action.toolTip() == "Paste into the focused text field"
+
+        window.cut_action.setText("stale")
+        edit_menu.popup(window.mapToGlobal(QPoint(10, 10)))
+        QApplication.processEvents()
+        assert _edit_state(window)[0] == ("Cu&t", True), "opening the Edit menu re-reads the focus"
+        edit_menu.hide()
+        QApplication.processEvents()
+
+        entries = list(window._clipboard_history.entries)
+        QApplication.clipboard().setText("stale")
+        window._dispatch_copy()
+        assert QApplication.clipboard().text() == text
+        assert window._clipboard_history.entries == entries, "the units were not copied"
+
+        QApplication.clipboard().setText("42")
+        records = len(window.edit_history.records)
+        _focus(spin)
+        spin.selectAll()
+        window._dispatch_paste()
+        assert _unit_count(window) == count, "no map paste"
+        window._focus_map_view()
+        QApplication.processEvents()
+        assert len(window.edit_history.records) == records + 1, "only the field's own commit"
+        assert entry.unit.x == 42
+    finally:
+        edit_menu.hide()
+        QApplication.processEvents()
+        _close(window)
+
+
+def test_a_focused_text_field_takes_the_items_with_no_unit_selected() -> None:
+    from PyQt5.QtWidgets import QApplication
+
+    window = _shown_units_window()
+    try:
+        _select(window, _REF_ARCHER_P1)
+        assert window.copy_units()
+        window.on_hover((60, 70))
+        _select(window)
+        count = _unit_count(window)
+        search = window.units_panel.catalog_view.filter_edit
+        _focus(search)
+        assert _edit_state(window) == [("Cu&t", True), ("&Copy", True), ("&Paste", True)]
+
+        QApplication.clipboard().setText("xyz")
+        window._dispatch_paste()
+        assert search.text() == "xyz"
+        assert _unit_count(window) == count, "no map paste"
+    finally:
+        _close(window)
+
+
+def test_a_focused_text_field_in_terrain_mode_keeps_the_region_items() -> None:
+    """D3: only Units mode hands the items to a focused text field."""
+    from PyQt5.QtWidgets import QLineEdit
+
+    window = _shown_units_window()
+    try:
+        window.mode_combo.setCurrentText("Terrain")
+        window.on_region_selected((2, 2, 5, 5))
+        field = next(
+            e for e in window.findChildren(QLineEdit) if e.isVisible() and e.isEnabled() and not e.isReadOnly()
+        )
+        _focus(field)
+        assert window._focused_editor() is field, "a writable text field has focus"
+        assert _edit_state(window)[1] == ("&Copy Region", True)
+        window._dispatch_copy()
+        assert window._clipboard_history.active_block.has_tiles, "the region was copied"
+    finally:
+        _close(window)
+
+
+def test_a_read_only_status_log_keeps_the_units_items() -> None:
+    window = _shown_units_window()
+    try:
+        _select(window, _REF_ARCHER_P1)
+        _focus(window.status_log)
+        assert _edit_state(window)[:2] == [("Cu&t Units", True), ("&Copy Units", True)]
+    finally:
+        _close(window)
+
+
+def _garrison_window(copied: bool = True):
+    """A shown window with a tower holding two, selected, a units entry
+    active and the map hovered, so a stray Ctrl+V would paste on the map."""
+    import unit_edit_viewer_helpers as helpers
+
+    window = _shown_units_window()
+    tower, occupants = helpers._tower_with_two_inside(window)
+    other = helpers._second_tower(window)
+    _hide_garrisoned(window)
+    _select(window, _REF_ARCHER_P1)
+    assert window.copy_units()
+    window.on_hover((60, 70))
+    _select_keys(window, [(1, tower.reference_id)])
+    if copied:
+        helpers._select_rows(window, {occupants[0].reference_id})
+        window.units_panel.garrison_copy_button.click()
+        assert window._garrison_clipboard
+    return window, tower, occupants, other
+
+
+def _click(button) -> None:
+    from PyQt5.QtCore import Qt
+    from PyQt5.QtTest import QTest
+    from PyQt5.QtWidgets import QApplication
+
+    QTest.mouseClick(button, Qt.LeftButton)
+    QApplication.processEvents()
+
+
+def _focus_in_block(panel) -> bool:
+    from PyQt5.QtWidgets import QApplication
+
+    widget = QApplication.focusWidget()
+    return widget is panel.garrison_tree or panel.garrison_buttons.isAncestorOf(widget)
+
+
+def test_ctrl_v_after_a_paste_button_click_pastes_into_the_garrison() -> None:
+    from PyQt5.QtCore import Qt
+    from PyQt5.QtTest import QTest
+    from PyQt5.QtWidgets import QApplication
+
+    window, tower, _occupants, _other = _garrison_window()
+    try:
+        panel = window.units_panel
+        button = panel.garrison_paste_button
+        count = _unit_count(window)
+        _click(button)
+        assert _inside(window, tower) == 3
+        assert QApplication.focusWidget() is button, "the click focused the button and the refresh kept it"
+        assert _edit_state(window)[2] == ("&Paste Garrisoned Units", True)
+
+        _ctrl(button, Qt.Key_V)
+        assert window.edit_history.peek_undo().label == "Paste into garrison"
+        assert _inside(window, tower) == 4
+        assert _unit_count(window) == count + 2, "nothing pasted on the map"
+    finally:
+        QTest.keyRelease(window, Qt.Key_Control)
+        _close(window)
+
+
+def test_a_cut_then_paste_by_button_keeps_focus_in_the_block() -> None:
+    import unit_edit_viewer_helpers as helpers
+    from PyQt5.QtCore import Qt
+    from PyQt5.QtTest import QTest
+    from PyQt5.QtWidgets import QApplication
+
+    window, _tower, occupants, other = _garrison_window(copied=False)
+    try:
+        panel = window.units_panel
+        helpers._select_rows(window, {occupants[1].reference_id})
+        _click(panel.garrison_cut_button)
+        assert window._garrison_cut is not None
+        _select_keys(window, [(2, other.reference_id)])
+        count = _unit_count(window)
+        _click(panel.garrison_paste_button)
+        assert occupants[1].garrisoned_in_id == other.reference_id
+        assert not panel.garrison_paste_button.isEnabled()
+        assert _focus_in_block(panel), "the disabled Paste button handed focus to the list"
+
+        _ctrl(QApplication.focusWidget(), Qt.Key_V)
+        assert _unit_count(window) == count, "Ctrl+V reached no map paste"
+    finally:
+        QTest.keyRelease(window, Qt.Key_Control)
+        _close(window)
+
+
+def test_the_duplicate_button_keeps_focus_and_the_row_selected() -> None:
+    window, tower, occupants, _other = _garrison_window(copied=False)
+    try:
+        import unit_edit_viewer_helpers as helpers
+
+        panel = window.units_panel
+        helpers._select_rows(window, {occupants[0].reference_id})
+        _click(panel.garrison_duplicate_button)
+        assert window.edit_history.peek_undo().label == "Duplicate in garrison"
+        assert _inside(window, tower) == 3
+        assert _focus_in_block(panel)
+        assert panel.garrison_selection() == [occupants[0].reference_id]
+        assert panel.garrison_duplicate_button.isEnabled()
+    finally:
+        _close(window)
+
+
+def test_another_host_still_resets_the_garrison_selection() -> None:
+    window, _tower, occupants, other = _garrison_window()
+    try:
+        panel = window.units_panel
+        assert panel.garrison_selection() == [occupants[0].reference_id]
+        _select_keys(window, [(2, other.reference_id)])
+        assert panel.garrison_selection() == []
+        assert not panel.garrison_copy_button.isEnabled()
+    finally:
         _close(window)

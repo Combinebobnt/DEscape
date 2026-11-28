@@ -427,7 +427,8 @@ def bench_mod_art(path: Path) -> str:
         mod_data = mod_path.read_bytes()
         install_data = (unit_sprites._graphics_dir() / f"{name}.sld").read_bytes()
         smx_times.append(_time(lambda w=walked, d=mod_data: w.decode_frame(
-            0, d, mod_graphics.palettes(), kinds=kinds, shades=mod_graphics.player_shades()
+            0, d, mod_graphics.palettes(), kinds=kinds, shades=mod_graphics.player_shades(),
+            rows=mod_graphics.player_rows(),
         )))
         sld_times.append(_time(lambda s=install, d=install_data: s.decode_frame(
             0, d, kinds=kinds, window_to_main=True

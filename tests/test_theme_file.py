@@ -11,6 +11,7 @@ import pytest
 import yaml
 
 from descape import settings, theme_file, themes, yaml_file_io
+from testkit.child_report import child_report
 
 import conftest
 
@@ -803,8 +804,9 @@ def test_main_applies_a_persisted_imported_theme_at_startup(tmp_path) -> None:
     assert yaml.safe_load(config.read_text())["theme"] == "high_contrast_light"
 
     env = dict(os.environ, QT_QPA_PLATFORM="offscreen", QT_QPA_PLATFORMTHEME="", XDG_CONFIG_HOME=str(tmp_path / "xdg"))
+    # Unbuffered, so a child that dies still shows what it printed (TASK-697).
     proc = subprocess.run(
-        [sys.executable, "-c", _STARTUP_PROBE, str(config)],
+        [sys.executable, "-u", "-X", "faulthandler", "-c", _STARTUP_PROBE, str(config)],
         cwd=Path(__file__).resolve().parent.parent,
         env=env,
         check=False,
@@ -813,6 +815,6 @@ def test_main_applies_a_persisted_imported_theme_at_startup(tmp_path) -> None:
         timeout=300,
     )
     out = dict(line.split(" ", 1) for line in proc.stdout.splitlines() if line.startswith(("HIGHLIGHT ", "WINDOW ", "EXIT ")))
-    assert out.get("EXIT") == "0", proc.stderr[-2000:]
+    assert out.get("EXIT") == "0" and proc.returncode == 0, child_report(proc, config.parent / "crashes")
     assert out["HIGHLIGHT"] == "#123456"
     assert out["WINDOW"] == themes.PRESETS["high_contrast_light"][1]["window"]

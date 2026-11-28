@@ -150,8 +150,10 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
 try:  # imported as tools.bench_gui_zoom (the tests)
+    from tools.bench_fill_attribution import FillAttribution
     from tools.bench_gui_drag import AB_ROOT_FLOOR, _csv, _loadavg, _size, _xdotool, require_render_family
 except ModuleNotFoundError:  # run as a script: tools/ is sys.path[0]
+    from bench_fill_attribution import FillAttribution
     from bench_gui_drag import AB_ROOT_FLOOR, _csv, _loadavg, _size, _xdotool, require_render_family
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -1071,8 +1073,11 @@ class _Recorder:
     """Class-level wrappers installed before the window exists: wheel handling,
     top-level frames, canvas paint brackets, level events, warm ticks, stalls, gc."""
 
-    def __init__(self, profile_paint: int = 0, profile_frame: int = 0, profile_warm: int = 0) -> None:
+    def __init__(self, profile_paint: int = 0, profile_frame: int = 0, profile_warm: int = 0,
+                 fill_attribution: bool = False) -> None:
         self.frames: list[Frame] = []
+        # --fill-attribution's blend mask fills and prime walks (TASK-031.89 M0); None when off.
+        self.fills: FillAttribution | None = FillAttribution(self) if fill_attribution else None
         self.activities: list[Activity] = []
         self.slow_preframe_ticks: list[Activity] = []
         # The settle's frees of a hit's spent frames (TASK-031.76): (end time, ms), kept out of activities.
@@ -1180,6 +1185,9 @@ class _Recorder:
         from itertools import islice
 
         from descape import margin_warm, perf_trace
+
+        if self.fills is not None:
+            self.fills.window = window
 
         def tick(original, name):
             def wrapper():
@@ -1513,6 +1521,8 @@ class _Recorder:
         self._wrap(perf_trace, "preframe_tick", preframe_tick)
         self._wrap(render_cache_base._ChunkCacheBase, "get_chunk", lambda original: chunk_call(original, False))
         self._wrap(render_cache_base._ChunkCacheBase, "prepare_chunk_job", lambda original: chunk_call(original, True))
+        if self.fills is not None:
+            self.fills.install(self._wrap)
         gc.callbacks.append(self._on_gc)
 
     def _on_gc(self, phase: str, info: dict) -> None:
@@ -1722,6 +1732,9 @@ def _finish_report(output, frozen, rec, bench, bounds) -> None:
     output += [f"  {ln}" for ln in bench.flush()]
     gate["margin_warm"] = rec.margin_data(bench.clicks, bounds)
     gate["diagnostics"] = rec.diagnostics()
+    if rec.fills is not None:
+        gate["fill_attribution"] = rec.fills.data(bounds, rec.frames, rec.activities)
+        output += rec.fills.lines(gate["fill_attribution"])
     output.append("GATES " + json.dumps(gate))
 
 
@@ -1759,7 +1772,7 @@ def _run_combo(args, style: str, sprites: bool, passes: list[str]) -> list[str]:
         raise SystemExit(f"composite backend is {composite_backend.describe()}; build the native kernel or --allow-numpy")
     apply_module_arms(args)
     perf_trace.enable(True)  # before the window: its constructor starts the stall watchdog and gc hook
-    rec = _Recorder(args.profile_paint, args.profile_frame, args.profile_warm)
+    rec = _Recorder(args.profile_paint, args.profile_frame, args.profile_warm, args.fill_attribution)
     rec.install()
     window = viewer.ViewerWindow()
     rec.watch_margin_warmers(window, freeze_deadline=args.freeze_pending_deadline)
@@ -1806,6 +1819,7 @@ def _run_combo(args, style: str, sprites: bool, passes: list[str]) -> list[str]:
             f" input budget {'off' if args.no_input_budget else 'on'},"
             f" native prime {'off' if args.no_margin_fix else 'on'}, margin defer {'off' if args.no_margin_fix else 'on'},"
             f" pending cap {margin_warm.PENDING_DEFER_MAX_MS}{' read at start' if args.freeze_pending_deadline else ''}"
+            f"{', fill attribution on' if args.fill_attribution else ''}"
         )
         output.append(
             f"map {mm.map_width}x{mm.map_height}, units {sum(len(u) for u in window.scenario.unit_manager.units)},"
@@ -1986,6 +2000,9 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--freeze-pending-deadline", action="store_true",
                         help="the load entry's deferral deadline is read once at its start, not each tick"
                         " (TASK-031.82 r3's D7, the defect count's control; the app reads it per tick)")
+    parser.add_argument("--fill-attribution", action="store_true",
+                        help="record every blend mask fill by where it ran, and each native prime walk's outcome,"
+                        " into GATES.fill_attribution (TASK-031.89 M0, tools/bench_fill_attribution.py)")
     parser.add_argument("--child", help=argparse.SUPPRESS)
     return parser
 
@@ -1999,7 +2016,7 @@ def child_command(args, style: str, sprites: str, passes: list[str]) -> list[str
     if args.root:
         cmd += ["--root", str(args.root)]
     for flag in ("allow_numpy", "no_placeholders", "no_preframes", "no_reach", "no_input_budget", "no_margin_fix",
-                 "no_pending_cap", "freeze_pending_deadline"):
+                 "no_pending_cap", "freeze_pending_deadline", "fill_attribution"):
         if getattr(args, flag):
             cmd.append(f"--{flag.replace('_', '-')}")
     return cmd

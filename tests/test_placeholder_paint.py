@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import math
 import time
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -279,24 +280,29 @@ def _drain(window, rounds: int = 60, until=None) -> None:
     raise AssertionError("the warms never drained")
 
 
-def _window(*, placeholders: bool = True, size: int = NARROW, height: int | None = None, viewport_height: int | None = None):
+def _window(*, placeholders: bool = True, size: int = NARROW, height: int | None = None, viewport_height: int | None = None,
+            viewport_width: int | None = None, path: Path = FIXTURE_PATH):
     from PyQt5.QtCore import Qt
 
-    window = conftest.stepped_window(FIXTURE_PATH, size=size, placeholders=placeholders)
+    window = conftest.stepped_window(path, size=size, placeholders=placeholders)
     if height is not None:
         window.resize(size, height)
         _pump()
     # Scrollbars appearing on the first zoom would resize the viewport between two grabs.
     for set_policy in (window.map_view.setHorizontalScrollBarPolicy, window.map_view.setVerticalScrollBarPolicy):
         set_policy(Qt.ScrollBarAlwaysOn)
-    if viewport_height is not None:
+    if viewport_height is not None or viewport_width is not None:
         _pump()
-        chrome = window.height() - window.map_view.viewport().height()
-        window.resize(size, viewport_height + chrome)
+        vp = window.map_view.viewport()
+        width = size if viewport_width is None else viewport_width + window.width() - vp.width()
+        height = window.height() if viewport_height is None else viewport_height + window.height() - vp.height()
+        window.resize(width, height)
         _pump()
     _drain(window)
     if viewport_height is not None:
         assert window.map_view.viewport().height() == viewport_height
+    if viewport_width is not None:
+        assert window.map_view.viewport().width() == viewport_width
     return window
 
 
@@ -1026,22 +1032,32 @@ def test_a_wheel_notch_across_a_level_lands_sharp_wherever_the_view_sits(on_curs
         conftest.close_window(window)
 
 
-def _zoom_out_roll(start_scale: float, notches: int, edge: bool, reach: bool) -> dict:
+def _zoom_out_roll(start_scale: float, notches: int | None, edge: bool, reach: bool, *, lattice: bool = False,
+                   path: Path = FIXTURE_PATH, viewport: tuple[int, int] | None = None,
+                   overscroll: float = 0.3) -> dict:
     """TASK-031.11's roll: a real wheel notch at the anchor first (it records
     the roll's cursor), a settle at `start_scale` with every warm drained,
     then `notches` real zoom-out notches at that anchor, no drain between.
-    Per notch: (level, composited in its paint, placeholder frame, clamped).
-    The notches step a fixed 0.8x (the wheel's no-lattice fallback), not
-    TASK-600's level lattice: the reach covers any zoom down to the coarser
-    level's stop, and the lattice's widest view inside a level stops short
-    of the residual ~0.51 this roll needs."""
+    Per notch: (level, composited in its paint, placeholder frame, clamped,
+    device scale). Without `lattice` the notches step a fixed 0.8x (the
+    wheel's no-lattice fallback, stubbed in): the reach covers any zoom down
+    to the coarser level's stop, and the lattice's widest view inside a level
+    stops short of the residual ~0.51 this roll needs. With `lattice` they
+    step TASK-600's real level lattice, and `notches=None` rolls until the
+    view leaves the coarser level (at most 12). `viewport` pins the
+    viewport's (width, height) instead of the 1360x1030 window; the edge
+    settle puts the map's right edge `overscroll` view widths inside it."""
     from PyQt5.QtCore import QPoint, QPointF
 
-    window = _window(size=1360, height=1030)
+    if viewport is None:
+        window = _window(size=1360, height=1030, path=path)
+    else:
+        window = _window(size=viewport[0] + 400, viewport_width=viewport[0], viewport_height=viewport[1], path=path)
     try:
         window.set_reach_warm_allowed(reach)
         view = window.map_view
-        view._wheel_lattice = lambda: None
+        if not lattice:
+            view._wheel_lattice = lambda: None
         item = view._canvas_item
         cache = window._cache
         assert cache.pools_chunks(), "no worker path -- the reach is off by design (D1)"
@@ -1054,22 +1070,34 @@ def _zoom_out_roll(start_scale: float, notches: int, edge: bool, reach: bool) ->
         w = vp.width() / start_scale
         # Edge: the map's right edge just inside the view, the anchor at its top-left, so the roll
         # grows down into the map and right into the overscroll margin, where the scrollbars clamp.
-        view.centerOn(QPointF(bounds.right() + 0.3 * w, bounds.center().y()) if edge else bounds.center())
+        view.centerOn(QPointF(bounds.right() + overscroll * w, bounds.center().y()) if edge else bounds.center())
         _grab(window)
         window._cancel_warms()
         window._on_viewport_changed()
         _drain(window)
         assert item.pending_mip() is None
         settled = view.viewport_chunk_target()[0]
-        out = {"settled": settled, "keys": window._reach_keys, "notches": []}
+        keys = window._reach_keys
+        # The settled entry's chunks past the view's depth-1 ring (test_reach_warm._near()'s ring).
+        beyond = 0
+        if keys and keys[0][0] == settled:
+            _mip, vx0, vy0, vx1, vy1 = view.viewport_chunk_target()
+            rx0, ry0, rx1, ry1 = keys[0][1]
+            ring = {(cx, cy) for cx in range(vx0 - 1, vx1 + 2) for cy in range(vy0 - 1, vy1 + 2)}
+            beyond = len({(cx, cy) for cx in range(rx0, rx1 + 1) for cy in range(ry0, ry1 + 1)} - ring)
+        out = {"settled": settled, "keys": keys, "beyond_ring": beyond, "notches": [],
+               "lattice": view._wheel_lattice() if lattice else None}
         hbar = view.horizontalScrollBar()
-        for _ in range(notches):
+        for _ in range(notches if notches is not None else 12):
             _wheel_at(view, anchor, up=False)
             level = view.viewport_chunk_target()[0]
-            keys = set(cache._cache)
+            if notches is None and level < settled - 1:
+                break
+            before = set(cache._cache)
             _grab(window)
             placeholder = item._last_drawn_mip != item._last_mip or item.pending_mip() is not None
-            out["notches"].append((level, set(cache._cache) != keys, placeholder, hbar.value() == hbar.maximum()))
+            out["notches"].append((level, set(cache._cache) != before, placeholder, hbar.value() == hbar.maximum(),
+                                   view.view_device_scale()))
         return out
     finally:
         conftest.close_window(window)
@@ -1098,7 +1126,7 @@ def test_a_zoom_out_roll_inside_a_level_composites_nothing_once_the_reach_is_war
             levels = [n[0] for n in on["notches"]]
             assert levels[0] == settled and levels == sorted(levels, reverse=True), f"{name}: levels {levels}"
             assert levels.count(settled - 1) == inside + 1, f"{name}: the roll's levels {levels}"
-            for i, (level, composited, placeholder, _clamped) in enumerate(on["notches"]):
+            for i, (level, composited, placeholder, *_) in enumerate(on["notches"]):
                 assert not placeholder, f"{name}: notch {i + 1} (level {level}) drew a placeholder"
                 assert not composited, f"{name}: notch {i + 1} (level {level}) composited in its paint"
             if edge and start_scale < 1:
@@ -1107,6 +1135,39 @@ def test_a_zoom_out_roll_inside_a_level_composites_nothing_once_the_reach_is_war
             assert [n[0] for n in off["notches"]] == levels and off["keys"] == (), f"{name}: the control rolled another way"
             composited_off += [(name, i + 1) for i, n in enumerate(off["notches"]) if n[1]]
     assert composited_off, "with the reach off nothing composited -- the test is vacuous"
+
+
+REAL_240 = Path(__file__).parent / "fixtures" / "real_blank_240x240.aoe2scenario"
+
+
+@pytest.mark.gui
+@pytest.mark.usefixtures("native_backend")
+def test_a_real_lattice_zoom_out_roll_composites_nothing_once_the_reach_is_warm() -> None:
+    """TASK-712: the roll above on TASK-600's real notch lattice, settled at
+    level 0 near residual 1 with the map's right edge in view, rolled until
+    the view leaves level -1. On the blank template something already warm
+    covers every lattice notch (the control never composites), so this uses
+    the 240x240 map on a 1638x1147 viewport, where the control composites a
+    notch on each level. Pins that the settled level's entry pays for itself
+    (it holds a chunk past the ring that a level-0 notch would composite).
+    Swept 2026-11-28: the case held at every viewport within +-40 px on
+    either axis and overscroll 0.2 to 0.4, so the pin sits mid-band."""
+    from descape import zoom_stops
+
+    on, off = (_zoom_out_roll(0.99, None, edge=True, reach=reach, lattice=True, path=REAL_240, viewport=(1638, 1147))
+               for reach in (True, False))
+    assert on["settled"] == 0 and [mip for mip, _rng in on["keys"]] == [0, -1], f"reach entries {on['keys']}"
+    assert on["beyond_ring"] >= 1, "the settled entry adds nothing past the ring -- its check is vacuous"
+    points, _per = on["lattice"]
+    levels = [n[0] for n in on["notches"]]
+    assert levels == sorted(levels, reverse=True) and set(levels) == {0, -1}, f"levels {levels}"
+    for i, (level, composited, placeholder, _clamped, scale) in enumerate(on["notches"]):
+        assert zoom_stops.on_point(scale, points) is not None, f"notch {i + 1} at {scale} is off the lattice"
+        assert not placeholder, f"notch {i + 1} (level {level}) drew a placeholder"
+        assert not composited, f"notch {i + 1} (level {level}) composited in its paint"
+    assert [n[0] for n in off["notches"]] == levels and off["keys"] == (), "the control rolled another way"
+    composited_off = {n[0] for n in off["notches"] if n[1]}
+    assert composited_off == {0, -1}, f"the control composited only on levels {composited_off} -- vacuous"
 
 
 @pytest.mark.gui

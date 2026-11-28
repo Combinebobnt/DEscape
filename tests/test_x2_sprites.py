@@ -17,7 +17,7 @@ import numpy as np
 import pytest
 from test_mod_graphics import PID, _mod
 
-from descape import asset_source, debug_log, mod_graphics, render_sprites, unit_sprites
+from descape import asset_source, debug_log, mod_graphics, render_sprites, sprite_fade, unit_sprites
 from descape.sld_decoder import SLDFile
 
 import conftest
@@ -314,9 +314,9 @@ def test_a_composite_piece_without_x2_stays_x1_at_the_same_offset(install):  # n
 def test_translucent_walls_key_on_the_flag(install):  # noqa: F811
     _pair(install)
     entry = unit_sprites.graphic_map()[CONST]
-    off = unit_sprites._faded_draw(CONST, entry, 0.0, 0, ENLARGED, 1.0, None, False, 0.5)
+    off = sprite_fade.faded_draw(CONST, entry, 0.0, 0, ENLARGED, 1.0, None, False, 0.5)
     unit_sprites.set_hi_res(True)
-    on = unit_sprites._faded_draw(CONST, entry, 0.0, 0, ENLARGED, 1.0, None, False, 0.5)
+    on = sprite_fade.faded_draw(CONST, entry, 0.0, 0, ENLARGED, 1.0, None, False, 0.5)
     assert (off.rgba[0, 0, 0], on.rgba[0, 0, 0]) == (_red(X1_BASE), _red(X2_BASE))
 
 

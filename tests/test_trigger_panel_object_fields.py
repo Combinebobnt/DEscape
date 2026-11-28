@@ -347,7 +347,7 @@ def test_triggers_mode_cannot_be_dragged_below_its_panel() -> None:
     window = _triggers_window()
     try:
         check_triggers_fit_their_drag_floor(window)
-        window.mode_combo.setCurrentText("View")
+        window.mode_combo.setCurrentText("Players")  # View has its own floor too (TASK-597)
         QApplication.processEvents()
         set_panel_width(window, settings.MIN_SPLIT_PANE)
         QApplication.processEvents()

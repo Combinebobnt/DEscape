@@ -966,6 +966,19 @@ def test_a_created_unit_on_water_is_a_warning_and_off_map_is_left_to_coordinates
     assert [(f.severity, f.tile, f.trigger_entry) for f in findings] == [("warning", (30, 30), ("effect", 0))]
 
 
+def test_a_unit_created_on_a_bridge_over_water_is_clean_until_the_bridge_goes() -> None:
+    """House 502 moved to (21, 20.5) as a bridge covers tiles 20..21 x 19..21:
+    the created Archer reads its laid terrain, as a placed unit does."""
+    loaded, _manager, trigger = _new_trigger()
+    _set_terrain(loaded, _WATER, [(x, y) for x in range(19, 23) for y in range(18, 23)])
+    _place(loaded, 502, _BRIDGE_MIDDLE, 21.0, 20.5)
+    trigger.new_effect.create_object(object_list_unit_id=4, source_player=1, location_x=20, location_y=20)
+    assert map_analysis.check_created_object_terrain(loaded).is_clean
+    _unit(loaded, 502).unit_const = _STONE_WALL
+    findings = map_analysis.check_created_object_terrain(loaded).findings
+    assert [(f.severity, f.tile, f.trigger_index) for f in findings] == [("warning", (20, 20), 4)]
+
+
 def test_an_incomplete_trigger_is_one_info_and_dangling_ids_stay_with_their_checks() -> None:
     loaded, _manager, trigger = _new_trigger()
     trigger.new_condition.destroy_object(unit_object=99999)

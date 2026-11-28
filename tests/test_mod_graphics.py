@@ -275,6 +275,34 @@ def test_palx_alpha_and_pal_fourth_column(tmp_path):
     assert slp_decoder.load_palette(palx) == [(1, 2, 3), (5, 6, 7)]
 
 
+# The install's palettes.conf rows for the player palettes, verbatim (2026-11-28).
+_PLAYER_CONF = (
+    "50,playercolor_white.pal\n51,playercolor_black.pal\n55,playercolor_blue.pal\n56,playercolor_red.pal\n"
+    "57,playercolor_green.pal\n58,playercolor_yellow.pal\n59,playercolor_orange.pal\n60,playercolor_teal.pal\n"
+    "61,playercolor_purple.pal\n62,playercolor_grey.pal\n"
+)
+# TEAM_COLORS' slot order (spritecolors.json's TeamColors): GAIA, then players 1-8.
+_SLOT_NAMES = ("white", "blue", "red", "green", "yellow", "teal", "purple", "grey", "orange")
+
+
+def test_player_rows_follow_the_palette_names(tmp_path):
+    """TASK-673: each TEAM_COLORS slot reads the playercolor palette of its own
+    colour's name, so a swapped pair (teal and orange) fails; a missing one
+    gives None, the decoder's grey fallback."""
+    names = sorted({line.split(",")[1] for line in _PLAYER_CONF.splitlines()})
+    for n, name in enumerate(names):
+        rows = "\n".join(f"{n} {i} 7" for i in range(256))
+        (tmp_path / name).write_text(f"JASC-PAL\n0100\n256\n{rows}\n")
+    (tmp_path / "palettes.conf").write_text(_PLAYER_CONF)
+    rows = mod_graphics._Palettes(tmp_path).player_rows()
+    assert rows.shape == (len(unit_sprites.TEAM_COLORS), 256, 3) and rows.dtype == np.uint8
+    for slot, colour in enumerate(_SLOT_NAMES):
+        assert rows[slot, 9].tolist() == [names.index(f"playercolor_{colour}.pal"), 9, 7], colour
+    (tmp_path / "palettes.conf").write_text(_PLAYER_CONF.replace("59,playercolor_orange.pal\n", ""))
+    assert mod_graphics._Palettes(tmp_path).player_rows() is None
+    assert mod_graphics._Palettes(None).player_rows() is None
+
+
 # -- unit_sprites wiring ------------------------------------------------------
 
 

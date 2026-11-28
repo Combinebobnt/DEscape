@@ -469,12 +469,36 @@ class FlatChunkCache(_ChunkCacheBase):
         return self.with_units and bool(changed) and self._flat_splice_eligible(changed)
 
     def sprite_extent_before(self, changed: list[UnitSplice], mip: int | None):
-        """Flat patches rects sized from the touched tiles (its icons stay inside
-        their footprint), so a unit edit here never asks for a sprite extent:
-        raise, whatever mip."""
+        """Flat sizes a unit edit's rects in tiles, its icons staying inside
+        their drawn rect (drawn_spill_tiles() adds an off-centre unit's), so it
+        never asks for a sprite extent: raise, whatever mip."""
         raise NotImplementedError("FlatChunkCache has no unit-edit sprite extent")
 
     sprite_extent_after = sprite_extent_before
+
+    def drawn_spill_tiles(self, changed: list[UnitSplice]) -> set[tuple[int, int]]:
+        """The (x, y) tiles render_flat.painted_tile_bounds() gives every row
+        whose unit is in `changed` and whose paint offset is nonzero: the
+        tiles an off-centre unit draws on past its footprint (TASK-711), plus
+        that footprint. Reads the row table as it stands, so a unit edit takes
+        it once before invalidate_units() (the old draw) and once after (the
+        new one). Empty with units off or no matching row."""
+        if self._row_uid is None or not changed or not len(self._row_uid):
+            return set()
+        # Off-centre rows first (a few % of a real map), so the isin sorts only those.
+        # Two column compares: about 10x faster than .any(axis=1) on 32k rows.
+        offsets = self._row_offsets
+        rows = np.flatnonzero((offsets[:, 0] != 0) | (offsets[:, 1] != 0))
+        uids = np.fromiter((id(s.unit) for s in changed), dtype=np.int64, count=len(changed))
+        rows = rows[np.isin(self._row_uid[rows], uids)]
+        mm = self.scenario.map_manager
+        tiles: set[tuple[int, int]] = set()
+        for row in rows.tolist():
+            bounds = tuple(int(v) for v in self._row_tiles[row])
+            dx, dy = (float(v) for v in self._row_offsets[row])
+            x0, x1, y0, y1 = render_flat.painted_tile_bounds(bounds, (dx, dy), mm.map_width, mm.map_height)
+            tiles.update((x, y) for y in range(y0, y1) for x in range(x0, x1))
+        return tiles
 
     def invalidate_units(
         self, changed: list[UnitSplice] | None = None, splice_levels: bool = True, cap_levels=None

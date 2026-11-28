@@ -4,9 +4,13 @@ from __future__ import annotations
 
 from collections import Counter
 
-from PyQt5.QtCore import Qt
+from PyQt5.QtCore import QSize, Qt
 from PyQt5.QtWidgets import (
+    QStyle,
+    QStyleOptionViewItem,
+    QTreeWidget,
     QTreeWidgetItem,
+    QTreeWidgetItemIterator,
 )
 
 from descape import (
@@ -22,6 +26,7 @@ from descape.unit_filter import GAIA_PLAYER_ID
 from descape.viewer_common import (
     _SCRIPT_NAME_FIELD,
     HOVER_IDLE_TEXT,
+    FontScaledWidth,
     StatRow,
     _set_player_item,
 )
@@ -49,11 +54,12 @@ def _xs_info_lines(loaded, pending_name: str | None = None) -> list[str]:
     return [f"XS script file: {name_text}", f"Embedded XS: {embedded_text}"]
 
 
-def _version_text(loaded) -> str:
+def _version_cells(loaded) -> tuple[str, str]:
+    """Scenario version's Value and Note: the compatibility-mode remark is free text, so it goes in Note."""
     plan = scenario_compat.plan_of(loaded)
     if plan is None:
-        return str(loaded.scenario_version)
-    return f"{plan.file_version} (compatibility mode, read as {plan.base})"
+        return str(loaded.scenario_version), ""
+    return str(plan.file_version), f"(compatibility mode, read as {plan.base})"
 
 
 _ALSO_COUNTED = "also counted above"
@@ -134,8 +140,58 @@ def _other_side_visible(count: int) -> bool:
     return count > 0
 
 
+def _info_labels_width(tree: QTreeWidget) -> int:
+    """The tree width that shows every non-spanned row's Stat label in full beside
+    the widest Value and the vertical scroll bar, from the style's item size hint.
+    Counts collapsed groups too; spanned free-text rows elide with their tooltip."""
+    style = tree.style()
+    option = QStyleOptionViewItem()
+    option.initFrom(tree)
+    option.font = tree.font()
+    option.features = QStyleOptionViewItem.HasDisplay
+    option.displayAlignment = Qt.AlignLeft | Qt.AlignVCenter
+
+    def text_width(text: str) -> int:
+        option.text = text
+        return style.sizeFromContents(QStyle.CT_ItemViewItem, option, QSize(), tree).width()
+
+    stat = value = spanned = 0
+    iterator = QTreeWidgetItemIterator(tree)
+    while iterator.value() is not None:
+        item = iterator.value()
+        iterator += 1
+        depth, parent = 1, item.parent()
+        while parent is not None:
+            depth, parent = depth + 1, parent.parent()
+        widget = tree.itemWidget(item, 0)
+        if widget is not None:  # the Player combo's row: its own shrinking minimum, not the full name
+            spanned = max(spanned, depth * tree.indentation() + widget.minimumSizeHint().width())
+        elif not item.isFirstColumnSpanned():
+            stat = max(stat, depth * tree.indentation() + text_width(item.text(0)))
+            value = max(value, text_width(item.text(1)))
+    return max(stat + value, spanned) + 2 * tree.frameWidth() + tree.verticalScrollBar().sizeHint().width()
+
+
 class _ViewerInfoMixin:
     """ViewerWindow's Info page and hover text (viewer.py's docstring has the split's rules)."""
+
+    # View's drag floor cap: Triggers' floor at the baseline font. A wider label elides with its tooltip.
+    INFO_DRAG_FLOOR_CAP = FontScaledWidth(340)
+
+    def _info_drag_floor(self) -> int:
+        """View mode's left-pane drag floor (GH #142, TASK-597): every Stat label
+        in full, capped at INFO_DRAG_FLOOR_CAP, never below the page's own hint.
+        Measured from item texts and the style, so a hidden page measures too."""
+        page = self.info_tree.parentWidget()
+        margins = page.layout().contentsMargins()
+        labels = _info_labels_width(self.info_tree) + margins.left() + margins.right()
+        return max(page.minimumSizeHint().width(), min(self.INFO_DRAG_FLOOR_CAP, labels))
+
+    def _on_stats_player_picked(self) -> None:
+        # A pick, unlike an edit, may move View's floor: GAIA's resource totals widen Value (TASK-597).
+        self._update_player_stats()
+        if self.mode == "view":
+            self._apply_left_pane_floor()
 
     def _update_info(self) -> None:
         """Both halves of page 0: the static File/Terrain/Technical sections,
@@ -146,7 +202,7 @@ class _ViewerInfoMixin:
         # Free text goes in the Note column, so Value stays as narrow as its numbers.
         self._set_info_children("File", [
             ("File", "", s.path.name),
-            ("Scenario version", _version_text(s), ""),
+            ("Scenario version", *_version_cells(s)),
             ("Map size", "", f"{mm.map_width} x {mm.map_height}"),
         ])
         terrain_hist = Counter(t.terrain_id for t in mm.terrain)

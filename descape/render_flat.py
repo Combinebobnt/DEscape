@@ -8,7 +8,6 @@ import numpy as np
 
 from descape import (
     terrain_blend,
-    unit_kind,
     unit_sprites,
     unit_state,
 )
@@ -351,21 +350,16 @@ def _flat_unit_icon(
         getattr(unit, "reference_id", None),
         art,
         _clip_px(unit, bounds, tile_px),
+        _ghost_alpha(unit),
     )
     if icon is None and with_farms and _terrain_overlay_for(unit.unit_const) is not None:
         return FLAT_DRAPED
-    return ghosted_icon(unit, icon)
+    return icon
 
 
-def ghosted_icon(unit, icon: unit_sprites.SpriteDraw | None) -> unit_sprites.SpriteDraw | None:
-    """`icon` at unit_state.GHOST_ALPHA when the unit's Unit State is not Alive
-    (Stepped's fade, in Flat), as round(a * alpha); a new draw, never the
-    cached one. An invisible object's marker, and None, come back as given."""
-    if icon is None or not unit_state.is_ghosted(unit) or unit.unit_const in unit_kind.invisible_consts():
-        return icon
-    rgba = icon.rgba.copy()
-    rgba[..., 3] = np.rint(rgba[..., 3] * unit_state.GHOST_ALPHA).astype(np.uint8)
-    return unit_sprites.SpriteDraw(rgba=rgba, hotspot_x=icon.hotspot_x, hotspot_y=icon.hotspot_y)
+def _ghost_alpha(unit) -> float:
+    """icon_for()'s alpha: unit_state.GHOST_ALPHA for a non-Alive Unit State (Stepped's fade, in Flat)."""
+    return unit_state.GHOST_ALPHA if unit_state.is_ghosted(unit) else 1.0
 
 
 def composite_rect_flat(
@@ -383,7 +377,7 @@ def composite_rect_flat(
     terrain_ids: np.ndarray | None = None,
     layer_ids: np.ndarray | None = None,
     key_map: terrain_blend.KeyMap | None = None,
-    farm_tiles: dict[tuple[int, int], tuple[int, tuple[int, int, int], int]] | None = None,
+    farm_tiles: dict[tuple[int, int], tuple[int | None, tuple[int, int, int], int]] | None = None,
 ) -> np.ndarray:
     """Composites the half-open canvas rect [x0, x1) x [y0, y1) for Flat
     mode in isolation and returns it as a fresh (y1-y0, x1-x0, 3) uint8
@@ -528,8 +522,17 @@ def _painted_tile_bounds(unit, tile_w: int, tile_h: int) -> tuple[int, int, int,
     bounds = unit_tile_bounds(unit, tile_w, tile_h)
     if bounds is None:
         return None
+    return painted_tile_bounds(bounds, unit_paint_offset(unit), tile_w, tile_h)
+
+
+def painted_tile_bounds(
+    bounds: tuple[int, int, int, int], offset: tuple[float, float], tile_w: int, tile_h: int
+) -> tuple[int, int, int, int]:
+    """_painted_tile_bounds() from a unit_tile_bounds() tuple and its
+    unit_paint_offset() pair, so FlatChunkCache's row columns can feed it
+    (TASK-711). |offset| < 0.5, so one tile of growth covers the draw."""
     tile_x0, tile_x1, tile_y0, tile_y1 = bounds
-    dx, dy = unit_paint_offset(unit)
+    dx, dy = offset
     if dx < 0:
         tile_x0 = max(0, tile_x0 - 1)
     elif dx > 0:
@@ -622,7 +625,7 @@ def _flat_icon_for_unit(
     rotation = stored_rotation(player_id, unit)
     if rotation_override is not None:
         rotation = rotation_override
-    return ghosted_icon(unit, unit_sprites.icon_for(
+    return unit_sprites.icon_for(
         unit.unit_const,
         rotation,
         team_index,
@@ -631,7 +634,8 @@ def _flat_icon_for_unit(
         getattr(unit, "reference_id", None),
         player_art_for(scenario, player_id),
         _clip_px(unit, bounds, tile_px),
-    ))
+        _ghost_alpha(unit),
+    )
 
 
 def _clip_px(unit, bounds: tuple[int, int, int, int], tile_px: int) -> tuple[int, int, int, int]:

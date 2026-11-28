@@ -345,6 +345,26 @@ def lock_reason(file_game: str, shown_game: str, legacy: bool = False) -> str | 
     return None
 
 
+def cross_game_refusal(copied: str, copied_legacy: bool, here: str, here_legacy: bool, what: str, verb: str) -> str:
+    """Why ids taken from a `copied` game's file may not land in a `here` file, or "".
+    `what` names the source ("Copied", "Recorded"), `verb` the act ("pasted", "run").
+    A pre-DE file's ids differ from AoE2:DE's whatever game stands in for it, so
+    legacy is compared first, both ways; the games are compared, never branched on."""
+    if copied_legacy and not here_legacy:
+        return (
+            f"{what} from an older-format (.scn/.scx/.scx2) file, whose terrain and object ids differ "
+            f"from AoE2:DE's, so it can't be {verb} into this document."
+        )
+    if here_legacy and not copied_legacy:
+        return f"{what} on an AoE2:DE file, whose ids differ from this older-format document's, so it can't be {verb} here."
+    if copied == here:
+        return ""
+    return (
+        f"{what} with {games.get(copied).display_name} game data; this document is a "
+        f"{games.get(here).display_name} file, where the same ids are other objects."
+    )
+
+
 def table_path(default: Path | str, dataset: str | None = None) -> Path:
     """The active dataset's copy of a generated table, or `dataset`'s. `default`
     is the AoE2 path (or just the file name); under another game the same name

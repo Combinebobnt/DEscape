@@ -659,6 +659,29 @@ class CatalogBrowserView(QWidget):
         self.list.blockSignals(False)
         self.list.scrollToItem(item)
 
+    def view_state(self) -> tuple:
+        """What select() can change on the way to a row: category, class, search text and the hidden box."""
+        hidden = self.show_hidden_checkbox.isChecked()
+        return (self._category, self._last_category, self.class_combo.currentData(), self.filter_edit.text(), hidden)
+
+    def restore_view_state(self, state: tuple) -> None:
+        """Puts view_state() back. The list's current row may move, so a caller that keeps its pick blocks this view's signals."""
+        category, last, class_id, text, hidden = state
+        if hidden != self.show_hidden_checkbox.isChecked():
+            self.show_hidden_checkbox.setChecked(hidden)
+        if category != self._category:
+            if category == _FAVORITES:
+                if last != self._category:
+                    self._set_category(last)
+                self.set_favorites_view(True)
+            else:
+                self._set_category(category)
+        index = self.class_combo.findData(class_id)
+        if index >= 0:
+            self.class_combo.setCurrentIndex(index)
+        if text != self.filter_edit.text():
+            self.filter_edit.setText(text)
+
     def pin(self, value: int | None) -> None:
         """Keeps `value`'s row out of the hidden box's filter (None: no row), so a
         field whose value is a hidden object can still open on it and keep it."""

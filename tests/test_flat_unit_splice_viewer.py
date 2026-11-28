@@ -24,7 +24,7 @@ import numpy as np
 import pytest
 from test_unit_edit_sprite_bbox import art  # noqa: F401 -- pytest fixture, imported for its name
 
-from descape import render_flat
+from descape import render_flat, render_paint, render_units
 from descape.render_cache import FlatChunkCache
 from testkit.render_family import set_render_global
 
@@ -79,7 +79,8 @@ def _level(window, mip: int) -> np.ndarray:
 def _fresh(window, mip: int) -> np.ndarray:
     cache = window._cache
     fresh = FlatChunkCache(
-        window.scenario, cache.tile_px, sprites=True, unit_filter=cache.unit_filter, layers=cache.layers
+        window.scenario, cache.tile_px, sprites=cache.sprites_enabled, unit_filter=cache.unit_filter,
+        layers=cache.layers,
     )
     fresh.set_grid(cache.grid)
     return fresh.render_rect(*_rect(fresh, mip), mip=mip)
@@ -94,18 +95,25 @@ def _warm(window) -> dict[int, np.ndarray]:
     """The view's chunks resident at every checked level, plus their draws and icon layers."""
     shown = _shown(window)
     cache = window._cache
-    assert all(cache._level_icon_layers.get(mip) for mip in LEVELS), "icons are not resolving at every level"
+    if cache.sprites_enabled:
+        assert all(cache._level_icon_layers.get(mip) for mip in LEVELS), "icons are not resolving at every level"
     return shown
 
 
 def _check(window, what: str, before: dict[int, np.ndarray]) -> None:
+    """Every checked level equals a fresh cache and changed; a mismatch names
+    each level's stale px count and x/y range, relative to VIEW_TILES' corner."""
+    stale = []
     for mip in LEVELS:
         now = _level(window, mip)
         fresh = _fresh(window, mip)
         if not np.array_equal(now, fresh):
             ys, xs = np.nonzero((now != fresh).any(axis=2))
-            pytest.fail(f"{what}: {len(xs)} stale px at level {mip}, x {xs.min()}..{xs.max()}, y {ys.min()}..{ys.max()}")
+            stale.append(f"{len(xs)} stale px at level {mip}, x {xs.min()}..{xs.max()}, y {ys.min()}..{ys.max()}")
+            continue
         assert not np.array_equal(now, before[mip]), f"{what} changed nothing at level {mip}, so this proves nothing"
+    if stale:
+        pytest.fail(f"{what}: " + "; ".join(stale))
 
 
 def _count_paths(window, monkeypatch) -> dict[str, int]:
@@ -312,6 +320,13 @@ def test_flat_single_unit_edits_patch_the_visible_level_and_drop_the_others(art,
             handed = _spy_patches(window, monkeypatch)
             run()
             _assert_visible_patch(window, what, handed, ids)
+            if what == "Place":
+                # A .5 unit draws on its footprint alone, so TASK-711's spill adds no rect.
+                mm = window.scenario.map_manager
+                placed = window.scenario.unit_manager.units[1][-1]
+                footprint = render_units.unit_occupied_tiles(placed, mm.map_width, mm.map_height)
+                tile_px = render_paint.tile_pixels_for_map(mm.map_width, mm.map_height)
+                assert handed[0][0] == render_paint.flat_tile_rects(footprint, tile_px), handed
             _check(window, what, before)
     finally:
         conftest.close_window(window)
@@ -334,7 +349,7 @@ def test_a_wholesale_flat_unit_edit_rebuilds_only_the_visible_icon_layer(art, mo
         before = _warm(window)
         handed = _spy_patches(window, monkeypatch)
 
-        # A whole tile: a sub-tile Nudge's icon spills past the one tile it patches.
+        # A whole tile keeps the hero at .5, so no TASK-711 spill joins the wholesale path's rects.
         assert window.on_unit_nudge(1, 0, Qt.ShiftModifier)
 
         assert counts["rows"] >= 1, f"the Nudge did not take the wholesale source path: {counts}"
@@ -532,5 +547,97 @@ def test_flat_convert_to_a_player_filters_hide_then_unhide_shows_the_units(art) 
         hidden = _warm(window)
         window.player_actions[2].setChecked(True)
         _check(window, "Un-hide", hidden)
+    finally:
+        conftest.close_window(window)
+
+
+# --- Off-centre units draw past their footprint (TASK-711) ---
+
+# P1 hero 20.5 plainly nudged: both sides spill, then the spill moves to the left (dx < 0).
+_NUDGES = ((1, 20.6), (1, 20.7), (-1, 20.6), (-1, 20.5), (-1, 20.4))
+
+
+def _nudge_and_check(window, hero, steps) -> None:
+    """Plain (0.1-tile) Nudges of the selected `hero` along x, each `_check()`ed."""
+    from PyQt5.QtCore import Qt
+
+    for dx, x in steps:
+        before = _warm(window)
+        assert window.on_unit_nudge(dx, 0, Qt.NoModifier)
+        assert hero.x == pytest.approx(x)
+        _check(window, f"plain Nudge {dx:+d} to x {x}", before)
+
+
+@pytest.mark.parametrize("target", [0, None], ids=["mip0-in-view", "no-target"])
+def test_a_plain_flat_nudge_repaints_the_tile_an_off_centre_unit_spills_into(art, monkeypatch, target) -> None:  # noqa: F811
+    """T1, the reported case: a plain Nudge moves the hero 0.1 tile, so it draws
+    across into the next tile; every level equals a fresh cache after each
+    step, the left-hand spill (x 20.4) included. With no viewport target every
+    level patches in place, so each level's rects are checked, not evicted."""
+    window = _window()
+    try:
+        units = _setup_units(window)
+        _pin_view(window, monkeypatch, target)
+        _select(window, 1, units[0])
+        _nudge_and_check(window, units[0], _NUDGES)
+    finally:
+        conftest.close_window(window)
+
+
+def test_other_flat_edits_of_an_off_centre_unit_repaint_its_spill(art, monkeypatch) -> None:  # noqa: F811
+    """T2: a hero at x 24.7 (spilling into tile 25): a Shift Nudge +y, a Delete
+    (old rows only), the Delete's undo, and an off-grid (Alt) Place at x 30.7
+    (a spliced add, new rows only), each leaving every level equal to a fresh cache."""
+    from PyQt5.QtCore import QPointF, Qt
+
+    window = _window()
+    try:
+        _setup_units(window)
+        model = window._ensure_unit_edits()
+        with window._unit_edit(model, "Setup", [1]):
+            hero = model.add(1, HERO, 24.7, 24.5)
+        _pin_view(window, monkeypatch, 0)
+        _select(window, 1, hero)
+
+        before = _warm(window)
+        assert window.on_unit_nudge(0, 1, Qt.ShiftModifier)
+        assert (hero.x, hero.y) == (pytest.approx(24.7), pytest.approx(25.5))
+        _check(window, "Shift Nudge +y", before)
+
+        before = _warm(window)
+        window.on_unit_delete(Qt.NoModifier)
+        assert hero not in window.scenario.unit_manager.units[1]
+        _check(window, "Delete", before)
+
+        # Flat takes this undo wholesale (a mid-list restore), so the off-grid Place is the spliced add.
+        before = _warm(window)
+        window.undo()
+        assert any(u.reference_id == hero.reference_id for u in window.scenario.unit_manager.units[1])
+        _check(window, "undo of the Delete", before)
+
+        before = _warm(window)
+        tp = window.map_view._tile_pixels
+        window.units_panel.select_object(HERO)
+        window.units_panel.select_owner(1)
+        window.place_unit_action.setChecked(True)
+        window.on_unit_place(QPointF(30.7 * tp, 24.5 * tp), Qt.AltModifier)
+        placed = window.scenario.unit_manager.units[1][-1]
+        assert placed.unit_const == HERO and placed.x == pytest.approx(30.7, abs=0.05), (placed.unit_const, placed.x)
+        _check(window, "off-grid Place", before)
+    finally:
+        conftest.close_window(window)
+
+
+def test_a_plain_flat_nudge_with_sprites_off_repaints_the_spill(art, monkeypatch) -> None:  # noqa: F811
+    """T3: T1's first two steps with Show sprites off, where the coloured rect
+    shifts by the same offset."""
+    window = _window()
+    try:
+        units = _setup_units(window)
+        window.show_sprites_action.setChecked(False)
+        assert not window._cache.sprites_enabled
+        _pin_view(window, monkeypatch, 0)
+        _select(window, 1, units[0])
+        _nudge_and_check(window, units[0], _NUDGES[:2])
     finally:
         conftest.close_window(window)

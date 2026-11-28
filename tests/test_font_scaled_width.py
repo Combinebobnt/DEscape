@@ -32,20 +32,17 @@ def app_font():
 
 
 def _gh142_panels():
-    """GH #142: (owner, attribute, base px) for the floors that were a plain
-    int, plus View's info page, which had none."""
+    """GH #142: (owner, attribute, base px) for the floors that were a plain int."""
     from descape.diplomacy_panel import DiplomacyPanel
     from descape.messages_panel import MessagesPanel
     from descape.players_panel import PlayersPanel
     from descape.units_panel import UnitsPanel
-    from descape.viewer import ViewerWindow
 
     return (
         (UnitsPanel, "MIN_USEFUL_WIDTH", 380),
         (PlayersPanel, "MIN_USEFUL_WIDTH", 320),
         (DiplomacyPanel, "MIN_USEFUL_WIDTH", 430),
         (MessagesPanel, "MIN_USEFUL_WIDTH", 300),
-        (ViewerWindow, "INFO_PAGE_MIN_USEFUL_WIDTH", 210),
     )
 
 

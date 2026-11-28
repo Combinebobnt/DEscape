@@ -289,3 +289,45 @@ def test_build_patched_body_is_what_write_scenario_compresses(tmp_path: Path) ->
     data = out.read_bytes()
     assert data[: len(header)] == header
     assert _decompress_bytes(data[len(header) :]) == body
+
+
+@pytest.mark.parametrize("name", ["old.scx", "old.SCN", "old.scx2", "new.Scx"])
+def test_a_de_document_refuses_an_older_format_name(tmp_path: Path, name: str) -> None:
+    """AoE2:DE bytes never go to a .scn/.scx/.scx2 name, through write_scenario()
+    and batch_api.save() alike, so an older game's original stays as it was."""
+    from descape import batch_api
+    from descape.scenario_write import WriteBlockedError
+
+    scenario = load_map_and_units(FIXTURE_PATH)
+    scenario.map_manager.terrain[5].terrain_id = 2
+    out = tmp_path / name
+    original = b"an older game's scenario" if name.startswith("old") else None
+    if original is not None:
+        out.write_bytes(original)
+    for save in (write_scenario, batch_api.save):
+        with pytest.raises(WriteBlockedError, match=r"Save it as \.aoe2scenario"):
+            save(scenario, out)
+    assert (out.read_bytes() if out.exists() else None) == original
+    assert sorted(p.name for p in tmp_path.iterdir()) == ([name] if original is not None else [])
+
+
+def test_an_older_format_name_stays_open_to_its_own_formats(tmp_path: Path) -> None:
+    """The refusal is DE bytes only: a pre-DE document keeps its own .scx, and an HD
+    Edition header-3 file (which HD also saves as .scx) keeps its suffix too."""
+    import dataclasses
+
+    from descape import scenario_format
+    from descape.scenario_write import WriteBlockedError, check_destination
+
+    import conftest
+
+    legacy = conftest.legacy_loaded()
+    check_destination(legacy, tmp_path / "old.scx")
+    write_scenario(legacy, tmp_path / "old.scx", backup=False)
+    hd = load_map_and_units(FIXTURE_PATH)
+    hd.source_format = dataclasses.replace(hd.source_format, game=scenario_format.HD_DE)
+    write_scenario(hd, tmp_path / "hd.scx", backup=False)
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["hd.scx", "old.scx"]
+    for name in ("hd.scn", "hd.SCX2"):  # HD never saves header-3 under these
+        with pytest.raises(WriteBlockedError, match=r"\.aoe2scenario"):
+            check_destination(hd, tmp_path / name)

@@ -26,6 +26,12 @@ content, link the doc instead of summarizing it.
 
 ### Added
 
+- **Range with technologies** (GH #49): the Inspector shows a selected building's range with every
+  technology its owner's civilization can research, and lists each one in the tooltip.
+- **View > Range Rings > Selected Auras and All Auras** (GH #39) outline the area a hero's aura
+  reaches, and that of other aura units such as the Strategos or the Caravanserai (square). Only
+  the auras the game shows are drawn, from the base game data; the colour is Settings > Appearance's
+  Aura ring.
 - **Tools > Launch in AoE2:DE** (GH #4): writes the open map, unsaved edits included, to
   `DEscape_launch.aoe2scenario` in the game profile's scenario folder and starts the game through
   Steam (Linux and Windows). A launch copy changed in-game is asked about before it is replaced.
@@ -38,6 +44,10 @@ content, link the doc instead of summarizing it.
   left out. Also `batch_api.convert_legacy()`.
 - **Older scenarios' triggers** (GH #316): an Age of Kings, The Conquerors or HD Edition scenario
   lists its triggers, conditions and effects read-only in Triggers mode, named as in the older games.
+- **Macros** (GH #321): Tools > Record Macro records a run of Terrain mode edits, Place Unit clicks and wall drags, Unit Line and Unit Shape, the Unit Brush,
+  Convert, Eraser and Cliff strokes, Scatter Units in Region, a region's Flip and Rotate Group, Mirror Map, Find and Replace's object actions, Map Options, Players, Diplomacy and Messages fields, and selections, and Run Macro Here repeats it at the hovered
+  tile (or where it was recorded) as one undo step, re-rolling random trees and scatter. Tools > Manage Macros… renames, deletes and runs them
+  ([macros guide](descape/help/macros.md)).
 
 - **Nine more Map Analysis checks** (GH #282), on unit ids, game data, garrisons, players and
   triggers ([map tools guide](descape/help/map-tools.md)); a trigger finding opens its trigger.
@@ -96,7 +106,9 @@ content, link the doc instead of summarizing it.
 - **Inactive units draw faded** (GH #332): units whose Unit State is not
   Alive (Remove, Dead, Foundation and the rest) draw faded on the map and
   minimap, with no garrison flag, and Filters > Show Inactive Units hides
-  them.
+  them. A unit standing in a faded town centre still draws between its back
+  and front, and with Farm Terrain Overlay on a faded farm shows only its
+  outline.
 - **Objectives panel** (GH #391): lists every trigger objective, header and
   on-screen line in game order, with drag reordering, inline flags and text,
   and a preview of the game's objectives box in the panel or on the map.
@@ -276,6 +288,12 @@ content, link the doc instead of summarizing it.
 
 ### Fixed
 
+- **Mod `.smx` art draws player colours from the game's player palettes**, as the
+  game does, instead of a darkened tint: a blue player's areas were about half
+  as bright as in the game.
+- **View mode's left pane can no longer be dragged narrower than its stats
+  table's labels** (GH #142), at any UI font size. Very long names (a few rare
+  terrains, some data-mod names) still shorten, with the full name in their tooltip.
 - **Antiquity names**: the antiquity civilizations' units, buildings and
   technologies show the game's own names, such as Immortal (Melee) and
   Taxiarchs, instead of placeholder or internal names.
@@ -288,6 +306,17 @@ content, link the doc instead of summarizing it.
 - **Closing during a data mod parse**: closing DEscape just after picking
   another data mod, while the first one's parse was still ending, no longer
   crashes.
+- **Data mod bodies listed after a ring or part**: on Galactic Battlegrounds,
+  the Shield Generator and the Power Core draw their own building instead of
+  only a ground ring or power part.
+- **Map Analysis trigger findings after trigger edits**: double-clicking a
+  trigger finding after adding, deleting or moving triggers opens the right
+  trigger, and a finding whose trigger or condition/effect is gone asks you to
+  Refresh instead of selecting another one.
+- **Older-format names are refused for AoE2:DE saves**: Save As adds
+  `.aoe2scenario` to a name typed without an extension, and no save or script
+  writes an AoE2:DE scenario under an older game's `.scn`, `.scx` or `.scx2`
+  name, so an older original can't be overwritten by mistake.
 - **Typing in a text box survives the menu bar**: closing a menu with
   Escape, or opening one with Alt, no longer applies the text still being
   typed in a Messages or trigger text box; it applies when you leave the box
@@ -423,6 +452,13 @@ content, link the doc instead of summarizing it.
   unit edit hits an error midway, its terrain and unit changes are put back
   and the map redraws, instead of leaving half the edit in place with no
   undo step. A moved or turned paste that fails stays where it was.
+- **Edit > Cut, Copy and Paste act on a focused text field in Units mode**,
+  such as an Inspector field, as in Triggers mode, instead of on the units.
+  A paste into the Garrison list keeps the list focused and its rows
+  selected, and Ctrl+V after a Garrison button click pastes into the
+  garrison, not onto the map.
+- **Top-down view no longer leaves a sliver of a moved unit's old image** in
+  the next tile when you nudge or move a unit off the tile centre.
 
 ## [0.11] - 2026-11-11
 

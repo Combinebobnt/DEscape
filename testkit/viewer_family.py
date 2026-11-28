@@ -50,6 +50,7 @@ VIEWER_MODULES: tuple[str, ...] = (
     "descape.viewer_info",
     "descape.viewer_objectives",
     "descape.viewer_prefabs",
+    "descape.viewer_macros",
 )
 
 VIEWER = ModuleFamily("viewer", lambda: VIEWER_MODULES)

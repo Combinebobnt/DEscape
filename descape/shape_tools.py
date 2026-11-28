@@ -19,6 +19,8 @@ from __future__ import annotations
 
 import math
 
+from descape import brush
+
 # The 16 primitive directions Shift snaps a line to -- slopes 0, 1:2, 1:1,
 # 2:1 and vertical, reflected across both axes. Not 15-degree increments:
 # measured against Bresenham, a 15-degree snap displaces the endpoint by at
@@ -429,3 +431,79 @@ def snap_triangle_delta(dx: int, dy: int) -> tuple[int, int]:
         return sx * base, sy * (base // 2)
     base = abs(dy) + abs(dy) % 2
     return sx * (base // 2), sy * base
+
+
+# The drag shapes committed_tiles() knows: settings.ToolDef.drag_shape values plus
+# "wall", Place Unit's wall drag (GH #98), and the two latched unit shapes (GH #365).
+LATCHED_SHAPES = frozenset({"unit_line", "unit_shape"})
+DRAG_SHAPES = frozenset({"line", "rect", "wall"}) | LATCHED_SHAPES
+
+
+def snapped_span(shape: str, span: tuple[int, int, int, int], shift: bool) -> tuple[int, int, int, int]:
+    """A drag's raw directed span with the Shift snap applied. A latched shape
+    snaps inside unit_shape.lattice_cells() instead, so its span comes back as is.
+    The snapped end may lie off the map: committed_tiles() clips, a macro stores the raw span."""
+    ax, ay, ex, ey = span
+    if not shift or shape in LATCHED_SHAPES:
+        return ax, ay, ex, ey
+    dx, dy = ex - ax, ey - ay
+    if shape == "line":
+        dx, dy = snap_line_delta(dx, dy)
+    elif shape == "wall":
+        # 8 directions, not the line tool's 16: a wall run has no shallow-angle form to snap to.
+        dx, dy = snap_wall_delta(dx, dy)
+    else:
+        dx, dy = snap_square_delta(dx, dy)
+    return ax, ay, ax + dx, ay + dy
+
+
+def brush_union(
+    tiles: list[tuple[int, int]], size: int, shape: str, thickness: int, map_width: int, map_height: int
+) -> list[tuple[int, int]]:
+    """Every brush footprint along `tiles`, deduped, order preserved: the
+    committed order is what EditHistory records, so never a set."""
+    if size <= 1:
+        return tiles
+    out: dict[tuple[int, int], None] = {}
+    for tx, ty in tiles:
+        out.update(dict.fromkeys(brush.brush_tiles(tx, ty, size, shape, map_width, map_height, thickness)))
+    return list(out)
+
+
+def committed_tiles(
+    shape: str,
+    span: tuple[int, int, int, int],
+    map_width: int,
+    map_height: int,
+    *,
+    brush_size: int = 1,
+    brush_shape: str = brush.BRUSH_SHAPE_SQUARE,
+    brush_thickness: int = 1,
+    rect_filled: bool = False,
+    latch=None,
+    shift: bool = False,
+) -> list[tuple[int, int]]:
+    """The exact tile set a shape drag commits, in commit order. `span` is the
+    directed (anchor, end) after the Shift snap, except a latched shape's, which
+    snaps inside unit_shape.lattice_cells() from the raw span and `shift`. A wall
+    run keeps its blocked tiles (GH #124: the viewer counts and reports them).
+    The MapView drag and a macro's replayed shape both come here, so they agree."""
+    if shape not in DRAG_SHAPES:
+        raise ValueError(f"not a drag shape: {shape!r}")
+    x0, y0, x1, y1 = span
+    if shape == "wall":
+        # No brush union: a wall's piece comes from tile adjacency, so a dilated one means nothing.
+        return wall_path_tiles(x0, y0, x1, y1, map_width, map_height)
+    if shape in LATCHED_SHAPES:
+        if latch is None:
+            return []
+        from descape import unit_shape  # unit_shape imports this module
+
+        return unit_shape.lattice_cells(latch, (x0, y0), (x1, y1), shift, map_width, map_height)
+    if shape == "line":
+        core = line_tiles(x0, y0, x1, y1, map_width, map_height)
+        return brush_union(core, brush_size, brush_shape, brush_thickness, map_width, map_height)
+    if rect_filled:
+        return rect_tiles(x0, y0, x1, y1, map_width, map_height, filled=True)
+    ring = rect_perimeter_tiles(x0, y0, x1, y1, map_width, map_height)
+    return brush_union(ring, brush_size, brush_shape, brush_thickness, map_width, map_height)

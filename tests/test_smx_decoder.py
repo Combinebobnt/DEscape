@@ -155,6 +155,37 @@ def test_player_shades_scale_the_white_palette():
     assert shades[0] == 100 and shades[1] == 10 and shades[2] == smx_decoder.DEFAULT_PLAYER_SHADES[2]
 
 
+def _player_rows() -> np.ndarray:
+    """Nine synthetic team rows, (slot * 20, index, 255 - index): every slot and index distinct."""
+    rows = np.zeros((9, 256, 3), dtype=np.uint8)
+    rows[..., 0] = (np.arange(9) * 20)[:, None]
+    rows[..., 1] = np.arange(256)
+    rows[..., 2] = 255 - np.arange(256)
+    return rows
+
+
+@pytest.mark.parametrize("eight_to_five", [False, True])
+def test_player_pixels_are_marked_for_the_palette_lookup(eight_to_five):
+    """TASK-673: with rows, MAIN is GAIA's row at the index and PLAYERCOLOR
+    carries the index under the mark, with R 0 so no coverage tint runs. A
+    section on a player pixel is dropped (none measured in 8232 mod files)."""
+    rows = [(0, [(PLAYER, [(5, 0), (130, 0), (7, 2)]), (DRAW, [(14, 1)])])]
+    smx = SMXFile(_file(_frame(rows, width=4, eight_to_five=eight_to_five)))
+    team_rows = _player_rows()
+    frame = smx.decode_frame(0, None, _palettes(), shades=np.arange(256, dtype=np.uint8), rows=team_rows)
+    for x, index in enumerate((5, 130, 7)):
+        assert _rgb(frame, 0, x) == (*team_rows[0, index].tolist(), 255)
+        assert frame.playercolor[0, x].tolist() == [0, index, smx_decoder.PALETTE_MARK, 255]
+    assert _rgb(frame, 0, 3) == (14, 1, 0, 255) and not frame.playercolor[0, 3].any()
+    assert smx_decoder.palette_marked(frame.playercolor).tolist() == [[True, True, True, False]]
+    out = frame.main.copy()
+    smx_decoder.apply_palette_team(out, frame.playercolor, team_rows[5])
+    assert out[0, :3, :3].tolist() == team_rows[5, [5, 130, 7]].tolist()
+    assert np.array_equal(out[0, 3], frame.main[0, 3]) and np.array_equal(out[..., 3], frame.main[..., 3])
+    grey = smx.decode_frame(0, None, _palettes(), shades=np.arange(256, dtype=np.uint8))
+    assert _rgb(grey, 0, 2) == (7, 7, 7, 255) and grey.playercolor[0, 2].tolist() == [255, 0, 0, 255]
+
+
 # -- real-asset oracle -------------------------------------------------------
 
 _INSTALL = os.environ.get("AOE2DE_INSTALL_PATH")

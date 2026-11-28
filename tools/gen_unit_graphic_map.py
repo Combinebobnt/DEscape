@@ -165,6 +165,19 @@ Some GB shells also carry a leftover AoE2 name nothing ships, such as the Heavy
 Weapons Factory's `trainsiege1-c1_x1`, over a body and its shadow twin; when no
 delta is the shell's own stem or shadow, `_hidden_body` draws that body instead.
 
+The lenient walk then takes the top layer (TASK-699): once `_resolve_modern_graphic`
+has its first pick, `_top_layer_body` swaps it for the first direct modern delta
+on the shell's highest layer when the pick sits lower. GB's Shield Generator
+(2934, 2935, and the hidden 2753, 2754 on the same art) and Power Core (3122)
+list a ring or power part on layer 9 before their layer-20 body, and the
+Empire's Adv Fighter shell (2860, and its dead 3064) lists `LETDEFENDS_x1`, a
+shadow-only layer-19 file whose name escapes the twin rule, before
+`LETDEFENDF_x1` on 22. The layer test runs after the twin rule on purpose:
+LWCOLONY's (3451/3881) shell is `lwacolshp_x1` on layer 5 with its shadow
+`lwacolshp_s_x1` on 20, and a top-layer pick before the twins are dropped would
+draw that shadow. Stock never moves: it runs strict, and measured lenient its
+picks already sit on their shell's top layer.
+
 **Composite buildings.** A town centre (and a pasture) is drawn from several
 co-located graphics, not one -- e.g. RTWC's own standing_graphic is
 `b_dark_town_center_age1_back_x1`, note `_back_`, one quarter of the real
@@ -495,6 +508,22 @@ def _hidden_body(graphics: list, shell):
     return None
 
 
+def _top_layer_body(graphics: list, shell, first):
+    """Lenient only (TASK-699): the first of a legacy shell's direct modern deltas,
+    shadow twins dropped, on their highest layer when `first` sits below it, else `first`."""
+    if _SLP_ART or not _game_root.lenient():
+        return first
+    direct = [
+        graphics[d.graphic_id] for d in _shell_deltas(graphics, shell)
+        if d.graphic_id is not None and 0 <= d.graphic_id < len(graphics)
+        and graphics[d.graphic_id] is not None and _looks_modern(graphics[d.graphic_id].file_name)
+    ]
+    top = max((g.layer for g in direct), default=None)
+    if top is None or first.layer >= top:
+        return first
+    return next(g for g in direct if g.layer == top)
+
+
 def _shell_deltas(graphics: list, shell) -> list:
     """A shell's deltas in .dat order, its shadow twins dropped when lenient (GH #272).
     A classic run keeps the object-layer ones only: a shell there also lists the
@@ -525,7 +554,7 @@ def _resolve_modern_graphic(graphics: list, graphic_id: int, seen: set[int] | No
     for delta in _shell_deltas(graphics, graphic):
         resolved = _resolve_modern_graphic(graphics, delta.graphic_id, seen)
         if resolved is not None:
-            return resolved
+            return _top_layer_body(graphics, graphic, resolved)
     return None
 
 

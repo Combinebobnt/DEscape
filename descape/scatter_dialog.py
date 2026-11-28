@@ -161,6 +161,16 @@ def eligible_tiles(
     raise ValueError(f"unknown restrict mode {restrict!r}")
 
 
+def place_tiles(scenario, region, restrict: str, terrain_id: int | None, avoid: bool, occupied=None) -> list[tuple[int, int]]:
+    """Place mode's eligible tiles: the filter, then with `avoid` every tile under a unit
+    (`occupied`, scatter.occupied_tiles() when None). The dialog and a macro's replay share it."""
+    tiles = eligible_tiles(scenario, region, restrict, terrain_id)
+    if avoid:
+        taken = scatter.occupied_tiles(scenario) if occupied is None else occupied
+        tiles = [t for t in tiles if t not in taken]
+    return tiles
+
+
 def region_terrain_counts(scenario, region: tuple[int, int, int, int]) -> Counter:
     """How many tiles of each terrain_id the region holds."""
     mm = scenario.map_manager
@@ -231,6 +241,11 @@ class ScatterParams:
     unit_consts: tuple[int, ...] | None = None
     # TASK-510: a random facing or variant per copy, through place_rotation.random_rotation().
     random_rotation: bool = False
+    # How `tiles` were chosen, which a macro step stores instead of the tiles (GH #321).
+    from_region: bool = False
+    restrict: str = RESTRICT_ANY
+    terrain_id: int | None = None
+    avoid: bool = True
 
     def requested(self, eligible: int) -> int | None:
         """How many units were asked for, or None for a (lo, hi) range whose
@@ -623,11 +638,13 @@ class ScatterDialog(QDialog):
             self.count_label.setText("No area: select a region or units first")
             self.buttons.button(QDialogButtonBox.Ok).setEnabled(False)
             return
-        tiles = eligible_tiles(self._scenario, area, self.restrict_mode(), self.terrain_combo.currentData())
-        if self.avoid_check.isChecked():
-            tiles = [t for t in tiles if t not in self._occupied_for_mode()]
-        elif self.move_mode():
-            tiles = [t for t in tiles if t not in self._other_buildings()]
+        restrict, terrain_id = self.restrict_mode(), self.terrain_combo.currentData()
+        if not self.move_mode():
+            tiles = place_tiles(self._scenario, area, restrict, terrain_id, self.avoid_check.isChecked(), self._occupied_for_mode())
+        elif self.avoid_check.isChecked():
+            tiles = [t for t in eligible_tiles(self._scenario, area, restrict, terrain_id) if t not in self._occupied_for_mode()]
+        else:
+            tiles = [t for t in eligible_tiles(self._scenario, area, restrict, terrain_id) if t not in self._other_buildings()]
         self._eligible = tiles
         mm = self._scenario.map_manager
         cols, rows, total = _region_size(area, mm.map_width, mm.map_height)
@@ -690,6 +707,10 @@ class ScatterDialog(QDialog):
             move_selected=self.move_mode(),
             unit_consts=self._unit_consts,
             random_rotation=self.random_rotation_check.isChecked(),
+            from_region=self.region_radio.isChecked(),
+            restrict=self.restrict_mode(),
+            terrain_id=self.terrain_combo.currentData() if self.terrain_radio.isChecked() else None,
+            avoid=self.avoid_check.isChecked(),
         )
 
     def state(self) -> dict:

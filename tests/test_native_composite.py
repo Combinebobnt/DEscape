@@ -460,6 +460,25 @@ def test_sloped_every_mip(native_kernel, sprite_install, fake_farm, synthetic_te
         _assert_backends_agree(lambda *r, m=mip: cache._composite_rect(m, *r), _rects(cache, mip, anchors))
 
 
+@pytest.mark.parametrize("style", ["stepped", "sloped"])
+def test_a_removed_farms_outline_only_drape_agrees_on_both_backends(native_kernel, sprite_install, fake_farm, synthetic_textures, style):  # noqa: F811
+    """TASK-704: a non-Alive farm's tiles carry no farm terrain (farm_tid -1) but keep their outline."""
+    scenario = _cliff_scenario() if style == "stepped" else _sloped_scenario()
+    mm = scenario.map_manager
+    scenario.unit_manager.units[2][-1].status = 7  # Unit State "Remove"
+    tile_px = render_paint.tile_pixels_for_map(mm.map_width, mm.map_height)
+    if style == "stepped":
+        elevations, proj = render_iso.elevations_and_proj(scenario)
+        cache = IsoChunkCache(scenario, elevations, proj, tile_px, sprites=True)
+    else:
+        elevations, corner_rise, proj = render_sloped.sloped_elevations_and_proj(scenario)
+        cache = SlopedChunkCache(scenario, elevations, corner_rise, proj, tile_px, sprites=True)
+    anchors = _anchor_origins(proj, elevations, [(FARM_X, FARM_Y), (FARM_X + 1, FARM_Y + 1)])
+    _assert_backends_agree(lambda *r: cache._composite_rect(0, *r), _rects(cache, 0, anchors))
+    farm = cache._level(0).sprites.farm_by_tile.get((FARM_X, FARM_Y))
+    assert farm is not None and farm[0] is None, "the Removed farm kept its farm terrain, so nothing new is tested"
+
+
 @pytest.fixture
 def file_textures(tmp_path, monkeypatch):
     """Each terrain's _texture() saved as a PNG behind get_terrain_texture_path, so

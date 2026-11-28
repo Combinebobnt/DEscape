@@ -869,11 +869,17 @@ class MapView(
         # GH #153 / #155: the always-on ring layer, one item per colour group like the
         # selection's rings above, but walking the unit index rather than the selection.
         self._ring_layer_items: dict = {}
-        # (radius, cx, cy, rise_px) -> QPolygonF, valid for _ring_layer_projection only. See refresh_ring_layer().
+        # (radius, cx, cy, rise_px) or an aura's ("aura", kind, half_x, half_y, cx, cy, rise_px) -> QPolygonF,
+        # valid for _ring_layer_projection only. See refresh_ring_layer().
         self._ring_layer_polygons: dict = {}
         self._ring_layer_projection = None
         self._ring_layer_revealers = settings.get_range_rings_revealers()
         self._ring_layer_buildings = settings.get_range_rings_buildings()
+        # GH #39: aura outlines, the selection's and the layer's, in the "range_aura" pen.
+        self._aura_rings_selected = settings.get_range_rings_selected_auras()
+        self._ring_layer_auras = settings.get_range_rings_auras()
+        self._aura_ring_items: dict = {}
+        self._aura_layer_items: dict = {}
         # Memoized on the picked (player_id, reference_id) key, the same way
         # _highlight_key memoizes the tile highlight: mouseMoveEvent runs a
         # pick on every pixel, and rebuilding a 25-diamond path per pixel
@@ -1403,6 +1409,8 @@ class MapView(
         self._range_ring_items = {}
         self._trigger_ring_items = {}
         self._ring_layer_items = {}
+        self._aura_ring_items = {}
+        self._aura_layer_items = {}
         self._ring_layer_polygons = {}
         self._ring_layer_projection = None
         self._team_colors = None
@@ -1583,6 +1591,8 @@ class MapView(
         self._range_ring_items = {}
         self._trigger_ring_items = {}
         self._ring_layer_items = {}
+        self._aura_ring_items = {}
+        self._aura_layer_items = {}
         # Mandatory, not tidiness: scene().clear() destroyed the C++ objects,
         # so a later removeItem() on one would raise. The pushed list itself
         # survives -- unlike the selection below, a stored camera view is

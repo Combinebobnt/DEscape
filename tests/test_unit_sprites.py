@@ -36,7 +36,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from descape import asset_source, composite_backend, sld_decoder, unit_sprites
+from descape import asset_source, composite_backend, sld_decoder, sprite_fade, unit_sprites
 from testkit.review_pack import components
 
 MAGIC = b"SLDX"
@@ -953,9 +953,9 @@ def test_a_tinted_sprite_is_the_resized_tint_and_tints_the_small_pair(install, m
     seen = []
     real_tinted = unit_sprites._tinted
 
-    def spy(m, p, team):
+    def spy(m, p, *team):
         seen.append(m.shape)
-        return real_tinted(m, p, team)
+        return real_tinted(m, p, *team)
 
     monkeypatch.setattr(unit_sprites, "_tinted", spy)
     unit_sprites.clear_caches()
@@ -1096,9 +1096,9 @@ def _shape_spies(monkeypatch):
     seen = {"tint": [], "resize": []}
     real_tint, real_resize = unit_sprites._tinted, unit_sprites._resize_rgba
 
-    def tint(m, p, team):
+    def tint(m, p, *team):
         seen["tint"].extend((a.shape, a.dtype) for a in (m, p) if a is not None)
-        return real_tint(m, p, team)
+        return real_tint(m, p, *team)
 
     def resize(a, width, height):
         seen["resize"].append((a.shape, a.dtype))
@@ -1992,9 +1992,9 @@ def _tint_spy(monkeypatch):
     seen = []
     real = unit_sprites._tinted
 
-    def spy(m, p, team):
+    def spy(m, p, *team):
         seen.append(m.shape)
-        return real(m, p, team)
+        return real(m, p, *team)
 
     monkeypatch.setattr(unit_sprites, "_tinted", spy)
     return seen, real
@@ -2379,7 +2379,7 @@ def test_the_smooth_flag_keys_translucent_walls_apart(install, monkeypatch):
     walls = []
     for flag in (False, True, False):
         unit_sprites.set_smooth_shrink(flag)
-        walls.append(unit_sprites._faded_draw(CONST, entry, 0.0, 3, 32, 1.0, None, False, 0.5).rgba)
+        walls.append(sprite_fade.faded_draw(CONST, entry, 0.0, 3, 32, 1.0, None, False, 0.5).rgba)
     assert not np.array_equal(walls[0], walls[1]) and np.array_equal(walls[0], walls[2])
 
 

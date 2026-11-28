@@ -2647,16 +2647,19 @@ _NATIVE_96 = tuple(fid for fid, (_scene, px) in _NATIVE_FRAMES.items() if px == 
 # old-basis is the coarse inject: ground_texture's, at the 96 level only. column-shift is the
 # localized one: FIELD's 96 level texture with texture columns [k*96, (k+1)*96) rolled half a furrow
 # along axis 0, across the furrows, so every map column with x % 10 == k draws a strip of cells whose furrows
-# meet both neighbours out of step. k = _NATIVE_SHIFT_COLUMN, picked by a probe over 0..9
-# (2026-11-23; field_b | field_slope_b changed fraction, largest piece, px on a shading change,
-# masked correlation clean vs injected):
-#   k=0 10.7% 33257 0 -0.39 | 10.7% 33257 6632 -0.39    k=5  9.6% 19584 0 -0.39 |  9.6% 21741  405 +0.04
-#   k=1 11.1% 34559 0 -0.37 | 10.6% 32825 7820 +0.07    k=6  9.6% 14976 3 -0.38 | 10.2% 28359 7357 -0.07
-#   k=2 10.7% 33258 0 -0.38 |  9.3% 27640 6898 -0.01    k=7  9.6% 19579 3 -0.38 |  9.9% 30518 9314 +0.06
-#   k=3  9.7% 28791 3 -0.37 |  8.9% 19715 5534 +0.14    k=8  9.6% 24185 3 -0.37 | 10.7% 33256 3000 -0.37
-#   k=4  9.6% 24191 3 -0.40 |  9.1% 15116 1195 +0.07    k=9  9.7% 28796 0 -0.40 | 11.1% 34555    0 -0.40
+# meet both neighbours out of step. k = _NATIVE_SHIFT_COLUMN, picked by a probe over 0..9 on the
+# angled-prefiltered texture (2026-11-26; field_b | field_slope_b changed fraction, largest piece,
+# strip px over NATIVE_SHADING_STEP, strip max step, masked correlation clean vs injected):
+#   k=0 10.7% 33255 0 11.88 -0.52 | 10.7% 33255 6664 36.89 -0.51   k=5  9.6% 19578 0 11.02 -0.51 |  9.6% 21728  383 19.49 +0.06
+#   k=1 11.1% 34556 0 10.42 -0.50 | 10.6% 32821 7770 39.38 +0.09   k=6  9.6% 14972 0 11.10 -0.51 | 10.2% 28356 7211 39.53 -0.09
+#   k=2 10.7% 33254 0 10.47 -0.51 |  9.3% 27631 6775 41.98 +0.00   k=7  9.6% 19581 0 11.22 -0.51 |  9.9% 30519 9388 41.65 +0.09
+#   k=3  9.7% 28791 0 10.78 -0.50 |  8.9% 19716 5447 43.19 +0.18   k=8  9.6% 24184 0 10.67 -0.50 | 10.7% 33255 2995 34.93 -0.50
+#   k=4  9.6% 24186 0 11.59 -0.51 |  9.1% 15116 1172 34.86 +0.11   k=9  9.7% 28791 0 10.75 -0.51 | 11.1% 34550    0 10.19 -0.51
 # Only k=9 clears both frames' shading, so no row limit (_NATIVE_SHIFT_ROWS, (r0, r1) in 96 texel
-# rows) is needed; old-basis's largest piece there is 310948 px. hotspot-scale is
+# rows) is needed; old-basis's largest piece there was 310948 px (2026-11-23). column-shift is kept for
+# --check's reach and bound assertions only: blind reviewers missed it on both frames in two pilots (a
+# half-period jog of even furrows reads as in step), so ground_continuity's verdict here is untrusted
+# (REVIEW_PACK.md, "Checks logged untrusted"). hotspot-scale is
 # objects_on_ground's matching inject, unbounded: buildings fill most of plateau_b. Sprite detail at
 # 96 is pixel identity with the native frame, countable, so it is asserted (test_x2_sprites.py, the
 # live crop), not asked: round 1's SHARP/SOFT question missed a bilinear resample at 2x.
@@ -2674,8 +2677,8 @@ _NATIVE_REACH = {
     "hotspot-scale": ("village_b", "plateau_b"),
 }
 # The furrow frames' luma step across 28 px (_shading_step) at which ground reads as a shading change.
-# Measured 2026-11-23: level ground at most 12.8 (15 px over 12, all in field_b's row 14), column-shift's
-# strips 11.6 and 11.3, the slope's bends up to 42.8.
+# Measured 2026-11-26 on the prefiltered texture: level ground at most 11.88 (field_b), only 0.12 under
+# this; column-shift's strips 10.75 and 10.19; the slope's bends up to about 43.
 NATIVE_SHADING_STEP = 12
 
 _NATIVE_SCENARIOS: dict[tuple, object] = {}
@@ -2831,7 +2834,8 @@ def _native_frame_images(inject: str | None, chunk_px: int = SLOPED_CHUNK_PX) ->
 def _native_tier_spec() -> rp.PackSpec:
     """TASK-599's native tier: objects drawn at 96 px a tile beside the same tiles at 64 and 128, and
     furrowed ground at 96, where column-shift breaks a strip of cells. The reviewer is told only that
-    each scene appears at several zoom levels."""
+    each scene appears at several zoom levels. ground_continuity's verdict is logged untrusted: its
+    inject has never flipped it."""
     places = {
         "village": "Houses and other buildings, people and riders on level ground",
         "plateau": "A group of buildings on and around a raised plateau",

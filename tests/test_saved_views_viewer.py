@@ -424,6 +424,24 @@ def test_a_resize_keeps_an_untitled_maps_views() -> None:
         conftest.close_window(window)
 
 
+def test_convert_to_version_keeps_an_untitled_maps_views(monkeypatch) -> None:
+    from PyQt5.QtWidgets import QMessageBox
+
+    fixture = Path(__file__).resolve().parent / "fixtures" / "triggers_120x120.aoe2scenario"
+    window = _shown(fixture, untitled=True)
+    try:
+        assert window.scenario.scenario_version == "1.58"
+        window._save_view(3)
+        views = dict(window._saved_views)
+        monkeypatch.setattr(QMessageBox, "question", staticmethod(lambda *a, **k: QMessageBox.Yes))
+        window.convert_version()
+        assert window.scenario.scenario_version == "1.59", "the conversion took"
+        assert window._saved_views == views
+    finally:
+        window.edit_history.mark_saved()
+        conftest.close_window(window)
+
+
 def test_a_failed_open_keeps_the_current_documents_views(tmp_path, monkeypatch) -> None:
     from PyQt5.QtWidgets import QMessageBox
 

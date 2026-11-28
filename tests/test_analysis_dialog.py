@@ -394,6 +394,68 @@ def test_navigating_to_a_trigger_finding_selects_its_trigger_and_entry_and_centr
         conftest.close_window(window)
 
 
+def test_a_trigger_row_follows_its_trigger_past_a_delete_and_a_deleted_one_asks_for_refresh() -> None:
+    """TASK-719: deleting trigger 0 shifts every list index and renumbers every
+    trigger id, so an old row's indices name the next trigger down."""
+    from PyQt5.QtCore import Qt
+
+    window = _window(TRIGGERS_FIXTURE)
+    try:
+        window.analysis_action.trigger()
+        dialog = window._analysis_dialog
+        _group, rows = _rows(dialog, "Triggers that never start")
+        row = rows[0]
+        assert row.data(0, Qt.UserRole).trigger_index == 2
+        window.trigger_structural_edit("delete", [0])
+        triggers = window.trigger_edits.manager().triggers
+        assert triggers[2].name == "Fixture: variable"
+
+        dialog.tree.itemDoubleClicked.emit(row, 0)
+        assert window.mode_combo.currentText() == "Triggers"
+        assert window.trigger_panel.current_trigger_index() == 1
+        assert triggers[1].name == "Fixture: references"
+
+        window.trigger_structural_edit("delete", [1])
+        window.trigger_panel.reveal_trigger(0)
+        dialog.tree.itemDoubleClicked.emit(row, 0)
+        assert window.trigger_panel.current_trigger_index() == 0, "a gone trigger's row selects nothing"
+        assert window.status_log.toPlainText().splitlines()[-1] == (
+            'Map Analysis: trigger "Fixture: references" is no longer in the trigger list; '
+            "Refresh the analysis to update its findings"
+        )
+    finally:
+        conftest.close_window(window)
+
+
+def test_an_entry_row_follows_its_entry_and_a_deleted_entry_selects_only_the_trigger() -> None:
+    from descape import map_analysis
+    from descape.map_analysis import AnalysisReport, CheckResult, Finding
+
+    window = _window(TRIGGERS_FIXTURE)
+    try:
+        window.mode_combo.setCurrentText("Triggers")
+        report = AnalysisReport((CheckResult("c", (Finding("x", "info", trigger_index=3, trigger_entry=("effect", 4)),)),))
+        finding = map_analysis._with_trigger_refs(report, window.scenario).results[0].findings[0]
+        assert finding.entry_ref is window._ensure_trigger_edits().manager().triggers[3].effects[4]
+
+        window.entry_structural_edit("delete", 3, "effect", 0, -1)
+        window._navigate_to_finding(finding)
+        assert window.trigger_panel.current_trigger_index() == 3
+        assert window.trigger_panel.current_entry_ref() == ("effect", 3)
+
+        window.entry_structural_edit("delete", 3, "effect", 3, -1)
+        window.trigger_panel.reveal_trigger(0)
+        window._navigate_to_finding(finding)
+        assert window.trigger_panel.current_trigger_index() == 3
+        assert window.trigger_panel.current_entry_ref() is None
+        assert window.status_log.toPlainText().splitlines()[-1] == (
+            'Map Analysis: this effect has changed in trigger "Fixture: variable" since the analysis ran, '
+            "so only the trigger is selected; Refresh the analysis to update its findings"
+        )
+    finally:
+        conftest.close_window(window)
+
+
 def test_a_unit_added_this_session_is_not_past_the_next_unit_id() -> None:
     """GH #282: the file's stored counter is stale once the edit model mints an
     id; the window passes the model's, which Save writes."""

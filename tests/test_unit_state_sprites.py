@@ -3,7 +3,7 @@
 render_sprites._resolve_unit_sprite() is the one sprite seam Stepped and
 Sloped share (every walk, splice and drag preview goes through it), so each
 check here reads unit_sprite_draws_at(), the thin public call into it.
-Top-down Flat's icon takes the same alpha in render_flat.ghosted_icon().
+Top-down Flat's icon takes the same alpha through unit_sprites.icon_for(alpha=).
 
 Needs AOE2DE_INSTALL_PATH rather than the configured install, for the reason
 tests/test_sprite_variant14_real_assets.py's docstring spells out. Not
@@ -24,6 +24,7 @@ OAK = 411
 STONE_WALL = 117
 WATCH_TOWER = 79
 VILLAGER = 83
+FARM = 50  # no sprite: Farm Overlay drapes its foundation terrain
 EMPTY_TC_ANNEX = 890  # an invisible object: drawn as DEscape's own editor marker
 REMOVE = 7
 FOUNDATION = 0
@@ -168,6 +169,18 @@ def test_a_ghosted_flat_icon_fades_and_the_cached_icon_does_not(scene, const):
     assert np.array_equal(again.rgba, alive.rgba), "the fade leaked into the shared icon cache"
 
 
+def test_two_ghosted_flat_icons_of_one_art_share_one_cached_draw(scene):
+    scenario, _proj, _elevations = scene
+    bounds = (40, 41, 40, 41)
+    team = scenario.team_indices[1]
+    first = render_flat._flat_unit_icon(_Unit(*POINT, OAK, status=REMOVE), 1, 0, {}, team, bounds, 64)
+    held = unit_sprites._icon_cache._bytes
+    second = render_flat._flat_unit_icon(_Unit(*POINT, OAK, status=REMOVE, reference_id=2), 1, 1, {}, team, bounds, 64)
+    assert first is not None and second is first
+    assert unit_sprites._icon_cache._bytes == held, "the second faded icon was built again"
+    assert held >= 2 * first.rgba.nbytes, "the faded icon is not counted beside its alpha-1 icon"
+
+
 def test_a_flat_editor_marker_icon_is_not_faded(scene):
     bounds = (40, 41, 40, 41)
     alive = render_flat._flat_unit_icon(_Unit(*POINT, EMPTY_TC_ANNEX), 1, 0, {}, 1, bounds, 64)
@@ -178,10 +191,13 @@ def test_a_flat_editor_marker_icon_is_not_faded(scene):
 
 
 @pytest.mark.gui
-@pytest.mark.parametrize("const", [OAK, WATCH_TOWER])
-def test_a_state_edit_in_the_inspector_repaints_the_sprite_as_a_rebuild_would(scene, const):
+@pytest.mark.parametrize("style", ["Stepped", "Flat"])
+@pytest.mark.parametrize("const", [OAK, WATCH_TOWER, FARM])
+def test_a_state_edit_in_the_inspector_repaints_the_sprite_as_a_rebuild_would(scene, const, style):
     """The inspector's Unit State pick splices the unit (its existing
-    UnitSplice), and the spliced pixels must equal a wholesale rebuild's."""
+    UnitSplice, Flat's row splice), and the spliced pixels must equal a
+    wholesale rebuild's; for a farm under Farm Overlay, its drape's terrain
+    half too (TASK-704)."""
     import conftest
 
     if not conftest.PYQT5_AVAILABLE:
@@ -190,6 +206,7 @@ def test_a_state_edit_in_the_inspector_repaints_the_sprite_as_a_rebuild_would(sc
 
     window = conftest.stepped_window(BLANK_TEMPLATE_PATH)
     try:
+        window.terrain_style_combo.setCurrentText(style)
         window.show_sprites_action.setChecked(True)
         assert window._cache.sprites_enabled
         window.mode_combo.setCurrentText("Units")

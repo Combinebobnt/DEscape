@@ -7,7 +7,10 @@ figures behind the rules. Read it before changing any code that writes,
 reads or draws a unit's `rotation`, `initial_animation_frame`, `unit_const`
 or `garrisoned_in_id`, or adding a write path. A new exception adds its
 one-line entry to `AGENTS.md` and its scope here. The `garrisoned_in_id`
-rule has no exception scope beyond `AGENTS.md`'s bullet.
+rule has no exception scope beyond `AGENTS.md`'s bullet. A macro's replay
+(GH #321) is not a write path of its own: it runs each recorded step through
+the handler a hand edit uses, from the recorded inputs, so every scope below
+applies to it unchanged.
 
 ## Per game (GH #67)
 
@@ -173,7 +176,20 @@ tile whose terrain id is outside the band's `LEGAL_TERRAIN` or whose
 elevation is above `BAND_MAX_ELEVATION` is refused too. A header splice
 rewrites `header_length`; an untouched Messages field writes its stored
 bytes. `check_destination()` refuses an `.aoe2scenario` name for such a
-document. `legacy_write._allow_for_oracle()` widens one band for
+document, and the mirror image, a `.scn`/`.scx`/`.scx2` name (any case)
+for every other document (`refuse_legacy_suffix()`), so no writer that runs
+it (Save, Save As, autosave, `batch_api.save()`, Convert to
+.aoe2scenario's Save As, `scenario_compat.write_compat()`, Launch in
+AoE2:DE) puts DE bytes over an older game's original. An HD Edition
+header-3 file (`scenario_format.HD_DE`), which HD saves as `.scx` as well
+as `.aoe2scenario`, may still save as `.scx`, never `.scn` or `.scx2`. An
+AoE2:DE file that was only renamed to `.scx` is refused on plain Save too
+(nothing tells its DE bytes apart from a script's DE bytes aimed at an
+older original): it saves through Save As as `.aoe2scenario`. Save As adds the document's own
+suffix (`.aoe2scenario`, or a pre-DE file's band suffix) to a typed name
+with no scenario suffix, asking before that replaces an existing file.
+The fixture generators under `tools/` write fixed DE donors to the names
+they are given and do not run this check. `legacy_write._allow_for_oracle()` widens one band for
 `tools/legacy_oracle_pairs.py` and tests only. Writers that never write a
 legacy file call `refuse_legacy()` instead (resize, Convert to Version,
 `_patch_header_trigger_count()`, `strip_units`, `gen_blank_template`).
@@ -449,7 +465,8 @@ verbatim (`AGENTS.md`'s GAIA rule). The exceptions, in `AGENTS.md`'s order:
   changed during its drag. Allowed for the wall
   bullet's reason: the value is derived from the neighbours the piece now
   has, where an author-picked one is not.
-- *Replace* (Edit > Find and Replace, GH #144), via
+- *Replace* (Edit > Find and Replace, GH #144, and its recorded macro step,
+  GH #321), via
   `UnitEditModel.replace_type()`, which changes a unit's const (see the
   const exceptions below) and so must decide what its `rotation` and
   `initial_animation_frame` mean under the new const. The two move together
@@ -601,7 +618,9 @@ override dict); that is draw-only as well, and no write path reads it.
 `AGENTS.md` states the rule and its two writers. Their exact scope:
 
 - `replace_type()` is user-directed, from Edit > Find and Replace only (GH
-  #144). It keeps `reference_id`, so triggers and garrison links that name
+  #144), and from a recorded Find and Replace step that a macro's replay (GH
+  #321) runs through the same window callbacks, after searching again on the
+  map it runs on; the scope below is unchanged for it. It keeps `reference_id`, so triggers and garrison links that name
   the unit keep working, plus the list slot, owner, `z`, status, caption,
   `capture_flag` and `garrisoned_in_id`. `x`/`y` stay verbatim on an axis
   whose span is unchanged and are re-anchored on the footprint's low corner

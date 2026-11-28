@@ -71,10 +71,20 @@ SECTION_SIZE = 256
 # difference 22.5 this way, 34.2 reversed (wrong-section stripes).
 _SECTION_SHIFTS_4PLUS1 = np.array([0, 2, 4, 6], dtype=np.uint8)
 
-# A playercolor-draw pixel's index is a shade in the game's playercolor_*.pal
-# ramps. MAIN gets the near-grey the .sld MAIN layer carries under its
-# PLAYERCOLOR mask (unit_sprites' docstring, "How player colour is applied"):
-# PLAYER_SHADE_SCALE times playercolor_white.pal's mean channel at that index.
+# A playercolor-draw pixel's index is an entry of the owner's playercolor_*.pal.
+# The game's Sprites_ps reads that entry from the owner's palette row and does
+# nothing else to it. decode_frame() given `rows` (mod_graphics.player_rows(),
+# one (256, 3) row per TEAM_COLORS slot) marks the pixel in PLAYERCOLOR as
+# (0, index, PALETTE_MARK, 255) and apply_palette_team() writes the row colour
+# at tint time. R = 0 keeps the coverage tint off it; no .sld or editor-marker
+# coverage sets B. The index's palette section is dropped: every one of the
+# 27.9M player pixels in 8232 mod .smx files measured 2026-11-28 had section 0.
+PALETTE_MARK = 255
+
+# Without rows (a palette missing from the install), the fallback: MAIN gets
+# the near-grey the .sld MAIN layer carries under its PLAYERCOLOR mask and
+# the SLD tint applies (unit_sprites' docstring, "How player colour is
+# applied"): PLAYER_SHADE_SCALE times playercolor_white.pal's mean channel.
 # Fitted on 2026-10-15 against the install .sld of the same graphic over the
 # four range mods' 54k player pixels: k = 0.508, RMSE 21.3 against 21.4 for a
 # per-index median (the noise floor) and 35.3 for one constant grey.
@@ -89,6 +99,19 @@ def player_shades(white_palette: Sequence[Sequence[int]]) -> np.ndarray:
     for i, colour in enumerate(white_palette[:256]):
         shades[i] = round(PLAYER_SHADE_SCALE * sum(colour[:3]) / 3)
     return shades
+
+
+def palette_marked(playercolor: np.ndarray) -> np.ndarray:
+    """The pixels decode_frame() marked for a palette row lookup."""
+    pc = playercolor
+    return (pc[..., 2] == PALETTE_MARK) & (pc[..., 0] == 0) & (pc[..., 3] > 0)
+
+
+def apply_palette_team(out: np.ndarray, playercolor: np.ndarray, row: np.ndarray) -> None:
+    """Writes the team's palette row colour into `out` at every marked pixel, in place."""
+    marked = palette_marked(playercolor)
+    if marked.any():
+        out[marked, :3] = row[playercolor[marked, 1]]
 
 
 class SMXError(SLDError):
@@ -184,13 +207,19 @@ class SMXFile:
         kinds: Collection[LayerKind] | None = None,
         window_to_main: bool = True,
         shades: np.ndarray | None = None,
+        rows: np.ndarray | None = None,
     ) -> DecodedFrame:
         """MAIN and PLAYERCOLOR of one frame as canvas-space RGBA, the canvas
         being MAIN's own box (window_to_main is accepted for SLDFile's
         signature; an SMX layer has no larger canvas). `palettes` maps a
-        palette number to an (n, 4) uint8 RGBA array, `shades` is
-        player_shades()' table. PLAYERCOLOR follows the .sld model: R is
-        coverage (255), alpha 255 where it applies.
+        palette number to an (n, 4) uint8 RGBA array.
+
+        A player pixel is encoded one of two ways. With `rows` (a (9, 256, 3)
+        uint8 array, mod_graphics.player_rows()) MAIN is GAIA's row at its
+        index and PLAYERCOLOR is (0, index, PALETTE_MARK, 255), for
+        apply_palette_team(). Without, MAIN is `shades` (player_shades()'
+        table) at its index and PLAYERCOLOR follows the .sld model: R is
+        coverage (255), alpha 255.
 
         Raises SMXError on a frame whose palette is missing, whose commands
         overrun their row or arrays, or whose section exceeds its palette."""
@@ -209,7 +238,7 @@ class SMXFile:
         palette = (palettes or {}).get(frame.palette)
         if palette is None:
             raise SMXError(f"frame {index} uses palette {frame.palette}, which is not loaded")
-        main, player = _decode_main(data, frame, palette, DEFAULT_PLAYER_SHADES if shades is None else shades)
+        main, player = _decode_main(data, frame, palette, DEFAULT_PLAYER_SHADES if shades is None else shades, rows)
         return DecodedFrame(
             width=frame.width,
             height=frame.height,
@@ -221,7 +250,7 @@ class SMXFile:
 
 
 def _decode_main(
-    data: bytes, frame: SMXFrame, palette: np.ndarray, shades: np.ndarray
+    data: bytes, frame: SMXFrame, palette: np.ndarray, shades: np.ndarray, team_rows: np.ndarray | None = None
 ) -> tuple[np.ndarray, np.ndarray | None]:
     width, height = frame.width, frame.height
     start, length = frame.main_offset, frame.main_length
@@ -297,10 +326,17 @@ def _decode_main(
     if not player.any():
         return main, None
     pc = np.zeros((height, width, 4), dtype=np.uint8)
-    shade = shades[index[player] & 0xFF]
-    main[ys[player], xs[player], :3] = shade[:, None]
-    main[ys[player], xs[player], 3] = 255
-    pc[ys[player], xs[player]] = (255, 0, 0, 255)
+    player_index = index[player] & 0xFF
+    py, px = ys[player], xs[player]
+    if team_rows is None:
+        main[py, px, :3] = shades[player_index][:, None]
+        pc[py, px] = (255, 0, 0, 255)
+    else:
+        main[py, px, :3] = team_rows[0][player_index]
+        pc[py, px, 1] = player_index
+        pc[py, px, 2] = PALETTE_MARK
+        pc[py, px, 3] = 255
+    main[py, px, 3] = 255
     return main, pc
 
 

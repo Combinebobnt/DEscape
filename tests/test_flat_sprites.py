@@ -632,7 +632,7 @@ def cliff_install(sprite_install, tmp_path, monkeypatch):
 def _contain_fit(const: int, frame: int, fw: int, fh: int):
     entry = unit_sprites.graphic_map()[const]
     return unit_sprites._build_icon(
-        const, entry, float(frame), unit_sprites.TEAM_COLORS[0], fw, fh, unit_sprites.FLAT_ANGLE_ZERO_OFFSET_DEG,
+        const, entry, float(frame), unit_sprites._team_tint(0), fw, fh, unit_sprites.FLAT_ANGLE_ZERO_OFFSET_DEG,
     )
 
 
@@ -745,7 +745,7 @@ def test_a_cliff_frame_outside_the_thin_straights_keeps_its_contain_fit(cliff_in
     assert icon is not None and want is not None
     assert np.array_equal(icon.rgba, want.rgba)
     entry = unit_sprites.graphic_map()[const]
-    deprojected = unit_sprites._deprojected_icon(const, entry, 4.0, unit_sprites.TEAM_COLORS[0], fw, fh)
+    deprojected = unit_sprites._deprojected_icon(const, entry, 4.0, unit_sprites._team_tint(0), fw, fh)
     assert deprojected is not None and deprojected.rgba.shape != want.rgba.shape, "the two draws coincide"
 
 
@@ -765,6 +765,6 @@ def test_a_non_cliff_const_on_frame_10_is_not_de_projected(cliff_install):
     assert unit_sprites._frame_key(ANGLE_CONST, angle_entry, rotation, unit_sprites.FLAT_ANGLE_ZERO_OFFSET_DEG) == (10,)
     angle_icon = unit_sprites.icon_for(ANGLE_CONST, rotation, 0, 96, 32)
     angle_want = unit_sprites._build_icon(
-        ANGLE_CONST, angle_entry, rotation, unit_sprites.TEAM_COLORS[0], 96, 32, unit_sprites.FLAT_ANGLE_ZERO_OFFSET_DEG,
+        ANGLE_CONST, angle_entry, rotation, unit_sprites._team_tint(0), 96, 32, unit_sprites.FLAT_ANGLE_ZERO_OFFSET_DEG,
     )
     assert np.array_equal(angle_icon.rgba, angle_want.rgba)

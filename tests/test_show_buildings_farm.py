@@ -17,11 +17,12 @@ from dataclasses import dataclass
 import numpy as np
 import pytest
 
-from descape import asset_source, render_iso, render_sloped, render_sprites, unit_kind
+from descape import asset_source, render_iso, render_sloped, render_sprites, render_units, unit_kind
 from descape.render_cache import FlatChunkCache, IsoChunkCache, SlopedChunkCache
 from descape.render_paint import tile_pixels_for_map
 from descape.unit_filter import UnitFilter
 from testkit.fakes import FakeScenario, SyntheticTile
+from testkit.render_family import set_render_global
 
 import conftest
 
@@ -29,6 +30,7 @@ MAP_W = MAP_H = 16
 BACKGROUND_TERRAIN = 1
 FARM_CONST = 50
 TEXTURE_SIZE = 256
+REMOVE = 7  # Unit State "Remove"
 
 
 @dataclass
@@ -40,6 +42,7 @@ class PlacedUnit:
     unit_const: int
     rotation: float = 0.0
     reference_id: int = 1
+    status: int = 2
 
 
 def _scenario(*, with_farm: bool) -> FakeScenario:
@@ -144,3 +147,37 @@ def test_toggling_show_buildings_on_a_live_flat_cache_drops_and_restores_the_dra
     assert not cache._farm_tiles
     cache.set_unit_filter(UnitFilter())
     assert np.array_equal(before, _whole_canvas(cache))
+
+
+def _farm_tiles(cache):
+    return cache._farm_tiles if isinstance(cache, FlatChunkCache) else _sprites(cache).farm_by_tile
+
+
+@pytest.mark.parametrize("builder", [_iso_cache, _sloped_cache, _flat_cache], ids=["stepped", "sloped", "flat"])
+def test_a_removed_farm_shows_only_its_greyed_outline(builder, textures, monkeypatch) -> None:
+    """TASK-704: a non-Alive farm keeps its drape's tiles (no mark draws) but
+    not its farm terrain: the map equals the farmless one except where the
+    Alive farm strokes its outline, which carries the ghosted colour."""
+    empty = _whole_canvas(builder(_scenario(with_farm=False), sprites=True)).copy()
+    alive_scn = _scenario(with_farm=True)
+    farm = alive_scn.unit_manager.units[1][0]
+    alive = _whole_canvas(builder(alive_scn, sprites=True)).copy()
+    outline = np.all(alive == np.array(render_units._unit_color(farm, alive_scn.player_colors[1])), axis=2)
+    assert outline.any(), "the Alive farm stroked no outline, so the test would be vacuous"
+
+    removed_scn = _scenario(with_farm=True)
+    removed_farm = removed_scn.unit_manager.units[1][0]
+    removed_farm.status = REMOVE
+    cache = builder(removed_scn, sprites=True)
+    removed = _whole_canvas(cache).copy()
+    tiles = _farm_tiles(cache)
+    assert tiles and all(terrain_id is None for terrain_id, _c, _m in tiles.values())
+    changed = np.any(removed != empty, axis=2)
+    assert np.array_equal(changed, outline)
+    ghost = np.array(render_units._unit_color(removed_farm, removed_scn.player_colors[1]), dtype=np.uint8)
+    assert not np.array_equal(ghost, alive[outline][0]), "the outline is not greyed"
+    assert np.all(removed[changed] == ghost)
+
+    set_render_global(monkeypatch, "GHOST_FARM_OUTLINE_ONLY", False)
+    full = _whole_canvas(builder(removed_scn, sprites=True))
+    assert np.count_nonzero(np.any(full != empty, axis=2)) > outline.sum(), "the revert switch did not drape"
