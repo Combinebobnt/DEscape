@@ -110,7 +110,7 @@ MISSING_START = "start"
 # Whether a later start age's generic techs were measured in the game (module docstring).
 _START_TECHS_MEASURED = games.PerGame(
     "civ_availability: a later start age researches the earlier ages' generic techs (measured)",
-    {"aoe2": True, "ror": False, "aoc": False, "hd": False},
+    {"aoe2": True, "ror": False, "aoe1": False, "aoc": False, "hd": False},
 )
 
 

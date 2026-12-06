@@ -112,10 +112,11 @@ class UnitSplice:
 
 
 def _const_splice_eligible(unit) -> bool:
-    """The const half of _splice_eligible(), shared with FlatChunkCache's row
-    splice: a wall/connector or rotation-variant const's shape is a function
-    of its neighbours, so re-resolving the edited unit alone is not enough
-    when it moves. Stepped/Sloped skip it for a pure reassign; Flat does not."""
+    """The const half of Stepped/Sloped's _splice_eligible(): a wall/connector
+    or rotation-variant const's shape is a function of its neighbours, so
+    re-resolving the edited unit alone is not enough when it moves. Skipped
+    for a pure reassign. Flat has no const test: its row splice re-resolves
+    the neighbours' icons in place (FlatChunkCache._splice_rows())."""
     return not (
         unit_sprites.rotation_variant_eligible(unit.unit_const)
         or unit.unit_const in unit_sprites.wall_connector_consts()
@@ -393,16 +394,18 @@ def _connector_neighbours(
     scenario: LoadedScenario, unit_filter: UnitFilter, own_index: OwnTileIndex | dict, changed: list[UnitSplice], known: set[int]
 ) -> list[tuple]:
     """Every rotation-variant unit outside `known` whose shape a batch
-    connector's move can change, as (player_id, i, unit, own tile, occupied
-    tiles). render_units._wall_variant_rotation_overrides_uncached() reads a
+    connector's move can change (Flat: its add or removal too, whose tiles
+    are one side's empty tuple), as (player_id, i, unit, own tile, occupied
+    tiles); Stepped/Sloped re-anchor them, Flat re-resolves their icons.
+    render_units._wall_variant_rotation_overrides_uncached() reads a
     wall's 8-bit mask over every connector's tiles, at its bounds' low
     corner, so a moved connector reshapes only the walls whose low corner is
     one of the eight tiles around one of its old or new tiles. Those tiles
     are dilated by NEIGHBOUR_OFFSETS (the tiles themselves kept too, which
     errs wide), looked up in the filter-free own_index, and every 1x1
     rotation-variant unit there is kept. A hidden or off-map one holds no
-    key and is skipped. Over-inclusion is harmless, a re-anchor being
-    idempotent; under-inclusion would leave a wall stale."""
+    key and is skipped. Over-inclusion is harmless, a re-anchor or icon
+    re-resolve being idempotent; under-inclusion would leave a wall stale."""
     mm = scenario.map_manager
     w, h = mm.map_width, mm.map_height
     connectors = unit_sprites.wall_connector_consts()
@@ -526,13 +529,14 @@ def _splice_plan_or_refusal(
 
 
 def _splice_overrides(scenario: LoadedScenario, changed: list[UnitSplice]) -> dict[tuple[int, int], float]:
-    """The draw-only rotation overrides (wall shapes, legacy tree variants) a
-    unit-edit splice must resolve with: the real dict when any spliced unit
-    reads it (a reassigned or moved wall, one a moved connector reshapes, or
-    a legacy tree), else {} to skip the lookup. Memoized on
-    scenario.unit_gen, which reassign() and set_position() bump."""
-    trees = legacy_import.TREE_CONSTS if legacy_import.applies(scenario) else frozenset()
-    if any(
+    """The draw-only rotation overrides (wall shapes, legacy tree variants, an
+    id-mapped file's spread variants) a unit-edit splice must resolve with:
+    the real dict when any spliced unit reads it (a reassigned or moved wall,
+    one a moved connector reshapes, a legacy tree, or any unit of an id-mapped
+    document), else {} to skip the lookup. Memoized on scenario.unit_gen,
+    which reassign() and set_position() bump."""
+    trees = legacy_import.TREE_CONSTS if legacy_import.remaps_trees(scenario) else frozenset()
+    if getattr(scenario, "id_map", None) is not None or any(
         unit_sprites.rotation_variant_eligible(s.unit.unit_const) or s.unit.unit_const in trees for s in changed
     ):
         return render_units.wall_variant_rotation_overrides(scenario)
@@ -891,7 +895,7 @@ def _reanchor_units(
             )
             if contribution is not None:
                 render_sprites._accumulate_contribution(contribution, by_anchor, bboxes, skip_ids, farm_by_tile)
-                touched_keys.update(contribution.by_anchor)
+                touched_keys.update(key for key, _bbox, _start, _stop in contribution.runs())
 
     # Phase 3: render_sprites.merge_sprite_bboxes()'s per-key union, over the touched keys only.
     for key in touched_keys:

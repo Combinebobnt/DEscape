@@ -8,9 +8,9 @@ from types import SimpleNamespace
 
 import pytest
 
-from descape import civ_art, civ_availability, legacy_import, player_fields, render_units, unit_sprites
+from descape import civ_art, civ_availability, game_dataset, games, legacy_import, player_fields, render_units, unit_sprites
 from descape.legacy_import import U32_MINUS_ONE, starting_age_from_de, starting_age_to_de, tree_variant
-from descape.scenario_format import AOC, AOK, DE_FORMAT, HD, ScenarioFormat
+from descape.scenario_format import AOC, AOE1, AOK, DE_FORMAT, HD, ScenarioFormat
 from descape.scenario_io import BLANK_TEMPLATE_PATH, load_map_and_units
 
 import conftest
@@ -38,21 +38,25 @@ def test_tree_variant_range_and_refusals() -> None:
 
 
 @pytest.mark.parametrize(
-    ("fmt", "applies"),
+    ("fmt", "applies", "ages"),
     [
-        (ScenarioFormat("1.21", 2, "1.22", AOC, True), True),
-        (ScenarioFormat("1.21", 2, "1.20", AOK, True), False),  # unmeasured band
-        (ScenarioFormat("1.21", 2, "1.26", HD, True), False),
-        (ScenarioFormat("1.21", 3, None, HD, False), False),  # header-3 HD: not legacy
-        (DE_FORMAT, False),
+        (ScenarioFormat("1.21", 2, "1.22", AOC, True), True, True),
+        (ScenarioFormat("1.21", 2, "1.20", AOK, True), False, False),  # unmeasured band
+        (ScenarioFormat("1.21", 2, "1.26", HD, True), False, False),
+        (ScenarioFormat("1.21", 3, None, HD, False), False, False),  # header-3 HD: not legacy
+        (ScenarioFormat("1.11", 2, "1.15", AOE1, True), False, True),  # ages only: no tree remap
+        (DE_FORMAT, False, False),
     ],
 )
-def test_applies_only_on_a_measured_legacy_band(fmt, applies) -> None:
-    assert legacy_import.applies(SimpleNamespace(source_format=fmt)) is applies
+def test_applies_only_on_a_measured_legacy_band(fmt, applies, ages) -> None:
+    loaded = SimpleNamespace(source_format=fmt)
+    assert legacy_import.applies(loaded) is applies
+    assert legacy_import.shows_age_in_de(loaded) is ages
 
 
 def test_applies_is_false_without_a_source_format() -> None:
     assert legacy_import.applies(SimpleNamespace()) is False
+    assert legacy_import.shows_age_in_de(SimpleNamespace()) is False
 
 
 def test_tree_consts_never_collide_with_wall_override_keys() -> None:
@@ -79,6 +83,22 @@ def test_legacy_trees_draw_through_the_rotation_overrides_and_stay_stored() -> N
 
     de = load_map_and_units(UNITS)
     assert not set(_trees(de)) & set(render_units.wall_variant_rotation_overrides(de))
+
+
+def test_a_game_whose_art_holds_the_stored_variants_draws_trees_as_stored() -> None:
+    """The gate is the active game's (Game.legacy_tree_variants), on the same loaded document:
+    the 1999 tree graphics hold the stored 0..13, AoE2:DE's art needs the importer's variant."""
+    loaded = conftest.legacy_loaded(UNITS)
+    trees = set(_trees(loaded))
+    assert legacy_import.remaps_trees(loaded) and trees & set(render_units.wall_variant_rotation_overrides(loaded))
+    for game in games.GAMES:
+        with game_dataset.activated(game.id):
+            drawn = trees & set(render_units.wall_variant_rotation_overrides(loaded))
+            assert legacy_import.remaps_trees(loaded) is not game.legacy_tree_variants, game.id
+            assert bool(drawn) is not game.legacy_tree_variants, game.id
+    assert {g.id for g in games.GAMES if g.legacy_tree_variants} == {"aoc", "hd"}
+    # Back under AoE2 data the same document remaps again: the memo follows the active game.
+    assert trees & set(render_units.wall_variant_rotation_overrides(loaded))
 
 
 def test_splice_overrides_cover_a_legacy_tree() -> None:

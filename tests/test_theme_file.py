@@ -83,7 +83,7 @@ def test_an_editor_preset_with_a_surface_override_round_trips(tmp_path, monkeypa
 
     monkeypatch.setattr(settings, "CONFIG_PATH", tmp_path / "other" / "config.yaml")
     _reset_memos(monkeypatch)
-    assert settings.get_theme() == "editor_parchment_red"
+    assert settings.get_theme() == "system"
     plan = theme_file.parse_theme_file(out)
     assert plan.problems == []
     settings.apply_appearance_values(plan.values)
@@ -440,7 +440,7 @@ def test_summary_lists_changes_problems_and_notes(tmp_path) -> None:
     )
     plan = theme_file.parse_theme_file(_write(tmp_path / "t.yaml", doc), installed_families=[])
     summary = theme_file.format_import_summary(plan)
-    assert "Theme: Wood (red) -> Dark" in summary
+    assert "Theme: System -> Dark" in summary
     assert "Grid thickness: 1 px -> 2 px" in summary
     assert "  Overlay opacity Select tool: 100% -> 40%" in summary.splitlines()
     assert "Overlay opacity Units" not in summary  # unchanged, so not listed
@@ -542,7 +542,7 @@ def test_import_applies_live_and_refreshes_every_widget(tmp_path, monkeypatch, q
     monkeypatch.setattr(qt_dialog._window, "refresh_favorite_stars", lambda: star_redraws.append(True))
     qt_dialog.theme_import_button.click()
 
-    assert len(shown) == 1 and "Theme: Wood (red) -> High contrast light" in shown[0]
+    assert len(shown) == 1 and "Theme: System -> High contrast light" in shown[0]
     assert len(saves) == 1  # the widget refresh re-persisted nothing
     palette = QApplication.instance().palette()
     assert palette.color(QPalette.Active, QPalette.Highlight).name() == "#123456"
@@ -684,7 +684,7 @@ def test_an_export_then_import_through_the_buttons_restores_theme_overlay_colour
     assert len(shown) == 1
     lines = shown[0].splitlines()
     assert f"  Overlay colour Line and endpoints: #00ff00 -> {before[1]}" in lines
-    assert f"  Theme: Solarized light -> {themes.preset_label(before[0])}" in lines
+    assert f"  Theme: Solarized light -> {themes.theme_label(before[0])}" in lines
     assert f"  Grid thickness: 4 px -> {before[2]} px" in lines
 
     assert (settings.get_theme(), settings.get_overlay_color("ruler_line"), settings.get_grid_thickness()) == before
@@ -732,7 +732,7 @@ def test_importing_the_broken_theme_through_the_dialog_reports_each_part_and_app
     will, skipped, notes = shown[0].split("\n\n")
     assert will.splitlines() == [
         "Will change:",
-        f"  Theme: {themes.preset_label(theme_before)} -> Solarized dark",
+        f"  Theme: {themes.theme_label(theme_before)} -> Solarized dark",
         "  Chrome colour overrides: Selection #336699",
         "  UI font: Nowhere Sans",
         f"  Overlay colour Line and endpoints: {overlay_before} -> #00ff00",

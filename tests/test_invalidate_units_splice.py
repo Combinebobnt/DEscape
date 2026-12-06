@@ -49,6 +49,8 @@ from testkit.render_family import set_render_cache_global, set_render_global
 import conftest
 from test_unit_sprites import CONST as SPRITE_CONST
 
+pytestmark = pytest.mark.half_tile_px
+
 MILL_CONST = 68  # BUILDING_TILE_SPANS[68] == (2, 2) -- a real multi-tile building
 WALL_CONST = 63  # a real unit_sprites.wall_connector_consts() member, span (4, 1)
 assert BUILDING_TILE_SPANS[MILL_CONST] == (2, 2)
@@ -816,18 +818,14 @@ def test_a_flat_splice_refuses_an_in_flight_warm(sprite_install, monkeypatch):  
     assert not cache.is_level_resident(1)
 
 
-@pytest.mark.parametrize("case", ["wall", "duplicate", "off_map"])
+@pytest.mark.parametrize("case", ["duplicate", "off_map"])
 def test_ineligible_flat_batches_fall_back_to_wholesale(case, monkeypatch):
     scenario = _flat_scenario(MILL_CONST)
     units = scenario.unit_manager.units
-    if case == "wall":
-        _place(scenario, 1, WALL_CONST, 14.5, 40.5)
     cache = _flat_cache(scenario)
     counts = _flat_counts(monkeypatch)
 
-    if case == "wall":
-        splices = [_move_splice(scenario, 1, 3, units[1][3], 20.5, 40.5)]
-    elif case == "duplicate":
+    if case == "duplicate":
         first = _move_splice(scenario, 1, 1, units[1][1], 40.5, 44.5)
         splices = [first, _move_splice(scenario, 1, 1, units[1][1], 41.5, 44.5)]
     else:
@@ -860,25 +858,6 @@ def test_a_flat_remove_and_tail_add_on_one_tile_splices(sprites, request, monkey
     _flat_renders(cache)
     assert counts == {"rows": 0, "icons": 0}, "the splice path rebuilt a whole walk"
     _assert_flat_matches_fresh(cache, scenario, sprites)
-
-
-def test_a_flat_mid_block_insert_falls_back(monkeypatch):
-    """Undo puts a removed unit back at its original index, not the block's
-    end, which _splice_rows() cannot express."""
-    scenario = _flat_scenario(MILL_CONST)
-    _place(scenario, 0, MILL_CONST, 20.5, 40.5)
-    cache = _flat_cache(scenario)
-    counts = _flat_counts(monkeypatch)
-
-    restored = Unit(30.5, 40.5, MILL_CONST)
-    scenario.unit_manager.units[0].insert(0, restored)
-    batch = [UnitSplice(0, 0, restored, None, _own_tile(restored), (), _occupied(scenario, restored))]
-    assert not cache._flat_splice_eligible(batch)
-    _apply_batch(cache, batch)
-
-    _flat_renders(cache)
-    assert counts["rows"] >= 1, "a mid-block insert should have rebuilt the rows"
-    _assert_flat_matches_fresh(cache, scenario, False)
 
 
 # --- GH #75: a group drag of walls through the window ----------------------
@@ -1221,15 +1200,6 @@ def test_a_flat_convert_of_walls_and_a_gate_splices(sprites, source, destination
     _assert_flat_matches_fresh(cache, scenario, sprites)
 
 
-def test_a_flat_moved_wall_in_a_run_still_falls_back(run_wall_install, monkeypatch):
-    scenario = _scenario()
-    _west, middle, _east = _wall_run(scenario, 1, RUN_WALL_RADIAN)
-    cache = _flat_cache(scenario, sprites=True)
-    splice = _move_splice(scenario, 1, 1, middle, 40.5, 44.5)
-    assert not cache._flat_splice_eligible([splice])
-    assert not cache._flat_splice_eligible([replace(splice, old_player_id=2)])
-
-
 # --- Convert splices a shared tile's whole component (2026-09-27 plan, Step B)
 
 DECOR_TILE = (59.5, 60.5)  # the Mill at MILL_TILE's sprite anchor tile, (59, 60)
@@ -1557,7 +1527,7 @@ def test_a_tree_added_and_undone_on_an_occupied_tile_splices(style, sprites, occ
 @pytest.mark.parametrize("style", STYLES)
 def test_a_tree_removed_and_restored_beside_an_occupant_splices(style, sprites, shared_art_install, monkeypatch):
     """A removal on a shared tile, and its undo putting the unit back at its
-    old list index (_gaia_membership_diff()'s arriving units), in front of
+    old list index (_ordered_membership_diff()'s arriving units), in front of
     the occupant it shares the tile with."""
     scenario = _scenario()
     tree = _place(scenario, 0, SPRITE_CONST, *DECOR_TILE)
@@ -2221,7 +2191,11 @@ def test_past_the_caps_a_group_move_holding_a_wall_splices_the_visible_level(sty
     _assert_visible_like_a_fresh_cache(style, cache, scenario, counts)
 
 
-@pytest.mark.parametrize("case", ["const_add", "past_visible", "stale_target", "no_cap_levels", "sprites_off"])
+@pytest.mark.parametrize("case", [
+    "const_add", "past_visible",
+    pytest.param("stale_target", marks=pytest.mark.default_tile_px(reason="stale target needs mip -2")),
+    "no_cap_levels", "sprites_off",
+])
 @pytest.mark.parametrize("style", STYLES)
 def test_past_the_caps_these_batches_keep_todays_fallback(style, case, shared_art_install, monkeypatch):
     """An added wall (`const:add`, final), a batch past

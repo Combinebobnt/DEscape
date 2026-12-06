@@ -153,7 +153,7 @@ def _grab(mv, rect) -> np.ndarray:
 
 
 def _entries_by_player(mv) -> dict[int, object]:
-    return {e.player_id: e for e in mv._unit_index.entries}
+    return {e.player_id: e for e in mv._unit_index.live()}
 
 
 def _select_row(window) -> dict[int, object]:

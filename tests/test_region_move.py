@@ -1,6 +1,6 @@
 """Moving an already-pasted region: press inside the selection and drag it,
-committing on release, with the whole paste-plus-moves gesture collapsing to
-one undo step.
+committing on release, each move its own undo step that leaves the paste
+movable where it was (TASK-748).
 
 Same offscreen technique tests/test_fill_tool.py documents; every
 ViewerWindow() here must call edit_history.mark_saved() before close().
@@ -93,30 +93,43 @@ def test_a_drag_from_inside_the_selection_moves_the_pasted_block() -> None:
         window.close()
 
 
-def test_a_paste_plus_three_moves_is_one_undo_step() -> None:
-    """Fact the whole design rests on: EditHistory._push() opens with
-    del records[cursor:], so undo-then-push replaces the top record rather
-    than stacking a second one."""
+def test_a_paste_plus_three_moves_is_four_undo_steps_each_leaving_the_paste_movable() -> None:
+    """TASK-748: each move is its own record, and undoing one puts the block
+    back where it was, still movable there, with that placement selected."""
     window = _select_window()
     try:
         _paint(window, 0, 0, 2, 2, _TERRAIN_A)
         window.on_region_selected((0, 0, 2, 2))
         window.copy_region()
-        snapshot = [
-            [_terrain_at(window, x, y) for x in range(18, 30)] for y in range(18, 30)
-        ]
+
+        def grid():
+            return [[_terrain_at(window, x, y) for x in range(18, 30)] for y in range(18, 30)]
+
+        snapshot = grid()
         records_before = len(window.edit_history.records)
 
         window.on_hover((20, 20))
         window.paste_region()
-        _drag_region(window, (20, 20), (22, 20))
-        _drag_region(window, (22, 20), (24, 22))
-        _drag_region(window, (24, 22), (26, 24))
-        assert len(window.edit_history.records) == records_before + 1
+        placed = [((20, 20), grid())]
+        for start, end in (((20, 20), (22, 20)), ((22, 20), (24, 22)), ((24, 22), (26, 24))):
+            _drag_region(window, start, end)
+            placed.append((end, grid()))
+        labels = [r.label for r in window.edit_history.records[records_before:]]
+        assert labels == ["Paste Region"] + ["Move Pasted Region"] * 3
 
+        for anchor, expected in reversed(placed[:-1]):
+            window.undo()
+            assert grid() == expected
+            assert window._paste_move is not None and window._paste_move.anchor == anchor
+            assert window._region == (*anchor, anchor[0] + 2, anchor[1] + 2)
+            assert window.map_view._region_movable
         window.undo()
-        after = [[_terrain_at(window, x, y) for x in range(18, 30)] for y in range(18, 30)]
-        assert after == snapshot
+        assert grid() == snapshot
+        assert window._paste_move is None
+        for anchor, expected in placed:
+            window.redo()
+            assert grid() == expected
+            assert window._paste_move is not None and window._paste_move.anchor == anchor
     finally:
         window.edit_history.mark_saved()
         window.close()
@@ -304,18 +317,38 @@ def test_an_unrelated_edit_lapses_the_move_state() -> None:
         window.close()
 
 
-def test_an_undo_lapses_the_move_state_and_a_redo_does_not_rearm_it() -> None:
-    """The redo case is the sweep working, not the identity check misfiring:
-    the state was already cleared at undo time and nothing re-arms it on the
-    way back."""
+def test_undoing_the_paste_lapses_the_move_state_and_its_redo_rearms_it() -> None:
+    """TASK-748: the paste's own record is the first of its chain, so its redo
+    arms it again, with the pasted block selected."""
     window = _select_window()
     try:
         _copy_and_paste(window, at=(20, 20))
         window.undo()
         assert window._paste_move is None
-        window.redo()
-        assert window._paste_move is None
         assert _press_inside_starts_a_selection(window, (20, 20))
+        window.redo()
+        assert window._paste_move is not None
+        assert window._region == (20, 20, 22, 22)
+        assert not _press_inside_starts_a_selection(window, (20, 20))
+    finally:
+        window.edit_history.mark_saved()
+        window.close()
+
+
+def test_an_undone_unrelated_edit_after_a_move_leaves_the_paste_lapsed() -> None:
+    """Only an undo or redo within the paste's own records re-arms it."""
+    window = _select_window()
+    try:
+        _copy_and_paste(window, at=(20, 20))
+        _drag_region(window, (20, 20), (24, 23))
+        _paint(window, 40, 40, 41, 41, _TERRAIN_B)
+        assert window._paste_move is None
+        window.undo()
+        assert window.edit_history.peek_undo().label == "Move Pasted Region"
+        assert window._paste_move is None
+        window.redo()
+        window.undo()
+        assert window._paste_move is None
     finally:
         window.edit_history.mark_saved()
         window.close()

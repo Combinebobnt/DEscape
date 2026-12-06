@@ -66,7 +66,7 @@ UNIT_FLOAT_FIELDS = ("dx", "dy")
 UNIT_F32_FIELDS = ("z", "rotation")  # may be non-finite
 UNIT_STR_FIELDS = ("caption_string",)
 UNIT_SESSION_ONLY = frozenset({"cut_reference_id"})
-BLOCK_SESSION_ONLY = frozenset({"cut_doc_id"})
+BLOCK_SESSION_ONLY = frozenset({"cut_doc_id", "mapped"})  # a mapped block is refused, never saved
 _MIN_UNIT_BYTES = len(
     json.dumps(
         dict.fromkeys((*UNIT_INT_FIELDS, *UNIT_FLOAT_FIELDS, *UNIT_F32_FIELDS), 0) | dict.fromkeys(UNIT_STR_FIELDS, ""),
@@ -478,10 +478,23 @@ def _now() -> str:
     return datetime.datetime.now(datetime.UTC).isoformat(timespec="seconds")
 
 
+def refusal(block: RegionBlock) -> str | None:
+    """Why `block` may never be saved as a prefab, whatever its name, or None."""
+    if block.mapped:
+        return (
+            "it was copied from an Age of Empires file shown with Return of Rome data, whose objects "
+            "are matched by a table, not stored by either game"
+        )
+    return None
+
+
 def save_block(block: RegionBlock, name: str, *, replace_path: Path | None = None, folder: Path | None = None) -> Path:
     """Saves `block` as a new prefab, or over `replace_path` (the file the
     name is taken by, after the user agreed). Raises PrefabNameTaken for a
     taken name without it, and PrefabRefused for anything else refused."""
+    reason = refusal(block)
+    if reason is not None:
+        raise PrefabRefused(reason)
     name = _checked_name(name)
     folder = prefab_dir() if folder is None else folder
     _guard(folder)

@@ -23,6 +23,12 @@ Then per style, medians of `--runs`:
 - **elev step**: the trigger rebuild alone after a real one-tile elevation
   stroke on a union rect's border, undone between calls (Stepped and Sloped);
 - **paint**: `MapView.render()` of the 900x700 window into a QImage, union held.
+  It has no warm-up call, so on a checkout that reuses a bucket's RingSet
+  (TASK-649) its first sample paints a reused set and elsewhere a fresh one;
+  the median absorbs that one sample.
+
+**refresh** times the reuse on purpose; **refresh cold** clears the ring memo,
+so its geometries and sets are new anyway.
 
 Refresh rows also show refresh minus derive, and its x4 cost in brackets.
 
@@ -38,11 +44,15 @@ outline, the other overlay items hidden):
   without the scroll range, `!hit` if a paint reused the memo anyway);
 - **level**: rings, the first full repaint at each zoom in ascending order
   after a refresh painted once at the smallest zoom, so each zoom builds
-  whatever level it needs first;
+  whatever level it needs first. The refresh drops the view's stored ring
+  sets first (`_trigger_ring_sets`, TASK-649; a no-op on a checkout without
+  them), so both sides time a new set;
 - **lod px**: pixels of a whole-overlay grab that differ from the same grab
   with each ring item swapped for a plain QGraphicsPathItem of its path;
 - **cold** rows at x1 and x16: the first full repaint after
-  `_refresh_trigger_overlay()`, rings and the whole overlay.
+  `_refresh_trigger_overlay()`, rings and the whole overlay, stored ring sets
+  dropped as for **level**; on a checkout that has them, **reused** rows keep
+  them, which is what a unit edit with the union held paints.
 Every timing line names the load average; the header names the Qt platform.
 Read medians, and compare two checkouts on one machine at one time.
 
@@ -112,7 +122,11 @@ def _paint_section(window, selection, styles, zooms, runs) -> None:
         for item in view.trigger_overlay_items():
             item.setVisible(str(item.data(0)).startswith(RING_ROLES))
 
-    def refresh():
+    reuse = hasattr(view, "_trigger_ring_sets")
+
+    def refresh(fresh=False):
+        if fresh and reuse:
+            view._trigger_ring_sets.clear()
         window._trigger_overlay_ref = (tuple(selection), frozenset())
         window._refresh_trigger_overlay()
 
@@ -220,7 +234,7 @@ def _paint_section(window, selection, styles, zooms, runs) -> None:
         firsts: dict[float, list[float]] = {f: [] for f in zooms[1:]}
         for _ in range(runs):
             set_zoom(zooms[0])
-            refresh()
+            refresh(fresh=True)
             rings_only()
             repaint()
             for factor in zooms[1:]:
@@ -233,17 +247,20 @@ def _paint_section(window, selection, styles, zooms, runs) -> None:
         print(f"{label:8s} level rings  {cells} | loadavg {_loadavg()}")
         for factor in (1, 16):
             set_zoom(factor)
-            for name, hide in (("rings", True), ("overlay", False)):
+            rows = [("rings", True, True), ("overlay", False, True)]
+            if reuse:
+                rows += [("rings reused", True, False), ("overlay reused", False, False)]
+            for name, hide, fresh in rows:
                 times = []
                 for _ in range(runs):
-                    refresh()
+                    refresh(fresh)
                     if hide:
                         rings_only()
                     t0 = time.perf_counter()
                     repaint()
                     times.append((time.perf_counter() - t0) * 1000)
                     QApplication.processEvents()
-                print(f"{label:8s} cold x{factor:<3g} {name:8s} {statistics.median(times):6.1f} ms | loadavg {_loadavg()}")
+                print(f"{label:8s} cold x{factor:<3g} {name:14s} {statistics.median(times):6.1f} ms | loadavg {_loadavg()}")
         window._trigger_overlay_ref = None
         window._refresh_trigger_overlay()
         QApplication.processEvents()

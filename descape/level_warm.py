@@ -15,8 +15,7 @@ mutated in place, so a throwaway cache instance would not have been enough.
 
 Slicing the same walk across event-loop turns instead gives a BOUNDED
 worst-case stall (BUDGET_MS at idle, INPUT_BUDGET_MS while the canvas is
-taking input, each overrun by at most one step: one unit's resolve or one
-assembly slice, see BUDGET_MS),
+taking input, each overrun by at most one step, listed at BUDGET_MS),
 needs none of that machinery, and is race-free by construction: a tick only
 ever resumes between event-loop iterations, and every mutating path cancels
 the warm before it mutates, so a warm slice and a mutation cannot interleave.
@@ -48,16 +47,25 @@ from descape import debug_log, gc_hold, perf_trace
 # warm-tick plan a level's assembly is sliced too (render_paint.ASSEMBLY_SLICE),
 # its install only commits, and a job's unsliced first step (walk setup,
 # UnitPack(), a flush) only starts a tick, so the step past the budget is one
-# unit's resolve, an assembly slice or a native prime atom (TASK-031.85, under
-# 3 ms at its 96 px cap). A resolve is a cold .sld decode at the
-# coarse levels, and at the fine ones an editor marker's first build or a
-# many-piece composite: old-allies' level 1 warm peaked at 10.8-11.0ms steps
+# unit's resolve, an assembly slice, a pack slice (INPUT_PACK_TILES below) or a
+# native prime atom (TASK-031.85, under 3 ms at its 96 px cap). A resolve is a
+# cold .sld decode at the coarse levels, and at the fine ones an editor
+# marker's first build or a many-piece composite: old-allies' level 1 warm
+# peaked at 10.8-11.0ms steps
 # (a 1x3 blocker's marker), 17-19ms ticks (2026-10-07, after the separable
 # outline; Perf Trace's `max step` names the unit).
 BUDGET_MS = 12
 INPUT_BUDGET_MS = 3
+# A pack slice is one ensure() the budget can't cut, so while input is live
+# the warmer hands pack_warm_job() this size instead of PACK_WARM_TILES
+# (TASK-031.98: 1024-tile slices ran 3-12 ms at load). 64 measured about
+# 0.5 ms at p90 under load, leaving room for a slice's fixed cost.
+INPUT_PACK_TILES = 64
 # 150 ms covers a 30 ms bench roll and a human roll's 50-100 ms detents.
 INPUT_QUIET_MS = 150
+
+# The zoom bench can also drive older checkouts that emit no drop events.
+DROP_TRACE_VERSION = 1
 
 # The tick's clock, a module attribute so tests can drive it deterministically.
 _now = time.perf_counter
@@ -262,6 +270,7 @@ class LevelWarmer(_IdleTimerDriver):
         self._job_prev = None
         # The current job has not stepped yet: its first step is unsliced setup.
         self._job_fresh = False
+        self._job_spent_ms = 0.0
         # The budget the last tick ran under (tick_budget_ms()), for Perf Trace.
         self._tick_budget_ms: float = BUDGET_MS
         # run_to_completion() is draining: full budget, no input stamp read.
@@ -272,7 +281,7 @@ class LevelWarmer(_IdleTimerDriver):
         return self._job is not None or bool(self._queue)
 
     def start(
-        self, cache, mips, *, pack_only=(), on_job_done=None, on_drained=None, requeue_prime=True
+        self, cache, mips, *, pack_only=(), pack_skip=(), on_job_done=None, on_drained=None, requeue_prime=True
     ) -> set[int]:
         """Queues `mips` on `cache`, replacing any warm already in flight.
 
@@ -283,7 +292,10 @@ class LevelWarmer(_IdleTimerDriver):
         priming (an unprimed resident level's, TASK-031.82 D6), queued last.
         `requeue_prime` False primes a `mips` entry only behind its level
         job: the viewer's pending level, whose load warm a resident
-        placeholder level must not wait behind a prime for.
+        placeholder level must not wait behind a prime for. A `pack_skip`
+        entry of `mips` gets no pack derive (TASK-031.91 A1): the pending
+        level's load warm then waits on its level job and prime only, and its
+        chunks derive their own tiles until refine's pack_only re-arm.
 
         A job with nothing worth doing is not queued at all -- the cache's
         own level_warm_job()/pack_warm_job()/native_prime_job() decide that (units off, top-down
@@ -317,7 +329,8 @@ class LevelWarmer(_IdleTimerDriver):
             chain = [
                 job for job in (
                     level_job,
-                    cache.pack_warm_job(mip, after_level_warm=ahead),
+                    None if mip in pack_skip
+                    else cache.pack_warm_job(mip, after_level_warm=ahead, slice_tiles=self._pack_slice),
                     cache.native_prime_job(mip, after_level_warm=ahead) if ahead or requeue_prime else None,
                 ) if job is not None
             ]
@@ -327,7 +340,7 @@ class LevelWarmer(_IdleTimerDriver):
             if mip in mips:
                 continue
             # Last, so the neighbours' level jobs that placeholder time-to-sharp waits on go first.
-            for job in (cache.pack_warm_job(mip), cache.native_prime_job(mip)):
+            for job in (cache.pack_warm_job(mip, slice_tiles=self._pack_slice), cache.native_prime_job(mip)):
                 if job is not None:
                     jobs.append((mip, job, False))
         if not jobs:
@@ -350,6 +363,9 @@ class LevelWarmer(_IdleTimerDriver):
         StopIteration, so there is no partial value to observe). Drops
         on_job_done too -- a cancelled job's mip never finishes, so the
         callback must never fire for it."""
+        if self._job is not None and not self._job_fresh:
+            # Discarded work is diagnostic, not a build on the cancelling frame.
+            perf_trace.level_event(f"drop-{self._job.kind}", self._job_mip, 0.0, split={"spent": self._job_spent_ms})
         self._job = None
         self._job_mip = None
         self._job_notify = False
@@ -404,6 +420,13 @@ class LevelWarmer(_IdleTimerDriver):
             self._tick_split = None
             self._tick_max = None
 
+    def _pack_slice(self) -> int:
+        """A pack walk's next slice size: INPUT_PACK_TILES while input is live
+        (not draining), else PACK_WARM_TILES."""
+        from descape.render_cache_common import PACK_WARM_TILES
+
+        return INPUT_PACK_TILES if input_live() and not self._draining else PACK_WARM_TILES
+
     def run_to_completion(self) -> None:
         self._draining = True
         try:
@@ -421,11 +444,7 @@ class LevelWarmer(_IdleTimerDriver):
         while True:
             job = self._job
             try:
-                if self._tick_split is None:
-                    self._job_fresh = False
-                    next(job.gen)
-                else:
-                    self._timed_next(job)
+                self._timed_next(job)
             except StopIteration as done:
                 # MUST be caught before the blanket handler below --
                 # StopIteration is an Exception subclass, so the other order
@@ -467,19 +486,19 @@ class LevelWarmer(_IdleTimerDriver):
         tick's longest step is kept with the unit the job yielded BEFORE it:
         the walk yields at the top of its per-unit body, so a step's cost is
         resolving the previous step's unit."""
-        label = f"{job.kind} {self._job_mip}"
-        if self._job_fresh:
-            self._job_fresh = False
-            label += " setup"
+        fresh, self._job_fresh = self._job_fresh, False
         t0 = _now()
         value = None
         try:
             value = next(job.gen)
         finally:
             ms = (_now() - t0) * 1000
-            self._split_add(label, ms)
-            if self._tick_max is not None and ms > self._tick_max[0]:
-                self._tick_max = (ms, label, self._job_prev)
+            self._job_spent_ms += ms
+            if self._tick_split is not None:
+                label = f"{job.kind} {self._job_mip}" + (" setup" if fresh else "")
+                self._split_add(label, ms)
+                if ms > self._tick_max[0]:
+                    self._tick_max = (ms, label, self._job_prev)
             self._job_prev = value
 
     def _split_add(self, label: str, ms: float) -> None:
@@ -498,11 +517,13 @@ class LevelWarmer(_IdleTimerDriver):
         self._job_mip, self._job, self._job_notify = self._queue.pop(0)
         self._job_fresh = True
         self._job_prev = None
+        self._job_spent_ms = 0.0
         return True
 
     def _install(self, job, payload) -> None:
         try:
-            with perf_trace.level("install", self._job_mip) as ev:
+            # Tagged by job kind (TASK-031.91 A0): `install-walk`, `install-pack`, `install-native`...
+            with perf_trace.level(f"install-{job.kind}", self._job_mip) as ev:
                 job.install(payload)
             if ev is not None and self._tick_installs is not None:
                 self._tick_installs.append(ev.ms)

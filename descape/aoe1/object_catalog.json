@@ -26,7 +26,7 @@
       ],
       "code": "Academy",
       "combat_level": 2,
-      "hero_mode": null,
+      "hero_mode": 0,
       "hidden": false,
       "icon": 0,
       "interface_kind": 2,
@@ -48,7 +48,7 @@
       ],
       "code": "Alligator",
       "combat_level": 1,
-      "hero_mode": null,
+      "hero_mode": 0,
       "hidden": false,
       "icon": 41,
       "resources": {
@@ -65,7 +65,7 @@
         2.0
       ],
       "code": "Artifact_Discovery1",
-      "hero_mode": null,
+      "hero_mode": 0,
       "hidden": false,
       "icon": 45,
       "restriction": 4,
@@ -93,7 +93,7 @@
       ],
       "code": "Stable",
       "combat_level": 2,
-      "hero_mode": null,
+      "hero_mode": 0,
       "hidden": false,
       "icon": 25,
       "interface_kind": 2,
@@ -132,7 +132,7 @@
       ],
       "code": "Storage_Pit1",
       "combat_level": 2,
-      "hero_mode": null,
+      "hero_mode": 0,
       "hidden": false,
       "icon": 28,
       "interface_kind": 2,
@@ -171,7 +171,7 @@
       ],
       "code": "Temple1",
       "combat_level": 2,
-      "hero_mode": null,
+      "hero_mode": 0,
       "hidden": false,
       "icon": 31,
       "interface_kind": 2,
@@ -193,7 +193,7 @@
       ],
       "code": "Storage_Pit2",
       "combat_level": 2,
-      "hero_mode": null,
+      "hero_mode": 0,
       "hidden": true,
       "icon": 29,
       "interface_kind": 2,
@@ -228,7 +228,7 @@
         0.5
       ],
       "code": "Artifact_War_Chest",
-      "hero_mode": null,
+      "hero_mode": 0,
       "hidden": false,
       "icon": 42,
       "restriction": 7,
@@ -243,7 +243,7 @@
       ],
       "code": "Town_Center1",
       "combat_level": 2,
-      "hero_mode": null,
+      "hero_mode": 0,
       "hidden": false,
       "icon": 33,
       "interface_kind": 2,
@@ -276,7 +276,7 @@
       ],
       "code": "Soldier-Balista",
       "combat_level": 4,
-      "hero_mode": null,
+      "hero_mode": 0,
       "hidden": false,
       "icon": 9,
       "restriction": 7,
@@ -298,7 +298,7 @@
       ],
       "code": "Trade_Wkshop",
       "combat_level": 2,
-      "hero_mode": null,
+      "hero_mode": 0,
       "hidden": true,
       "icon": 41,
       "interface_kind": 2,
@@ -382,7 +382,7 @@
       ],
       "code": "Market2",
       "combat_level": 2,
-      "hero_mode": null,
+      "hero_mode": 0,
       "hidden": true,
       "icon": 22,
       "interface_kind": 2,
@@ -404,7 +404,7 @@
       ],
       "code": "Wall_Med",
       "combat_level": 2,
-      "hero_mode": null,
+      "hero_mode": 0,
       "hidden": false,
       "icon": 45,
       "interface_kind": 2,
@@ -418,6 +418,36 @@
       ],
       "type": 80
     },
+    "118": {
+      "class": 4,
+      "clearance": [
+        0.3,
+        0.3
+      ],
+      "code": "Builder",
+      "combat_level": 3,
+      "hero_mode": 0,
+      "hidden": true,
+      "icon": 0,
+      "restriction": 7,
+      "string_id": 5023,
+      "type": 70
+    },
+    "119": {
+      "class": 4,
+      "clearance": [
+        0.5,
+        0.5
+      ],
+      "code": "Fisherman",
+      "combat_level": 3,
+      "hero_mode": 0,
+      "hidden": true,
+      "icon": 0,
+      "restriction": 7,
+      "string_id": 5098,
+      "type": 70
+    },
     "12": {
       "class": 3,
       "clearance": [
@@ -426,7 +456,7 @@
       ],
       "code": "Barracks1",
       "combat_level": 2,
-      "hero_mode": null,
+      "hero_mode": 0,
       "hidden": false,
       "icon": 3,
       "interface_kind": 2,
@@ -439,6 +469,21 @@
         ]
       ],
       "type": 80
+    },
+    "120": {
+      "class": 4,
+      "clearance": [
+        0.3,
+        0.3
+      ],
+      "code": "Forager",
+      "combat_level": 3,
+      "hero_mode": 0,
+      "hidden": true,
+      "icon": 0,
+      "restriction": 7,
+      "string_id": 5102,
+      "type": 70
     },
     "121": {
       "class": 15,
@@ -456,6 +501,51 @@
       "restriction": 4,
       "string_id": 5303,
       "type": 90
+    },
+    "122": {
+      "class": 4,
+      "clearance": [
+        0.2,
+        0.2
+      ],
+      "code": "Hunter",
+      "combat_level": 3,
+      "hero_mode": 0,
+      "hidden": true,
+      "icon": 0,
+      "restriction": 7,
+      "string_id": 5121,
+      "type": 70
+    },
+    "123": {
+      "class": 4,
+      "clearance": [
+        0.5,
+        0.5
+      ],
+      "code": "Lumberjack",
+      "combat_level": 3,
+      "hero_mode": 0,
+      "hidden": true,
+      "icon": 0,
+      "restriction": 7,
+      "string_id": 5130,
+      "type": 70
+    },
+    "124": {
+      "class": 4,
+      "clearance": [
+        0.3,
+        0.3
+      ],
+      "code": "Miner-Stone",
+      "combat_level": 3,
+      "hero_mode": 0,
+      "hidden": true,
+      "icon": 0,
+      "restriction": 7,
+      "string_id": 5141,
+      "type": 70
     },
     "125": {
       "civs": [
@@ -482,7 +572,7 @@
       ],
       "code": "Priest",
       "combat_level": 4,
-      "hero_mode": null,
+      "hero_mode": 0,
       "hidden": false,
       "icon": 1,
       "restriction": 7,
@@ -503,7 +593,7 @@
       ],
       "code": "Lion",
       "combat_level": 1,
-      "hero_mode": null,
+      "hero_mode": 0,
       "hidden": false,
       "icon": 40,
       "resources": {
@@ -511,6 +601,21 @@
       },
       "restriction": 1,
       "string_id": 5127,
+      "type": 70
+    },
+    "127": {
+      "class": 4,
+      "clearance": [
+        0.3,
+        0.3
+      ],
+      "code": "Explorer",
+      "combat_level": 3,
+      "hero_mode": 0,
+      "hidden": true,
+      "icon": 0,
+      "restriction": 7,
+      "string_id": 5087,
       "type": 70
     },
     "129": {
@@ -538,7 +643,7 @@
       ],
       "code": "Boat-Fishing1",
       "combat_level": 3,
-      "hero_mode": null,
+      "hero_mode": 0,
       "hidden": false,
       "icon": 18,
       "restriction": 3,
@@ -587,7 +692,7 @@
       ],
       "code": "Barracks2",
       "combat_level": 2,
-      "hero_mode": null,
+      "hero_mode": 0,
       "hidden": true,
       "icon": 4,
       "interface_kind": 2,
@@ -609,7 +714,7 @@
       ],
       "code": "Dock_2",
       "combat_level": 2,
-      "hero_mode": null,
+      "hero_mode": 0,
       "hidden": true,
       "icon": 7,
       "interface_kind": 2,
@@ -753,7 +858,7 @@
       ],
       "code": "Boat-Fishing2",
       "combat_level": 3,
-      "hero_mode": null,
+      "hero_mode": 0,
       "hidden": true,
       "icon": 20,
       "restriction": 3,
@@ -944,7 +1049,7 @@
       ],
       "code": "Boat-Trade1",
       "combat_level": 3,
-      "hero_mode": null,
+      "hero_mode": 0,
       "hidden": false,
       "icon": 19,
       "restriction": 3,
@@ -1033,7 +1138,7 @@
       ],
       "code": "House1",
       "combat_level": 2,
-      "hero_mode": null,
+      "hero_mode": 0,
       "hidden": true,
       "icon": 16,
       "interface_kind": 2,
@@ -1069,7 +1174,7 @@
       ],
       "code": "Wall_Large",
       "combat_level": 2,
-      "hero_mode": null,
+      "hero_mode": 0,
       "hidden": false,
       "icon": 48,
       "interface_kind": 2,
@@ -1083,6 +1188,21 @@
       ],
       "type": 80
     },
+    "156": {
+      "class": 4,
+      "clearance": [
+        0.3,
+        0.3
+      ],
+      "code": "Repair_Man",
+      "combat_level": 3,
+      "hero_mode": 0,
+      "hidden": true,
+      "icon": 0,
+      "restriction": 7,
+      "string_id": 5155,
+      "type": 70
+    },
     "157": {
       "class": 9,
       "clearance": [
@@ -1090,7 +1210,7 @@
         0.5
       ],
       "code": "Horse",
-      "hero_mode": null,
+      "hero_mode": 0,
       "hidden": true,
       "icon": 32,
       "restriction": 1,
@@ -1104,7 +1224,7 @@
         1.5
       ],
       "code": "Artifact_Ruins1_Gaia",
-      "hero_mode": null,
+      "hero_mode": 0,
       "hidden": false,
       "icon": 43,
       "restriction": 4,
@@ -1118,7 +1238,7 @@
         0.35
       ],
       "code": "Artifact1_Gaia",
-      "hero_mode": null,
+      "hero_mode": 0,
       "hidden": false,
       "icon": 42,
       "restriction": 7,
@@ -1137,7 +1257,7 @@
       ],
       "code": "Boat-Trade2",
       "combat_level": 3,
-      "hero_mode": null,
+      "hero_mode": 0,
       "hidden": false,
       "icon": 23,
       "restriction": 3,
@@ -1187,7 +1307,7 @@
         1.5
       ],
       "code": "Artifact_Ruins2_Gaia",
-      "hero_mode": null,
+      "hero_mode": 0,
       "hidden": true,
       "icon": 44,
       "restriction": 4,
@@ -1286,7 +1406,7 @@
       ],
       "code": "Boat-Transport1",
       "combat_level": 3,
-      "hero_mode": null,
+      "hero_mode": 0,
       "hidden": false,
       "icon": 21,
       "restriction": 3,
@@ -1458,7 +1578,7 @@
       ],
       "code": "Boat-Transport2",
       "combat_level": 3,
-      "hero_mode": null,
+      "hero_mode": 0,
       "hidden": false,
       "icon": 25,
       "restriction": 3,
@@ -1625,7 +1745,7 @@
       ],
       "code": "Boat-War1",
       "combat_level": 4,
-      "hero_mode": null,
+      "hero_mode": 0,
       "hidden": false,
       "icon": 22,
       "restriction": 3,
@@ -1776,7 +1896,7 @@
       ],
       "code": "Sentry_Tower",
       "combat_level": 4,
-      "hero_mode": null,
+      "hero_mode": 0,
       "hidden": false,
       "icon": 14,
       "interface_kind": 2,
@@ -1798,7 +1918,7 @@
       ],
       "code": "Boat-War2",
       "combat_level": 4,
-      "hero_mode": null,
+      "hero_mode": 0,
       "hidden": false,
       "icon": 24,
       "restriction": 3,
@@ -1929,7 +2049,7 @@
       ],
       "code": "Boat-War3",
       "combat_level": 4,
-      "hero_mode": null,
+      "hero_mode": 0,
       "hidden": false,
       "icon": 26,
       "restriction": 3,
@@ -2155,6 +2275,65 @@
       "string_id": 5308,
       "type": 90
     },
+    "227": {
+      "civs": [],
+      "class": 25,
+      "clearance": [
+        0.25,
+        0.25
+      ],
+      "code": "Hero_Jason",
+      "combat_level": 4,
+      "hero_mode": 0,
+      "hidden": false,
+      "icon": 4,
+      "restriction": 7,
+      "string_id": 5309,
+      "train": [
+        [
+          12,
+          1
+        ]
+      ],
+      "type": 70
+    },
+    "228": {
+      "civs": [],
+      "class": 18,
+      "clearance": [
+        0.3,
+        0.3
+      ],
+      "code": "Hero_Blind_Lame_Priest",
+      "combat_level": 4,
+      "hero_mode": 0,
+      "hidden": false,
+      "icon": 1,
+      "restriction": 7,
+      "string_id": 5310,
+      "train": [
+        [
+          104,
+          1
+        ]
+      ],
+      "type": 70
+    },
+    "229": {
+      "class": 6,
+      "clearance": [
+        0.4,
+        0.4
+      ],
+      "code": "Hero_Demon",
+      "combat_level": 4,
+      "hero_mode": 0,
+      "hidden": false,
+      "icon": 13,
+      "restriction": 7,
+      "string_id": 5311,
+      "type": 70
+    },
     "23": {
       "class": 11,
       "clearance": [
@@ -2169,6 +2348,93 @@
       "string_id": 5157,
       "type": 10
     },
+    "230": {
+      "civs": [],
+      "class": 4,
+      "clearance": [
+        0.3,
+        0.3
+      ],
+      "code": "Hero_Hersifon",
+      "combat_level": 4,
+      "hero_mode": 0,
+      "hidden": false,
+      "icon": 0,
+      "restriction": 7,
+      "string_id": 5314,
+      "train": [
+        [
+          109,
+          1
+        ]
+      ],
+      "type": 70
+    },
+    "231": {
+      "civs": [],
+      "class": 4,
+      "clearance": [
+        0.3,
+        0.3
+      ],
+      "code": "Hero_Corlis",
+      "combat_level": 4,
+      "hero_mode": 0,
+      "hidden": false,
+      "icon": 0,
+      "restriction": 7,
+      "string_id": 5313,
+      "train": [
+        [
+          109,
+          1
+        ]
+      ],
+      "type": 70
+    },
+    "233": {
+      "civs": [],
+      "class": 12,
+      "clearance": [
+        0.4,
+        0.4
+      ],
+      "code": "Hero-Hector",
+      "combat_level": 4,
+      "hero_mode": 0,
+      "hidden": false,
+      "icon": 13,
+      "restriction": 7,
+      "string_id": 5315,
+      "train": [
+        [
+          101,
+          1
+        ]
+      ],
+      "type": 70
+    },
+    "234": {
+      "civs": [],
+      "class": 0,
+      "clearance": [
+        0.35,
+        0.35
+      ],
+      "code": "Hero_Spy",
+      "combat_level": 4,
+      "hero_mode": 0,
+      "hidden": true,
+      "icon": 8,
+      "string_id": 5316,
+      "train": [
+        [
+          87,
+          2
+        ]
+      ],
+      "type": 70
+    },
     "235": {
       "civs": [],
       "class": 13,
@@ -2178,7 +2444,7 @@
       ],
       "code": "Hero_Catapult",
       "combat_level": 4,
-      "hero_mode": null,
+      "hero_mode": 0,
       "hidden": true,
       "icon": 51,
       "restriction": 7,
@@ -2200,7 +2466,7 @@
       ],
       "code": "Hero_Tower",
       "combat_level": 4,
-      "hero_mode": null,
+      "hero_mode": 0,
       "hidden": true,
       "icon": 49,
       "interface_kind": 2,
@@ -2223,7 +2489,7 @@
       ],
       "code": "Hero_Horse_Archer",
       "combat_level": 4,
-      "hero_mode": null,
+      "hero_mode": 0,
       "hidden": true,
       "icon": 29,
       "restriction": 7,
@@ -2249,6 +2515,28 @@
       "string_id": 5166,
       "type": 20
     },
+    "239": {
+      "civs": [],
+      "class": 6,
+      "clearance": [
+        0.4,
+        0.4
+      ],
+      "code": "Hero12",
+      "combat_level": 4,
+      "hero_mode": 0,
+      "hidden": true,
+      "icon": 13,
+      "restriction": 7,
+      "string_id": 5320,
+      "train": [
+        [
+          101,
+          1
+        ]
+      ],
+      "type": 70
+    },
     "24": {
       "class": 11,
       "clearance": [
@@ -2262,6 +2550,50 @@
       "restriction": 7,
       "string_id": 5158,
       "type": 10
+    },
+    "240": {
+      "civs": [],
+      "class": 6,
+      "clearance": [
+        0.4,
+        0.4
+      ],
+      "code": "Hero_Mercenary01",
+      "combat_level": 4,
+      "hero_mode": 0,
+      "hidden": false,
+      "icon": 13,
+      "restriction": 7,
+      "string_id": 5323,
+      "train": [
+        [
+          101,
+          1
+        ]
+      ],
+      "type": 70
+    },
+    "241": {
+      "civs": [],
+      "class": 1,
+      "clearance": [
+        0.4,
+        0.4
+      ],
+      "code": "Hero_Traitor_01",
+      "combat_level": 4,
+      "hero_mode": 0,
+      "hidden": true,
+      "icon": 13,
+      "restriction": 7,
+      "string_id": 0,
+      "train": [
+        [
+          101,
+          1
+        ]
+      ],
+      "type": 70
     },
     "242": {
       "class": 11,
@@ -2299,6 +2631,28 @@
       "string_id": 5088,
       "type": 30
     },
+    "245": {
+      "civs": [],
+      "class": 18,
+      "clearance": [
+        0.3,
+        0.3
+      ],
+      "code": "Hero-Mor_Havoc",
+      "combat_level": 4,
+      "hero_mode": 0,
+      "hidden": false,
+      "icon": 1,
+      "restriction": 7,
+      "string_id": 5312,
+      "train": [
+        [
+          104,
+          1
+        ]
+      ],
+      "type": 70
+    },
     "246": {
       "class": 11,
       "clearance": [
@@ -2329,7 +2683,7 @@
       ],
       "code": "Soldier_Nuker",
       "combat_level": 4,
-      "hero_mode": null,
+      "hero_mode": 0,
       "hidden": true,
       "icon": -1,
       "restriction": 7,
@@ -2364,7 +2718,7 @@
       ],
       "code": "Soldier-El_Archer",
       "combat_level": 4,
-      "hero_mode": null,
+      "hero_mode": 0,
       "hidden": false,
       "icon": 47,
       "restriction": 7,
@@ -2395,7 +2749,7 @@
       ],
       "code": "Boat-War4",
       "combat_level": 4,
-      "hero_mode": null,
+      "hero_mode": 0,
       "hidden": false,
       "icon": 30,
       "restriction": 3,
@@ -2406,6 +2760,21 @@
           5
         ]
       ],
+      "type": 70
+    },
+    "251": {
+      "class": 4,
+      "clearance": [
+        0.3,
+        0.3
+      ],
+      "code": "Miner-Gold",
+      "combat_level": 3,
+      "hero_mode": 0,
+      "hidden": true,
+      "icon": 0,
+      "restriction": 7,
+      "string_id": 5140,
       "type": 70
     },
     "252": {
@@ -2498,6 +2867,21 @@
       "icon": -1,
       "string_id": 5062,
       "type": 30
+    },
+    "259": {
+      "class": 4,
+      "clearance": [
+        0.3,
+        0.3
+      ],
+      "code": "Farmer",
+      "combat_level": 3,
+      "hero_mode": 0,
+      "hidden": true,
+      "icon": 0,
+      "restriction": 7,
+      "string_id": 5089,
+      "type": 70
     },
     "26": {
       "class": 14,
@@ -2732,7 +3116,7 @@
       ],
       "code": "Soldier_Laser",
       "combat_level": 4,
-      "hero_mode": null,
+      "hero_mode": 0,
       "hidden": true,
       "icon": -1,
       "restriction": 7,
@@ -2760,7 +3144,7 @@
       ],
       "code": "Wonder",
       "combat_level": 2,
-      "hero_mode": null,
+      "hero_mode": 0,
       "hidden": false,
       "icon": 27,
       "interface_kind": 2,
@@ -2791,7 +3175,7 @@
       ],
       "code": "Boat-War5",
       "combat_level": 4,
-      "hero_mode": null,
+      "hero_mode": 0,
       "hidden": false,
       "icon": 52,
       "restriction": 3,
@@ -2825,7 +3209,7 @@
       ],
       "code": "Guard_Tower2",
       "combat_level": 4,
-      "hero_mode": null,
+      "hero_mode": 0,
       "hidden": false,
       "icon": 49,
       "interface_kind": 2,
@@ -2856,7 +3240,7 @@
       ],
       "code": "Soldier-Balista2",
       "combat_level": 4,
-      "hero_mode": null,
+      "hero_mode": 0,
       "hidden": false,
       "icon": 53,
       "restriction": 7,
@@ -2901,7 +3285,7 @@
       ],
       "code": "Soldier-Catapult3",
       "combat_level": 4,
-      "hero_mode": null,
+      "hero_mode": 0,
       "hidden": false,
       "icon": 51,
       "restriction": 7,
@@ -2931,7 +3315,7 @@
       ],
       "code": "Soldier-Cavalry4",
       "combat_level": 4,
-      "hero_mode": null,
+      "hero_mode": 0,
       "hidden": false,
       "icon": 48,
       "restriction": 7,
@@ -2960,7 +3344,7 @@
       ],
       "code": "Soldier-Inf6",
       "combat_level": 4,
-      "hero_mode": null,
+      "hero_mode": 0,
       "hidden": false,
       "icon": 49,
       "restriction": 7,
@@ -2989,7 +3373,7 @@
       ],
       "code": "Soldier-Cavalry3",
       "combat_level": 4,
-      "hero_mode": null,
+      "hero_mode": 0,
       "hidden": false,
       "icon": 54,
       "restriction": 7,
@@ -3035,7 +3419,7 @@
       ],
       "code": "Soldier-Phal3",
       "combat_level": 4,
-      "hero_mode": null,
+      "hero_mode": 0,
       "hidden": false,
       "icon": 50,
       "restriction": 7,
@@ -3057,7 +3441,7 @@
       ],
       "code": "Raft",
       "combat_level": 3,
-      "hero_mode": null,
+      "hero_mode": 0,
       "hidden": false,
       "icon": 21,
       "restriction": 3,
@@ -3078,7 +3462,7 @@
       ],
       "code": "Man2",
       "combat_level": 3,
-      "hero_mode": null,
+      "hero_mode": 0,
       "hidden": true,
       "icon": 0,
       "restriction": 7,
@@ -3139,7 +3523,7 @@
       ],
       "code": "Hero_Juggernaut",
       "combat_level": 4,
-      "hero_mode": null,
+      "hero_mode": 0,
       "hidden": false,
       "icon": 52,
       "string_id": 5079,
@@ -3160,7 +3544,7 @@
       ],
       "code": "Hero_Medusa",
       "combat_level": 4,
-      "hero_mode": null,
+      "hero_mode": 0,
       "hidden": false,
       "icon": 0,
       "restriction": 7,
@@ -3181,7 +3565,7 @@
       ],
       "code": "Soldier-Scout",
       "combat_level": 3,
-      "hero_mode": null,
+      "hero_mode": 0,
       "hidden": false,
       "icon": 31,
       "restriction": 7,
@@ -3220,6 +3604,20 @@
       "icon": -1,
       "string_id": 0,
       "type": 60
+    },
+    "301": {
+      "class": 3,
+      "clearance": [
+        0.5,
+        0.5
+      ],
+      "code": "Fence-Stone",
+      "hero_mode": 0,
+      "hidden": true,
+      "icon": -1,
+      "restriction": 4,
+      "string_id": 5090,
+      "type": 80
     },
     "302": {
       "class": 14,
@@ -3787,7 +4185,7 @@
       ],
       "code": "Space_Ship",
       "combat_level": 4,
-      "hero_mode": null,
+      "hero_mode": 0,
       "hidden": true,
       "icon": -1,
       "string_id": 0,
@@ -3814,7 +4212,7 @@
       ],
       "code": "Soldier-Camel",
       "combat_level": 3,
-      "hero_mode": null,
+      "hero_mode": 0,
       "hidden": false,
       "icon": 57,
       "restriction": 7,
@@ -3845,7 +4243,7 @@
       ],
       "code": "Soldier-Hvy_Chariot",
       "combat_level": 4,
-      "hero_mode": null,
+      "hero_mode": 0,
       "hidden": false,
       "icon": 59,
       "restriction": 7,
@@ -3955,7 +4353,7 @@
       ],
       "code": "Soldier-Armor_Elephant",
       "combat_level": 4,
-      "hero_mode": null,
+      "hero_mode": 0,
       "hidden": false,
       "icon": 58,
       "restriction": 7,
@@ -4005,7 +4403,7 @@
       ],
       "code": "Soldier-Slinger",
       "combat_level": 4,
-      "hero_mode": null,
+      "hero_mode": 0,
       "hidden": false,
       "icon": 56,
       "restriction": 7,
@@ -4054,7 +4452,7 @@
       ],
       "code": "Soldier-Catapult1",
       "combat_level": 4,
-      "hero_mode": null,
+      "hero_mode": 0,
       "hidden": false,
       "icon": 14,
       "restriction": 7,
@@ -4227,7 +4625,7 @@
       ],
       "code": "Soldier-Catapult2",
       "combat_level": 4,
-      "hero_mode": null,
+      "hero_mode": 0,
       "hidden": false,
       "icon": 15,
       "restriction": 7,
@@ -4257,7 +4655,7 @@
       ],
       "code": "Boat-War6",
       "combat_level": 4,
-      "hero_mode": null,
+      "hero_mode": 0,
       "hidden": false,
       "icon": 60,
       "restriction": 3,
@@ -4291,7 +4689,7 @@
       ],
       "code": "Alligator_King",
       "combat_level": 1,
-      "hero_mode": null,
+      "hero_mode": 0,
       "hidden": false,
       "icon": 41,
       "resources": {
@@ -4416,7 +4814,7 @@
       ],
       "code": "Soldier-Cavalry1",
       "combat_level": 4,
-      "hero_mode": null,
+      "hero_mode": 0,
       "hidden": false,
       "icon": 11,
       "restriction": 7,
@@ -4454,7 +4852,7 @@
       ],
       "code": "Winsett's_Z",
       "combat_level": 4,
-      "hero_mode": null,
+      "hero_mode": 0,
       "hidden": true,
       "icon": -1,
       "restriction": 7,
@@ -4496,7 +4894,7 @@
       ],
       "code": "Hero_Hannibal",
       "combat_level": 4,
-      "hero_mode": null,
+      "hero_mode": 0,
       "hidden": false,
       "icon": 12,
       "restriction": 7,
@@ -4518,7 +4916,7 @@
       ],
       "code": "Hero_Caesar",
       "combat_level": 4,
-      "hero_mode": null,
+      "hero_mode": 0,
       "hidden": false,
       "icon": 54,
       "restriction": 7,
@@ -4540,7 +4938,7 @@
       ],
       "code": "Hero_Cleopatra",
       "combat_level": 4,
-      "hero_mode": null,
+      "hero_mode": 0,
       "hidden": false,
       "icon": 52,
       "restriction": 3,
@@ -4562,7 +4960,7 @@
       ],
       "code": "Hero_Mark_Antony",
       "combat_level": 4,
-      "hero_mode": null,
+      "hero_mode": 0,
       "hidden": false,
       "icon": 4,
       "restriction": 7,
@@ -4584,7 +4982,7 @@
       ],
       "code": "Hero_Scipio",
       "combat_level": 4,
-      "hero_mode": null,
+      "hero_mode": 0,
       "hidden": false,
       "icon": 54,
       "restriction": 7,
@@ -4616,7 +5014,7 @@
       ],
       "code": "Soldier-Cavalry2",
       "combat_level": 4,
-      "hero_mode": null,
+      "hero_mode": 0,
       "hidden": false,
       "icon": 13,
       "restriction": 7,
@@ -4638,7 +5036,7 @@
       ],
       "code": "Hero_Zenobia's_Tower",
       "combat_level": 4,
-      "hero_mode": null,
+      "hero_mode": 0,
       "hidden": false,
       "icon": 49,
       "interface_kind": 2,
@@ -4652,6 +5050,43 @@
       ],
       "type": 80
     },
+    "381": {
+      "civs": [],
+      "class": 12,
+      "clearance": [
+        0.4,
+        0.4
+      ],
+      "code": "Hero_Vercingetorix",
+      "combat_level": 4,
+      "hero_mode": 0,
+      "hidden": false,
+      "icon": 13,
+      "restriction": 7,
+      "string_id": 5362,
+      "train": [
+        [
+          101,
+          1
+        ]
+      ],
+      "type": 70
+    },
+    "382": {
+      "class": 25,
+      "clearance": [
+        0.3,
+        0.3
+      ],
+      "code": "Hero_Archimedes",
+      "combat_level": 4,
+      "hero_mode": 0,
+      "hidden": false,
+      "icon": 1,
+      "restriction": 7,
+      "string_id": 5363,
+      "type": 70
+    },
     "383": {
       "civs": [],
       "class": 3,
@@ -4661,7 +5096,7 @@
       ],
       "code": "Mirror_Tower",
       "combat_level": 4,
-      "hero_mode": null,
+      "hero_mode": 0,
       "hidden": false,
       "icon": 49,
       "interface_kind": 2,
@@ -4683,7 +5118,7 @@
       ],
       "code": "Gazelle_King",
       "combat_level": 1,
-      "hero_mode": null,
+      "hero_mode": 0,
       "hidden": false,
       "icon": 37,
       "resources": {
@@ -4715,7 +5150,7 @@
       ],
       "code": "Soldier_Mech",
       "combat_level": 4,
-      "hero_mode": null,
+      "hero_mode": 0,
       "hidden": true,
       "icon": -1,
       "restriction": 7,
@@ -4783,7 +5218,7 @@
       ],
       "code": "Soldier-Cavalry3_Arch",
       "combat_level": 4,
-      "hero_mode": null,
+      "hero_mode": 0,
       "hidden": false,
       "icon": 29,
       "restriction": 7,
@@ -4869,7 +5304,7 @@
       ],
       "code": "Saint_Francis",
       "combat_level": 4,
-      "hero_mode": null,
+      "hero_mode": 0,
       "hidden": true,
       "icon": 1,
       "restriction": 7,
@@ -4913,7 +5348,7 @@
       ],
       "code": "Winsett's_Mom's_Z",
       "combat_level": 4,
-      "hero_mode": null,
+      "hero_mode": 0,
       "hidden": true,
       "icon": -1,
       "restriction": 7,
@@ -4928,7 +5363,7 @@
       ],
       "code": "Winsett's_baby",
       "combat_level": 4,
-      "hero_mode": null,
+      "hero_mode": 0,
       "hidden": true,
       "icon": -1,
       "restriction": 7,
@@ -4956,7 +5391,7 @@
       ],
       "code": "Soldier-Archer1",
       "combat_level": 4,
-      "hero_mode": null,
+      "hero_mode": 0,
       "hidden": false,
       "icon": 6,
       "restriction": 7,
@@ -4988,7 +5423,7 @@
       ],
       "code": "Soldier-Chariot1",
       "combat_level": 4,
-      "hero_mode": null,
+      "hero_mode": 0,
       "hidden": false,
       "icon": 10,
       "restriction": 7,
@@ -5019,7 +5454,7 @@
       ],
       "code": "Soldier-Chariot2",
       "combat_level": 4,
-      "hero_mode": null,
+      "hero_mode": 0,
       "hidden": false,
       "icon": 28,
       "restriction": 7,
@@ -5053,7 +5488,7 @@
       ],
       "code": "Dock_1",
       "combat_level": 2,
-      "hero_mode": null,
+      "hero_mode": 0,
       "hidden": false,
       "icon": 6,
       "interface_kind": 2,
@@ -5088,7 +5523,7 @@
       ],
       "code": "Soldier-Elephant",
       "combat_level": 4,
-      "hero_mode": null,
+      "hero_mode": 0,
       "hidden": false,
       "icon": 12,
       "restriction": 7,
@@ -5123,7 +5558,7 @@
       ],
       "code": "Elephant",
       "combat_level": 1,
-      "hero_mode": null,
+      "hero_mode": 0,
       "hidden": false,
       "icon": 33,
       "resources": {
@@ -5141,7 +5576,7 @@
       ],
       "code": "Siege_Workshop",
       "combat_level": 2,
-      "hero_mode": null,
+      "hero_mode": 0,
       "hidden": false,
       "icon": 9,
       "interface_kind": 2,
@@ -5177,7 +5612,7 @@
       ],
       "code": "Soldier-Archer2",
       "combat_level": 4,
-      "hero_mode": null,
+      "hero_mode": 0,
       "hidden": false,
       "icon": 7,
       "restriction": 7,
@@ -5198,7 +5633,7 @@
       ],
       "code": "Farm",
       "combat_level": 2,
-      "hero_mode": null,
+      "hero_mode": 0,
       "hidden": false,
       "icon": 10,
       "interface_kind": 2,
@@ -5213,6 +5648,20 @@
           8
         ]
       ],
+      "type": 80
+    },
+    "51": {
+      "class": 3,
+      "clearance": [
+        0.5,
+        0.5
+      ],
+      "code": "Fence-Wood",
+      "hero_mode": 0,
+      "hidden": true,
+      "icon": -1,
+      "restriction": 4,
+      "string_id": 5091,
       "type": 80
     },
     "52": {
@@ -5294,6 +5743,28 @@
       "string_id": 5291,
       "type": 90
     },
+    "58": {
+      "civs": [],
+      "class": 25,
+      "clearance": [
+        0.25,
+        0.25
+      ],
+      "code": "Hero-Perseus",
+      "combat_level": 4,
+      "hero_mode": 0,
+      "hidden": false,
+      "icon": 8,
+      "restriction": 7,
+      "string_id": 5124,
+      "train": [
+        [
+          87,
+          1
+        ]
+      ],
+      "type": 70
+    },
     "59": {
       "class": 7,
       "clearance": [
@@ -5330,7 +5801,7 @@
       ],
       "code": "Soldier-Archer3",
       "combat_level": 4,
-      "hero_mode": null,
+      "hero_mode": 0,
       "hidden": false,
       "icon": 8,
       "restriction": 7,
@@ -5341,6 +5812,21 @@
           2
         ]
       ],
+      "type": 70
+    },
+    "60": {
+      "class": 29,
+      "clearance": [
+        0.5,
+        0.5
+      ],
+      "code": "Lion_Trained",
+      "combat_level": 4,
+      "hero_mode": 0,
+      "hidden": false,
+      "icon": 40,
+      "restriction": 1,
+      "string_id": 5129,
       "type": 70
     },
     "61": {
@@ -5356,6 +5842,50 @@
       "string_id": 5163,
       "type": 20
     },
+    "62": {
+      "civs": [],
+      "class": 12,
+      "clearance": [
+        0.4,
+        0.4
+      ],
+      "code": "Hero-Alexander",
+      "combat_level": 4,
+      "hero_mode": 0,
+      "hidden": false,
+      "icon": 13,
+      "restriction": 7,
+      "string_id": 5122,
+      "train": [
+        [
+          101,
+          1
+        ]
+      ],
+      "type": 70
+    },
+    "63": {
+      "civs": [],
+      "class": 25,
+      "clearance": [
+        0.35,
+        0.35
+      ],
+      "code": "Hero-Xerxes",
+      "combat_level": 4,
+      "hero_mode": 0,
+      "hidden": false,
+      "icon": 4,
+      "restriction": 7,
+      "string_id": 5126,
+      "train": [
+        [
+          12,
+          1
+        ]
+      ],
+      "type": 70
+    },
     "65": {
       "class": 9,
       "clearance": [
@@ -5364,7 +5894,7 @@
       ],
       "code": "Gazelle",
       "combat_level": 1,
-      "hero_mode": null,
+      "hero_mode": 0,
       "hidden": false,
       "icon": 37,
       "resources": {
@@ -5399,7 +5929,7 @@
       ],
       "code": "Granary",
       "combat_level": 2,
-      "hero_mode": null,
+      "hero_mode": 0,
       "hidden": false,
       "icon": 11,
       "interface_kind": 2,
@@ -5436,7 +5966,7 @@
       ],
       "code": "Guard_Tower",
       "combat_level": 4,
-      "hero_mode": null,
+      "hero_mode": 0,
       "hidden": false,
       "icon": 13,
       "interface_kind": 2,
@@ -5458,7 +5988,7 @@
       ],
       "code": "House",
       "combat_level": 2,
-      "hero_mode": null,
+      "hero_mode": 0,
       "hidden": false,
       "icon": 15,
       "interface_kind": 2,
@@ -5480,7 +6010,7 @@
       ],
       "code": "Town_Center2",
       "combat_level": 2,
-      "hero_mode": null,
+      "hero_mode": 0,
       "hidden": true,
       "icon": 36,
       "interface_kind": 2,
@@ -5502,7 +6032,7 @@
       ],
       "code": "Wall_Small",
       "combat_level": 2,
-      "hero_mode": null,
+      "hero_mode": 0,
       "hidden": false,
       "icon": 42,
       "interface_kind": 2,
@@ -5524,7 +6054,7 @@
       ],
       "code": "Soldier-Inf1",
       "combat_level": 4,
-      "hero_mode": null,
+      "hero_mode": 0,
       "hidden": false,
       "icon": 2,
       "restriction": 7,
@@ -5545,7 +6075,7 @@
       ],
       "code": "Soldier-Inf2",
       "combat_level": 4,
-      "hero_mode": null,
+      "hero_mode": 0,
       "hidden": false,
       "icon": 3,
       "restriction": 7,
@@ -5566,7 +6096,7 @@
       ],
       "code": "Soldier-Inf3",
       "combat_level": 4,
-      "hero_mode": null,
+      "hero_mode": 0,
       "hidden": false,
       "icon": 4,
       "restriction": 7,
@@ -5602,7 +6132,7 @@
       ],
       "code": "Soldier-Inf4",
       "combat_level": 4,
-      "hero_mode": null,
+      "hero_mode": 0,
       "hidden": false,
       "icon": 5,
       "restriction": 7,
@@ -5634,7 +6164,7 @@
       ],
       "code": "Soldier-Inf5",
       "combat_level": 4,
-      "hero_mode": null,
+      "hero_mode": 0,
       "hidden": false,
       "icon": 27,
       "restriction": 7,
@@ -5642,6 +6172,28 @@
       "train": [
         [
           12,
+          2
+        ]
+      ],
+      "type": 70
+    },
+    "78": {
+      "civs": [],
+      "class": 25,
+      "clearance": [
+        0.48,
+        0.48
+      ],
+      "code": "Hero-Tiberius",
+      "combat_level": 4,
+      "hero_mode": 0,
+      "hidden": false,
+      "icon": 10,
+      "restriction": 7,
+      "string_id": 5125,
+      "train": [
+        [
+          101,
           2
         ]
       ],
@@ -5655,7 +6207,7 @@
       ],
       "code": "Watch_Tower",
       "combat_level": 4,
-      "hero_mode": null,
+      "hero_mode": 0,
       "hidden": false,
       "icon": 26,
       "interface_kind": 2,
@@ -5682,6 +6234,28 @@
       "string_id": 5161,
       "type": 30
     },
+    "81": {
+      "civs": [],
+      "class": 18,
+      "clearance": [
+        0.3,
+        0.3
+      ],
+      "code": "Hero-Amon_Ra",
+      "combat_level": 4,
+      "hero_mode": 0,
+      "hidden": false,
+      "icon": 1,
+      "restriction": 7,
+      "string_id": 5123,
+      "train": [
+        [
+          104,
+          1
+        ]
+      ],
+      "type": 70
+    },
     "82": {
       "class": 3,
       "clearance": [
@@ -5690,7 +6264,7 @@
       ],
       "code": "Government_Center",
       "combat_level": 2,
-      "hero_mode": null,
+      "hero_mode": 0,
       "hidden": false,
       "icon": 19,
       "interface_kind": 2,
@@ -5712,7 +6286,7 @@
       ],
       "code": "Man",
       "combat_level": 3,
-      "hero_mode": null,
+      "hero_mode": 0,
       "hidden": false,
       "icon": 0,
       "restriction": 7,
@@ -5733,7 +6307,7 @@
       ],
       "code": "Market1",
       "combat_level": 2,
-      "hero_mode": null,
+      "hero_mode": 0,
       "hidden": false,
       "icon": 21,
       "interface_kind": 2,
@@ -5768,7 +6342,7 @@
       ],
       "code": "Stable1",
       "combat_level": 2,
-      "hero_mode": null,
+      "hero_mode": 0,
       "hidden": true,
       "icon": 24,
       "interface_kind": 2,
@@ -5790,7 +6364,7 @@
       ],
       "code": "Range1",
       "combat_level": 2,
-      "hero_mode": null,
+      "hero_mode": 0,
       "hidden": false,
       "icon": 1,
       "interface_kind": 2,
@@ -5812,7 +6386,7 @@
       ],
       "code": "Lion_King",
       "combat_level": 1,
-      "hero_mode": null,
+      "hero_mode": 0,
       "hidden": false,
       "icon": 40,
       "resources": {
@@ -5843,7 +6417,7 @@
       ],
       "code": "Elephant_King",
       "combat_level": 1,
-      "hero_mode": null,
+      "hero_mode": 0,
       "hidden": false,
       "icon": 33,
       "resources": {
@@ -5878,7 +6452,7 @@
       ],
       "code": "Soldier-Phal1",
       "combat_level": 4,
-      "hero_mode": null,
+      "hero_mode": 0,
       "hidden": false,
       "icon": 16,
       "restriction": 7,
@@ -5911,7 +6485,7 @@
       ],
       "code": "Soldier-Phal2",
       "combat_level": 4,
-      "hero_mode": null,
+      "hero_mode": 0,
       "hidden": false,
       "icon": 17,
       "restriction": 7,
@@ -6072,6 +6646,86 @@
       "civ": null,
       "code": "Wood Working",
       "icon": 76,
+      "range": [
+        [
+          4,
+          4,
+          -1,
+          1
+        ],
+        [
+          4,
+          5,
+          -1,
+          1
+        ],
+        [
+          4,
+          6,
+          -1,
+          1
+        ],
+        [
+          4,
+          -1,
+          36,
+          1
+        ],
+        [
+          4,
+          -1,
+          23,
+          1
+        ],
+        [
+          4,
+          -1,
+          26,
+          1
+        ],
+        [
+          4,
+          79,
+          -1,
+          1
+        ],
+        [
+          4,
+          199,
+          -1,
+          1
+        ],
+        [
+          4,
+          69,
+          -1,
+          1
+        ],
+        [
+          4,
+          278,
+          -1,
+          1
+        ],
+        [
+          4,
+          19,
+          -1,
+          1
+        ],
+        [
+          4,
+          20,
+          -1,
+          1
+        ],
+        [
+          4,
+          21,
+          -1,
+          1
+        ]
+      ],
       "research": [
         [
           84,
@@ -6098,6 +6752,14 @@
       "civ": null,
       "code": "Stone Mining",
       "icon": 17,
+      "range": [
+        [
+          4,
+          347,
+          -1,
+          1
+        ]
+      ],
       "research": [
         [
           84,
@@ -6141,6 +6803,86 @@
       ],
       "code": "Craftmanship",
       "icon": 73,
+      "range": [
+        [
+          4,
+          4,
+          -1,
+          1
+        ],
+        [
+          4,
+          -1,
+          36,
+          1
+        ],
+        [
+          4,
+          -1,
+          23,
+          1
+        ],
+        [
+          4,
+          -1,
+          26,
+          1
+        ],
+        [
+          4,
+          5,
+          -1,
+          1
+        ],
+        [
+          4,
+          6,
+          -1,
+          1
+        ],
+        [
+          4,
+          199,
+          -1,
+          1
+        ],
+        [
+          4,
+          69,
+          -1,
+          1
+        ],
+        [
+          4,
+          79,
+          -1,
+          1
+        ],
+        [
+          4,
+          278,
+          -1,
+          1
+        ],
+        [
+          4,
+          19,
+          -1,
+          1
+        ],
+        [
+          4,
+          20,
+          -1,
+          1
+        ],
+        [
+          4,
+          21,
+          -1,
+          1
+        ]
+      ],
       "research": [
         [
           84,
@@ -6166,6 +6908,14 @@
       ],
       "code": "Siege Craft",
       "icon": 60,
+      "range": [
+        [
+          4,
+          347,
+          -1,
+          1
+        ]
+      ],
       "research": [
         [
           84,
@@ -6330,6 +7080,12 @@
         199
       ],
       "icon": 49,
+      "range_upgrades": [
+        [
+          79,
+          199
+        ]
+      ],
       "research": [
         [
           68,
@@ -6554,6 +7310,12 @@
         69
       ],
       "icon": 77,
+      "range_upgrades": [
+        [
+          79,
+          69
+        ]
+      ],
       "research": [
         [
           68,
@@ -6605,6 +7367,20 @@
       ],
       "code": "Afterlife",
       "icon": 10,
+      "range": [
+        [
+          4,
+          125,
+          -1,
+          3
+        ],
+        [
+          4,
+          394,
+          -1,
+          3
+        ]
+      ],
       "research": [
         [
           104,
@@ -6657,6 +7433,12 @@
         278
       ],
       "icon": 89,
+      "range_upgrades": [
+        [
+          79,
+          278
+        ]
+      ],
       "research": [
         [
           68,
@@ -6811,6 +7593,12 @@
         277
       ],
       "icon": 83,
+      "range_upgrades": [
+        [
+          250,
+          277
+        ]
+      ],
       "research": [
         [
           45,
@@ -6845,6 +7633,12 @@
         279
       ],
       "icon": 84,
+      "range_upgrades": [
+        [
+          11,
+          279
+        ]
+      ],
       "research": [
         [
           49,
@@ -6968,6 +7762,86 @@
       ],
       "code": "Artisanship",
       "icon": 72,
+      "range": [
+        [
+          4,
+          4,
+          -1,
+          1
+        ],
+        [
+          4,
+          5,
+          -1,
+          1
+        ],
+        [
+          4,
+          6,
+          -1,
+          1
+        ],
+        [
+          4,
+          -1,
+          26,
+          1
+        ],
+        [
+          4,
+          -1,
+          36,
+          1
+        ],
+        [
+          4,
+          -1,
+          23,
+          1
+        ],
+        [
+          4,
+          199,
+          -1,
+          1
+        ],
+        [
+          4,
+          69,
+          -1,
+          1
+        ],
+        [
+          4,
+          79,
+          -1,
+          1
+        ],
+        [
+          4,
+          278,
+          -1,
+          1
+        ],
+        [
+          4,
+          19,
+          -1,
+          1
+        ],
+        [
+          4,
+          20,
+          -1,
+          1
+        ],
+        [
+          4,
+          21,
+          -1,
+          1
+        ]
+      ],
       "research": [
         [
           84,
@@ -7028,6 +7902,26 @@
       ],
       "code": "Engineering",
       "icon": 5,
+      "range": [
+        [
+          4,
+          -1,
+          13,
+          2
+        ],
+        [
+          4,
+          277,
+          -1,
+          2
+        ],
+        [
+          4,
+          250,
+          -1,
+          2
+        ]
+      ],
       "research": [
         [
           82,
@@ -7054,6 +7948,12 @@
         280
       ],
       "icon": 82,
+      "range_upgrades": [
+        [
+          35,
+          280
+        ]
+      ],
       "research": [
         [
           49,
@@ -7333,6 +8233,12 @@
         20
       ],
       "icon": 24,
+      "range_upgrades": [
+        [
+          19,
+          20
+        ]
+      ],
       "research": [
         [
           45,
@@ -7434,6 +8340,12 @@
         36
       ],
       "icon": 59,
+      "range_upgrades": [
+        [
+          35,
+          36
+        ]
+      ],
       "research": [
         [
           49,
@@ -7500,6 +8412,12 @@
         6
       ],
       "icon": 52,
+      "range_upgrades": [
+        [
+          5,
+          6
+        ]
+      ],
       "research": [
         [
           87,
@@ -7741,6 +8659,12 @@
         21
       ],
       "icon": 26,
+      "range_upgrades": [
+        [
+          19,
+          21
+        ]
+      ],
       "research": [
         [
           45,

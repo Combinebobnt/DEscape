@@ -268,7 +268,7 @@ def _session(label: str, pick: str, nudges: int, mode: str, analyse: bool = Fals
         QApplication.processEvents()
         if window.map_view._unit_index is None:
             window._rebuild_unit_index()
-        entries = window.map_view._unit_index.entries
+        entries = list(window.map_view._unit_index.live())
         entry = next(e for e in entries if e.player_id != 0)
         if pick == "solo":
             entry = _solo_entry(window.scenario, entries) or entry

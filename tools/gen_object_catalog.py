@@ -161,7 +161,8 @@ def _object_entries(units: list, blank_ids: frozenset[int], civs=()) -> dict[str
             "hidden": bool(unit.hide_in_editor),
             "icon": unit.icon_id,
             "code": unit.name,
-            "hero_mode": unit.creatable.hero_mode if unit.creatable is not None else 0,
+            # The 1997 .dat has no hero_mode (_dat37 leaves it None): 0, as the runtime masks it with & 1.
+            "hero_mode": (unit.creatable.hero_mode or 0) if unit.creatable is not None else 0,
         }
         # Omitted when false, so the committed diff is only the ~200 consts that need it.
         if unit.standing_graphic[0] == -1 or unit.standing_graphic[0] in blank_ids:

@@ -68,13 +68,13 @@ def test_malformed_yaml_is_tolerated_not_raised(tmp_path: Path) -> None:
     # _load_config() catches yaml.YAMLError/OSError and returns {} -- every
     # getter must fall back to its own default rather than propagate.
     assert settings.get_graphics_quality() == settings.GRAPHICS_QUALITY_DEFAULT
-    assert settings.get_theme() == "editor_parchment_red"
+    assert settings.get_theme() == "system"
     assert settings.get_window_size() == (settings.DEFAULT_WINDOW_WIDTH, settings.DEFAULT_WINDOW_HEIGHT)
 
 
 @pytest.mark.parametrize(
     ("text", "expected"),
-    [("dark_mode: true\n", "dark"), ("dark_mode: false\n", "light"), ("", "editor_parchment_red")],
+    [("dark_mode: true\n", "dark"), ("dark_mode: false\n", "light"), ("", "system")],
 )
 def test_legacy_dark_mode_migrates_to_a_theme(tmp_path: Path, text: str, expected: str) -> None:
     _write_config(tmp_path, text)
@@ -101,7 +101,7 @@ def test_set_theme_pops_legacy_dark_mode_and_clears_overrides(tmp_path: Path) ->
 
 def test_unknown_theme_falls_back_to_the_default(tmp_path: Path) -> None:
     _write_config(tmp_path, "theme: no_such_preset\n")
-    assert settings.get_theme() == "editor_parchment_red"
+    assert settings.get_theme() == "system"
 
 
 def test_set_theme_rejects_an_unknown_id_and_writes_nothing(tmp_path: Path) -> None:
@@ -113,7 +113,7 @@ def test_set_theme_rejects_an_unknown_id_and_writes_nothing(tmp_path: Path) -> N
 def test_a_bad_theme_override_is_skipped_per_entry(tmp_path: Path) -> None:
     _write_config(
         tmp_path,
-        "theme_colors:\n  window: '#ABCDEF'\n  text: 'red'\n  no_such_role: '#000000'\n  base: 12\n",
+        "theme: dim\ntheme_colors:\n  window: '#ABCDEF'\n  text: 'red'\n  no_such_role: '#000000'\n  base: 12\n",
     )
     assert settings.get_theme_colors() == {"window": "#abcdef"}
 
@@ -123,7 +123,18 @@ def test_theme_colors_that_are_not_a_mapping_are_ignored(tmp_path: Path) -> None
     assert settings.get_theme_colors() == {}
 
 
+def test_system_theme_has_no_overrides_whatever_config_yaml_holds(tmp_path: Path) -> None:
+    import yaml
+
+    _write_config(tmp_path, "theme: system\ntheme_colors:\n  window: '#123456'\n")
+    assert settings.get_theme_colors() == {}
+    with pytest.raises(ValueError):
+        settings.set_theme_color("window", "#654321")
+    assert yaml.safe_load((tmp_path / "config.yaml").read_text())["theme_colors"] == {"window": "#123456"}
+
+
 def test_set_and_clear_theme_color_round_trip(tmp_path: Path) -> None:
+    settings.set_theme("dim")
     settings.set_theme_color("highlight", "#FF8800")
     settings.set_theme_color("text", "#010203")
     settings.clear_theme_color("text")

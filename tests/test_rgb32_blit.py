@@ -56,6 +56,7 @@ class _NoiseCache:
     mip_scale = _ChunkCacheBase.mip_scale
     mip_for_scale = _ChunkCacheBase.mip_for_scale
     reduced_dims = _ChunkCacheBase.reduced_dims
+    opening_pack_cold = _ChunkCacheBase.opening_pack_cold
 
     def __init__(self, levels=(-2, -1, 0, 1), side: int = NOISE_CANVAS_PX) -> None:
         self._mip_tile_px = {level: int(64 * 2.0**level) for level in levels}

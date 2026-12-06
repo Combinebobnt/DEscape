@@ -34,6 +34,7 @@ from descape import (
 )
 from descape.load_progress import LoadProgress
 from descape.minimap_panel import DEFAULT_WIDTH as DEFAULT_MINIMAP_WIDTH
+from descape.panel_scroll import PanelScrollArea
 from descape.spin_boxes import keep_cursor_before_suffix
 from descape.terrain_palette import name_for_terrain_id
 from descape.terrain_style import STYLE_LABELS, label_for
@@ -103,7 +104,8 @@ class _ViewerToolbarMixin:
         features = QDockWidget.DockWidgetMovable | QDockWidget.DockWidgetFloatable | QDockWidget.DockWidgetClosable
         self.panel_dock = QDockWidget(settings.MODE_LABELS[self.mode], self)
         self.panel_dock.setObjectName("panel_dock")
-        self.panel_dock.setWidget(self.left_stack)
+        # TASK-750: scrolls when the window is too short for it and Trigger Details together.
+        self.panel_dock.setWidget(PanelScrollArea(self.left_stack))
         self.panel_dock.setAllowedAreas(Qt.LeftDockWidgetArea | Qt.RightDockWidgetArea)
         self.panel_dock.setFeatures(features)
         self.log_dock = QDockWidget("Status Log", self)
@@ -689,6 +691,17 @@ class _ViewerToolbarMixin:
         tool_group.addAction(self.clone_action)
         toolbar.addAction(self.clone_action)
 
+        self.text_action = QAction("Text", self)
+        self.text_action.setCheckable(True)
+        self.text_action.setEnabled(False)  # re-gated by _update_tool_enabled()
+        self.text_action.setToolTip(
+            "Type text on the Tool Options row, then click to write it in the chosen terrain (Terrain mode). "
+            "The outline shows the tiles it covers. Target chooses the base terrain or the layered terrain"
+        )
+        self.text_action.toggled.connect(lambda on: on and self._on_tool_selected("text"))
+        tool_group.addAction(self.text_action)
+        toolbar.addAction(self.text_action)
+
         # Track B Stage 1 + 2 of the 2026-09-05 cliffs plan. Terrain-mode
         # like the four tools above; a click places the picked piece, a drag
         # lays an auto-connecting chain.
@@ -718,7 +731,9 @@ class _ViewerToolbarMixin:
             "Terrain mode: drag a rectangle to select a region for Copy/Paste Region. "
             "Edit > Select All selects the whole map, Edit > Deselect or Escape clears it. "
             "Units mode: click a unit to select it (again to walk a stack), Ctrl+click toggles, "
-            "Shift+click adds, and a drag draws a box, even from on top of a unit"
+            "Shift+click adds, and a drag draws a box, even from on top of a unit. "
+            "Drag a square handle to resize the region or spread a unit group, "
+            "and the round knob to turn the selection in quarter turns"
         )
         self.select_action.toggled.connect(lambda on: on and self._on_tool_selected("select"))
         tool_group.addAction(self.select_action)
@@ -785,6 +800,7 @@ class _ViewerToolbarMixin:
             "(one undo step per drag): it bends once, and Shift makes it one straight segment. "
             "Walls are always tile-snapped, so Off-grid doesn't apply to them, and Free placement lifts only "
             "their terrain gap: a tile the wall can't stand on is left empty. "
+            "Off-grid doesn't apply to buildings bigger than 1x1 either, which AoE2:DE draws on the grid anyway. "
             "A mouse wheel set to rotate (Settings > Keybinds) or the Rotate keys turn the preview "
             "before you click, and later placements keep that facing or variant (only the next one with Random facing/variant ticked)."
         )
@@ -955,6 +971,7 @@ class _ViewerToolbarMixin:
         self.terrain_target_combo.setEnabled(False)  # re-gated by _update_tool_enabled()
         self.terrain_target_combo.currentIndexChanged.connect(self._on_terrain_target_changed)
         self.terrain_target_param_action = param_toolbar.addWidget(self.terrain_target_combo)
+        self._build_text_tool_row(param_toolbar)  # GH #297: left of Trees, clear of the overflow chevron
         # The Replace Brush's Flood (GH #296), read once at press like the Target.
         self.replace_flood_label_action = param_toolbar.addWidget(QLabel(" Flood: "))
         self.replace_flood_combo = QComboBox()
@@ -1304,7 +1321,8 @@ class _ViewerToolbarMixin:
         self.unrestricted_check.setToolTip(
             "Place or move a unit where the game would refuse it: on terrain it can't stand on, "
             "or on top of another object. For walls it lifts the terrain rule only; Walls skip occupied "
-            "tiles decides objects. It still snaps to the grid; tick Off-grid, where shown, to lift that too."
+            "tiles decides objects. It still snaps to the grid; tick Off-grid, where shown, to lift that too "
+            "(not for buildings bigger than 1x1)."
         )
         self.unrestricted_check.setEnabled(False)  # re-gated by _update_tool_enabled()
         # The hover ghost turns refused or not with no mouse move; a drag ghost on its next move.
@@ -1317,7 +1335,8 @@ class _ViewerToolbarMixin:
         self.off_grid_check.setChecked(tool_options.default("off_grid"))
         self.off_grid_check.setToolTip(
             "Place a unit exactly under the cursor instead of snapping it to the grid. "
-            "Hold Alt for a one-off. Placement rules still apply."
+            "Hold Alt for a one-off. Placement rules still apply. Buildings bigger than 1x1 stay on the grid, "
+            "since AoE2:DE draws them there whatever their stored position."
         )
         self.off_grid_check.setEnabled(False)  # re-gated by _update_tool_enabled()
         # The click reads the box directly; only the hover ghost needs telling.
@@ -1454,6 +1473,8 @@ class _ViewerToolbarMixin:
         elif self.mode == "triggers":
             floor = max(floor, self.trigger_panel.minimumSizeHint().width())
         self.left_stack.setMinimumWidth(floor)
+        # The scroll area hears the stack only on a posted event; resizeDocks() right after must see the floor.
+        self.panel_dock.widget().updateGeometry()
 
     def _widen_left_column(self, min_width: int) -> None:
         """Grow the editor panel to `min_width` on entering a mode whose page

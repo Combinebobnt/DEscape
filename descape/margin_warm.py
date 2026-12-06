@@ -50,6 +50,15 @@ a paint's missing chunks to it and joins before returning, running unstarted
 jobs on the GUI thread too. One pool, so a paint and a margin warm never
 oversubscribe the cores; WORKERS sizes both.
 
+**A chunk whose layer mask is still loading parks (TASK-031.94).** A tick
+runs each chunk inside mask_queue.live(), so with the viewer's mask queue
+installed a cold mask raises MaskPending instead of decoding on the GUI
+thread. The chunk parks on that mask, its ready masks still pinned, and the
+tick goes on with the ring; only the mask's publication puts it back at the
+front and re-arms the timer. Parked chunks keep is_active true and the
+queue undrained; cancel() drops them, their pins and their waits. A mask
+that failed for good drops the chunk instead.
+
 render_cache_mip._ChunkCacheMipMixin.is_level_resident()/has_chunk() are this
 module's other half of the correctness argument -- see MarginWarmer.start()
 and ring_chunks() below for how each is used."""
@@ -58,11 +67,13 @@ from __future__ import annotations
 
 import math
 import os
+import threading
 import time
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import nullcontext
 
-from descape import debug_log, gc_hold, level_warm, perf_trace
+from descape import debug_log, gc_hold, level_warm, mask_queue, perf_trace
 from descape.level_warm import _IdleTimerDriver
 
 # Wall-clock budget per tick: the 8ms warm-tick budget Batch F's gates use.
@@ -91,6 +102,7 @@ WORKERS = min(4, max(1, (os.cpu_count() or 2) - 1))
 # The pool, created on first use; tests swap in an inline executor.
 _executor = None
 _bridge = None
+_bridge_lock = threading.Lock()
 
 
 def _pool():
@@ -98,6 +110,15 @@ def _pool():
     if _executor is None:
         _executor = ThreadPoolExecutor(max_workers=WORKERS, thread_name_prefix="margin-warm")
     return _executor
+
+
+def shutdown_pool() -> None:
+    """For app exit (app_shutdown): cancels queued chunks and waits for running ones, so no
+    composite runs while the window's objects are torn down. A later chunk_pool() makes a new pool."""
+    global _executor
+    executor, _executor = _executor, None
+    if executor is not None:
+        executor.shutdown(wait=True, cancel_futures=True)
 
 
 def chunk_pool():
@@ -111,25 +132,42 @@ def chunk_pool():
 def _result_bridge():
     """One process-wide QObject on the GUI thread whose queued signal carries
     worker results back. Per-process rather than per-warmer, so a closed
-    window's warmer can't leave a worker emitting on a deleted QObject."""
+    window's warmer can't leave a worker emitting on a deleted QObject.
+    The first call may come from a worker (the mask queue's first result):
+    the bridge still lives on the application's thread, else nothing it
+    carries is ever delivered."""
     global _bridge
-    if _bridge is None:
-        from PyQt5.QtCore import QObject, Qt, pyqtSignal, pyqtSlot
+    with _bridge_lock:
+        if _bridge is None:
+            _bridge = _make_bridge()
+        return _bridge
 
-        class _Bridge(QObject):
-            done = pyqtSignal(object)
 
-            def __init__(self) -> None:
-                super().__init__()
-                # Queued even for an emit on this thread (the tests' inline executor).
-                self.done.connect(self._deliver, Qt.QueuedConnection)
+def _make_bridge():
+    from PyQt5.QtCore import QCoreApplication, QObject, Qt, pyqtSignal, pyqtSlot
 
-            @pyqtSlot(object)
-            def _deliver(self, payload) -> None:
-                payload[0](*payload[1:])
+    class _Bridge(QObject):
+        done = pyqtSignal(object)
 
-        _bridge = _Bridge()
-    return _bridge
+        def __init__(self) -> None:
+            super().__init__()
+            # Queued even for an emit on this thread (the tests' inline executor).
+            self.done.connect(self._deliver, Qt.QueuedConnection)
+
+        @pyqtSlot(object)
+        def _deliver(self, payload) -> None:
+            payload[0](*payload[1:])
+
+    bridge = _Bridge()
+    app = QCoreApplication.instance()
+    if app is not None and bridge.thread() is not app.thread():
+        bridge.moveToThread(app.thread())  # allowed: the creating thread owns it
+    return bridge
+
+
+def post_to_gui(fn: Callable[[], None]) -> None:
+    """Runs `fn` on the GUI thread at its next event-loop turn, from any thread (the layer mask queue's delivery)."""
+    _result_bridge().done.emit((fn,))
 
 
 def _run_job(deliver, token: int, job, bridge) -> None:
@@ -409,10 +447,12 @@ class MarginWarmer(_IdleTimerDriver):
         self._sync = False
         # Asked each deferring tick for a _now() deadline ending the cold-first defer (D7).
         self._defer_deadline: Callable[[], float | None] | None = None
+        # (chunk, mask key) waiting on an off-thread layer mask (TASK-031.94), in park order; owed, not drained.
+        self._parked: list[tuple[tuple[int, int], tuple[str, int]]] = []
 
     @property
     def is_active(self) -> bool:
-        return bool(self._queue or self._in_flight)
+        return bool(self._queue or self._in_flight or self._parked)
 
     @property
     def mip(self) -> int | None:
@@ -423,8 +463,9 @@ class MarginWarmer(_IdleTimerDriver):
         """Test-only drain, every chunk synchronous: nothing pumps the event
         loop here, so a pooled result could never arrive. Chunks already on
         the pool are abandoned and queued again."""
+        parked = self._unpark()
         self._token += 1
-        self._queue[:0] = self._in_flight
+        self._queue[:0] = self._in_flight + parked
         self._in_flight = []
         self._sync = True
         try:
@@ -480,6 +521,7 @@ class MarginWarmer(_IdleTimerDriver):
         self._queue = []
         self._on_drained = None
         self._defer_deadline = None
+        self._unpark()
         self._token += 1
         self._in_flight = []
         self._stop_timer()
@@ -490,7 +532,8 @@ class MarginWarmer(_IdleTimerDriver):
         one; see the module docstring), then returns. A pooled chunk counts
         only its GUI-thread half, and a tick also stops at WORKERS jobs in
         flight, with the timer stopped until a result frees a slot. True
-        while chunks remain queued or in flight afterward; False once THIS
+        while chunks remain queued, in flight or parked on a layer mask
+        afterward (the timer stopped when none is queued); False once THIS
         queue drains -- on_drained,
         if given, runs before returning, and may itself start a fresh queue
         (2026-09-07 plan's load-time margin warm chains the next neighbour
@@ -524,7 +567,7 @@ class MarginWarmer(_IdleTimerDriver):
             return True
 
         if not self._queue:
-            if self._in_flight:
+            if self._in_flight or self._parked:
                 self._stop_timer()
                 return True
             return self._drained()
@@ -550,27 +593,73 @@ class MarginWarmer(_IdleTimerDriver):
                 if chunks and before + slowest >= deadline:
                     break
                 cx, cy = self._queue.pop(0)
+                parked = False
                 try:
-                    job = self._cache.prepare_chunk_job(self._mip, cx, cy) if pooled else None
-                    if job is None:
-                        self._cache.get_chunk(self._mip, cx, cy)
-                    else:
-                        self._in_flight.append((cx, cy))
-                        _pool().submit(_run_job, self._on_result, self._token, job, _result_bridge())
+                    with nullcontext() if self._sync else mask_queue.live(self._holder(cx, cy), self._on_mask):
+                        job = self._cache.prepare_chunk_job(self._mip, cx, cy) if pooled else None
+                        if job is None:
+                            self._cache.get_chunk(self._mip, cx, cy)
+                        else:
+                            self._in_flight.append((cx, cy))
+                            _pool().submit(_run_job, self._on_result, self._token, job, _result_bridge())
+                except mask_queue.MaskPending as pending:
+                    parked = self._park((cx, cy), pending.key)
                 except Exception as exc:  # noqa: BLE001
                     # Same reasoning as LevelWarmer.tick()'s blanket handler: a
                     # margin warm is an optimization, not worth propagating an
                     # exception into the Qt event loop over.
                     debug_log.log(f"margin warm: dropped a chunk ({exc!r})", level=debug_log.ERROR)
+                if not parked:
+                    self._release(cx, cy)  # a prepared job owns its mask arrays
                 slowest = max(slowest, _now() - before)
                 chunks += 1
         if chunks:
             perf_trace.warm_tick((_now() - start) * 1000, chunks, slowest * 1000)
-        if self._queue or self._in_flight:
-            if pooled and (len(self._in_flight) >= WORKERS or not self._queue):
-                self._stop_timer()
+        if self._queue or self._in_flight or self._parked:
+            if not self._queue or (pooled and len(self._in_flight) >= WORKERS):
+                self._stop_timer()  # a result or a parked chunk's mask re-arms it
             return True
         return self._drained()
+
+    def _holder(self, cx: int, cy: int) -> tuple:
+        # Pins a chunk's ready masks across its parked retries (mask_queue.MaskQueue).
+        return (id(self), self._token, cx, cy)
+
+    def _release(self, cx: int, cy: int) -> None:
+        queue = mask_queue.installed()
+        if queue is not None:
+            queue.release(self._holder(cx, cy))
+
+    def _park(self, chunk: tuple[int, int], key: tuple[str, int]) -> bool:
+        """Parks `chunk` until `key` publishes; False (dropped) when the mask failed for good."""
+        queue = mask_queue.installed()
+        if queue is None or queue.failed(key):
+            debug_log.log(f"margin warm: dropped a chunk (layer mask {key} failed to load)", level=debug_log.ERROR)
+            if queue is not None and all(k != key for _chunk, k in self._parked):
+                queue.detach(self._on_mask, key)  # the lookup registered it; nothing of ours waits there now
+            return False
+        self._parked.append((chunk, key))
+        return True
+
+    def _on_mask(self, key: tuple[str, int]) -> None:
+        """mask_queue waiter: a parked chunk's mask published, so it goes back to the front of the ring."""
+        woken = [chunk for chunk, k in self._parked if k == key]
+        if not woken:
+            return
+        self._parked = [(chunk, k) for chunk, k in self._parked if k != key]
+        self._queue[:0] = woken
+        self._schedule()
+
+    def _unpark(self) -> list[tuple[int, int]]:
+        """Drops the parked chunks, their pins and this warmer's waits; returns the chunks."""
+        chunks = [chunk for chunk, _key in self._parked]
+        self._parked = []
+        queue = mask_queue.installed()
+        if queue is not None:
+            for chunk in chunks:
+                queue.release(self._holder(*chunk))
+            queue.detach(self._on_mask)
+        return chunks
 
     def _defers(self) -> tuple[bool, float | None]:
         """(defer this tick, the deadline read for it). The deadline provider
@@ -613,7 +702,7 @@ class MarginWarmer(_IdleTimerDriver):
         perf_trace.warm_worker(worker_ms)
         if self._queue:
             self._schedule()
-        elif not self._in_flight:
+        elif not self._in_flight and not self._parked:
             self._drained()
 
     def _drained(self) -> bool:

@@ -11,6 +11,10 @@ loading did ("2 loaded, 1 failed: see Help > Debug Log").
 addon?" box never comes before the launch's ready signal. A command runs
 through `ViewerWindow.run_code()`, the transaction Tools > Scripts uses.
 
+Each command also has a Settings > Keybinds row (`dynamic_keybinds.py`),
+whose key sits on a hidden window-level QAction (`sync_keybinds()`) and
+evaluates the command's refusal before it runs.
+
 Kept out of the viewer family: this module is Qt, but owns no window state.
 """
 
@@ -22,7 +26,7 @@ from pathlib import Path
 
 from PyQt5.QtWidgets import QAction, QMenu, QMessageBox
 
-from descape import addon_api, addons, debug_log, edit_history, script_menu, scripting, settings
+from descape import addon_api, addons, debug_log, dynamic_key_actions, dynamic_keybinds, edit_history, script_menu, scripting, settings
 
 _NO_COMMANDS_TEXT = "(No addon commands)"
 _NO_COMMANDS_TIP = "Put addon .py files or packages in the addons folder: Open Addons Folder creates and opens it"
@@ -43,7 +47,30 @@ def build(window, tools_menu: QMenu) -> QMenu:
     menu.aboutToShow.connect(lambda: refresh_rows(window))
     window.addons_menu = menu
     window.open_addons_folder_action = action
+    window._addon_key_actions = {}
     return menu
+
+
+def sync_keybinds(window) -> None:
+    """One hidden QAction per addon command, carrying its Settings > Keybinds
+    row's key (`dynamic_keybinds.py`). Run at startup and once addons load."""
+    commands = list(addon_api.ADDON_COMMANDS.entries().values())
+    rows = dynamic_keybinds.addon_rows(commands)
+    messages, cleared = dynamic_keybinds.sync(dynamic_keybinds.ADDON_PREFIX, rows, "Addon command")
+    live = {
+        row_id: (label, lambda name=command.name: run_by_name(window, name))
+        for (row_id, label, _default), command in zip(rows, commands, strict=True)
+    }
+    dynamic_key_actions.sync(window, window._addon_key_actions, live, messages, cleared)
+
+
+def run_by_name(window, name: str) -> scripting.ScriptOutcome | None:
+    """An addon command's key: its refusal first, as its row's click."""
+    command = addon_api.ADDON_COMMANDS.get(name)
+    if command is None:
+        window._log_status(f'Addon command "{name}" is not loaded', level=debug_log.WARNING)
+        return None
+    return run_command(window, command)
 
 
 def _probe_editor(window) -> scripting.Editor | None:
@@ -184,6 +211,7 @@ def load_startup(window) -> addons.AddonReport | None:
         debug_log.log(line, level=debug_log.WARNING if failed else debug_log.INFO)
     if report.records:
         window._log_status(f"Addons: {addons.summary_text(report)}", level=debug_log.WARNING if failed else debug_log.INFO)
+    sync_keybinds(window)
     return report
 
 
@@ -205,5 +233,7 @@ __all__ = [
     "load_startup",
     "open_addons_folder",
     "refresh_rows",
+    "run_by_name",
     "run_command",
+    "sync_keybinds",
 ]

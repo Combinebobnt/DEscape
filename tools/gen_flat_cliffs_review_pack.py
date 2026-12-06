@@ -19,14 +19,22 @@ Injects:
     undeprojected   coarse: no frame is de-projected, i.e. the render before
                     TASK-350, every thin piece contain-fitted.
     one-piece       localized: one interior piece of frame a's run contain-fitted.
+    unscaled        --game aoe1 only: the de-projection ignores the entry's
+                    art_scale, i.e. the render before TASK-760, each thin run
+                    two thirds of its footprint. Matches the gap check (q3).
+
+`--game aoe1` renders the same scenario under Age of Empires' data (its root
+built from the configured install), with cliffs 264, 265 and 266, and adds
+the gap check q3, which the DE pack does not ask.
 
 Run:
     tools/gen_flat_cliffs_review_pack.py --out-dir <neutral dir>
     tools/gen_flat_cliffs_review_pack.py --out-dir <neutral dir> --replica 1
     tools/gen_flat_cliffs_review_pack.py --out-dir <neutral dir> --inject one-piece
     tools/gen_flat_cliffs_review_pack.py --check      # writes nothing
+    tools/gen_flat_cliffs_review_pack.py --game aoe1 --check
 
-Writes <out-dir>/top_view_objects_r/<opaque token>/ (build/review_pack/ by default, gitignored).
+Writes <out-dir>/<pack id>/<opaque token>/ (build/review_pack/ by default, gitignored).
 """
 
 from __future__ import annotations
@@ -47,12 +55,23 @@ import gen_seam_eyeball as seam_eyeball
 import numpy as np
 import verify_flat_facing as vf
 
-from descape import asset_source, cliff_catalog, render_flat, render_paint, render_units, unit_sprites
+from descape import (
+    aoe1_content,
+    asset_source,
+    cliff_catalog,
+    game_dataset,
+    render_flat,
+    render_paint,
+    render_units,
+    unit_sprites,
+)
 from descape.scenario_io import BLANK_TEMPLATE_PATH, load_map_and_units
 from descape.terrain_palette import tile_span
 from testkit import review_pack as rp
 
-PACK_ID = "top_view_objects_r"
+PACK_IDS = {"aoe2": "top_view_objects_r", "aoe1": "top_view_objects_t"}
+PACK_ID = PACK_IDS["aoe2"]
+GAME = "aoe2"  # main() sets it from --game
 OUT_DIR = grp.OUT_DIR
 GRASS = 0
 GAIA = 0
@@ -75,8 +94,15 @@ def _ref(tile: tuple[int, int]) -> int:
     return 20_000 + tile[1] * 1000 + tile[0]
 
 
+_SUFFIX_SPANS = {2: (1, 3), 3: (3, 1)}
+
+
 def _const(suffix: int) -> int:
     const = TALL if suffix == 1 else cliff_catalog.piece_for_suffix(TALL, suffix)
+    if const is None and suffix in _SUFFIX_SPANS:
+        # The 1999 games' family labels carry no suffix: the nearest cliff const of the piece's span.
+        spans = [c for c in unit_sprites.cliff_consts() if tile_span(c, (1, 1)) == _SUFFIX_SPANS[suffix]]
+        const = min(spans, key=lambda c: abs(c - TALL), default=None)
     assert const is not None, f"the Default cliff family has no suffix {suffix} piece"
     return const
 
@@ -132,9 +158,12 @@ def _one_piece_icon_for(real_icon_for, real_frames):
 
 
 INJECTS = ("undeprojected", "one-piece")
+GAME_INJECTS = {"aoe2": INJECTS, "aoe1": (*INJECTS, "unscaled")}
 COARSE_INJECT = "undeprojected"
 # Which frames each inject may change. The control frame is in none.
-INJECT_REACH = {"undeprojected": frozenset(RUN_FRAMES), "one-piece": frozenset({"a"})}
+INJECT_REACH = {
+    "undeprojected": frozenset(RUN_FRAMES), "one-piece": frozenset({"a"}), "unscaled": frozenset(RUN_FRAMES),
+}
 
 
 def _one_piece_bound(tile_px: int) -> rp.LocalizedBound:
@@ -146,16 +175,21 @@ def _one_piece_bound(tile_px: int) -> rp.LocalizedBound:
 def _patched(inject: str | None):
     real_frames = unit_sprites.FLAT_DEPROJECT_CLIFF_FRAMES
     real_icon_for = unit_sprites.icon_for
+    real_art_scale = unit_sprites._art_scale
     unit_sprites.clear_caches()
     if inject == "undeprojected":
         unit_sprites.FLAT_DEPROJECT_CLIFF_FRAMES = frozenset()
     elif inject == "one-piece":
         unit_sprites.icon_for = _one_piece_icon_for(real_icon_for, real_frames)
+    elif inject == "unscaled":
+        # Flat reads art_scale only in the de-projection (contain-fit needs none), so this is the pre-TASK-760 render.
+        unit_sprites._art_scale = lambda _entry: 1.0
     try:
         yield
     finally:
         unit_sprites.FLAT_DEPROJECT_CLIFF_FRAMES = real_frames
         unit_sprites.icon_for = real_icon_for
+        unit_sprites._art_scale = real_art_scale
         unit_sprites.clear_caches()
 
 
@@ -204,6 +238,27 @@ def _piece_rows(full: np.ndarray, terrain: np.ndarray, tile_px: int) -> dict[str
         long_axis = 0 if mask.shape[1] >= mask.shape[0] else 1
         reach = mask.any(axis=long_axis).mean()
         out[fid].append((tile, vf.principal_axis_deg(mask.astype(np.uint8) * 255), float(reach)))
+    return out
+
+
+def _band_gaps(full: np.ndarray, terrain: np.ndarray, tile_px: int) -> dict[str, int]:
+    """Per run frame: the longest stretch, in px along the run, with no ink
+    across the band between its first and last inked px (q3's GAPPED)."""
+    out = {}
+    for fid in RUN_FRAMES:
+        _box, suffix, pieces = _FRAMES[fid]
+        sx, sy = tile_span(_const(suffix), (1, 1))
+        x0, y0 = min(t[0] for t, _f in pieces), min(t[1] for t, _f in pieces)
+        x1, y1 = max(t[0] for t, _f in pieces) + sx, max(t[1] for t, _f in pieces) + sy
+        sl = np.s_[y0 * tile_px : y1 * tile_px, x0 * tile_px : x1 * tile_px]
+        mask = rp.changed_pixels(full[sl], terrain[sl])
+        inked = mask.any(axis=0 if _RUN_AXES[fid] == 0.0 else 1)
+        idx = np.flatnonzero(inked)
+        if idx.size == 0:
+            out[fid] = int(inked.size)
+            continue
+        steps = np.diff(idx) - 1
+        out[fid] = int(steps.max()) if steps.size else 0
     return out
 
 
@@ -261,6 +316,20 @@ def _spec() -> rp.PackSpec:
             answers=("NORMAL", "ODD", "CANNOT-TELL"),
         ),
     )
+    if GAME == "aoe1":
+        checks += (rp.Check(
+            id="q3",
+            question=(
+                "Look along the line of rock pieces in each frame, from one end to the other. First describe "
+                "what lies between each piece and the next: rock, grass, or both. Then the closed question. "
+                "GAPPED if in either frame a strip of grass at least half a grass square wide crosses the "
+                "whole width of the line between two neighbouring pieces. JOINED if in both frames each piece "
+                "meets the next, or what grass lies between them is a thin sliver far narrower than half a "
+                "grass square. Ignore grass beside the line and notches that do not cut all the way across it."
+            ),
+            frames=RUN_FRAMES,
+            answers=("JOINED", "GAPPED", "CANNOT-TELL"),
+        ),)
     return rp.PackSpec(
         id=PACK_ID,
         title="Map object review",
@@ -272,7 +341,7 @@ def _spec() -> rp.PackSpec:
             "tiles it stands on. Each frame is a crop, enlarged by a whole-number factor with no "
             "smoothing. Judge only what you can actually see."
         ),
-        injects=INJECTS,
+        injects=GAME_INJECTS[GAME],
     )
 
 
@@ -332,9 +401,14 @@ def check() -> None:
         shown = ", ".join(f"{t} {a:.1f}/{r:.2f}" for t, a, r in clean_rows[fid] if a is not None)
         print(f"measure: clean {fid} axis/long-side reach {shown}")
     failures += _run_failures(clean_rows, along=True)
+    clean_gaps = _band_gaps(clean_full, terrain, tile_px)
+    print(f"measure: clean longest band gap px {clean_gaps} at {tile_px} px tiles")
+    # q3's sliver: aoe1's 265 frame 7 reaches 0.969 of its footprint, a 6 px gap at 64 px tiles.
+    if GAME == "aoe1" and max(clean_gaps.values()) > tile_px // 8:
+        failures.append(f"clean: band gaps {clean_gaps}, over q3's thin sliver ({tile_px // 8} px)")
 
     coarse_largest: dict[str, int] = {}
-    for name in INJECTS:
+    for name in GAME_INJECTS[GAME]:
         _t, injected_full = _full_images(name, scn, terrain)
         injected = {fid: _crop(injected_full, box, tile_px) for fid, (box, _s, _p) in _FRAMES.items()}
         touched = {}
@@ -348,7 +422,16 @@ def check() -> None:
         shown = ", ".join(f"{fid} {px}px/{comp}max" for fid, (px, comp) in sorted(touched.items()))
         print(f"reach: {name} -> {shown or 'nothing'}")
         rows = _piece_rows(injected_full, terrain, tile_px)
-        if name == COARSE_INJECT:
+        gaps = _band_gaps(injected_full, terrain, tile_px)
+        print(f"measure: {name} longest band gap px {gaps}")
+        if name == "unscaled":
+            if min(gaps.values()) < tile_px // 2:
+                failures.append(f"inject unscaled: band gaps {gaps}, want q3's half tile or more in both run frames")
+            for fid in RUN_FRAMES:
+                shown = ", ".join(f"{t} {a:.1f}/{r:.2f}" for t, a, r in rows[fid])
+                print(f"measure: {name} {fid} axis/long-side reach {shown}")
+            failures += [f"inject {name}: {f}" for f in _run_failures(rows, along=True) if "inks only" not in f]
+        elif name == COARSE_INJECT:
             coarse_largest = {fid: comp for fid, (_px, comp) in touched.items()}
             for fid in RUN_FRAMES:
                 shown = ", ".join(f"{t} {a:.1f}/{r:.2f}" for t, a, r in rows[fid])
@@ -370,22 +453,44 @@ def check() -> None:
         for f in failures:
             print(f"FAIL: {f}")
         raise SystemExit(f"{len(failures)} check(s) failed")
-    print(f"OK: {PACK_ID} frames couple to checks, land in band, all {len(INJECTS)} injects bite their own frames")
+    print(f"OK: {PACK_ID} frames couple to checks, land in band, all {len(GAME_INJECTS[GAME])} injects bite their own frames")
+
+
+@contextmanager
+def _game(game: str):
+    """`game`'s data active; Age of Empires' root built from its configured install first."""
+    global GAME, PACK_ID
+    GAME, PACK_ID = game, PACK_IDS[game]
+    if game == "aoe2":
+        yield
+        return
+    if aoe1_content.ensure_root() is None:
+        raise SystemExit("needs a configured Age of Empires install (Settings > Advanced > Game data)")
+    asset_source.clear_install_caches(None)
+    with game_dataset.activated(game):
+        unit_sprites.clear_caches()
+        yield
+    unit_sprites.clear_caches()
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--out-dir", type=Path, default=OUT_DIR)
-    parser.add_argument("--inject", choices=sorted(INJECTS))
+    parser.add_argument("--game", choices=sorted(PACK_IDS), default="aoe2")
+    parser.add_argument("--inject", choices=sorted(GAME_INJECTS["aoe1"]))
     parser.add_argument("--replica", type=int, default=0, help="a second or third opaque directory of one run")
     parser.add_argument("--check", action="store_true")
     args = parser.parse_args()
     if asset_source.get_install_path() is None:
         raise SystemExit("needs a configured AoE2:DE install: the pack judges sprite art")
-    if args.check:
-        check()
-        return
-    for path in generate(args.out_dir, args.inject, args.replica):
+    if args.inject and args.inject not in GAME_INJECTS[args.game]:
+        parser.error(f"--inject {args.inject} is not one of --game {args.game}'s")
+    with _game(args.game):
+        if args.check:
+            check()
+            return
+        written = generate(args.out_dir, args.inject, args.replica)
+    for path in written:
         print(f"wrote {path}")
     print(f"\nrun `{args.inject or 'clean'}` replica {args.replica} is directory "
           f"{grp._run_token(PACK_ID, args.inject, args.replica)}")

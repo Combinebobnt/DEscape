@@ -9,8 +9,8 @@ In DEscape this page shows your current keys and mouse wheel settings next, read
 - The mouse wheel's actions, alone or with Ctrl, Shift or Alt held, are set in **Settings > Keybinds** and listed under Your current keys.
 - A double-click counts as two clicks, so on a stack of units it steps down twice.
 - Keys reach the map only while it has keyboard focus. If one seems to do nothing, click the map first.
-- Esc cancels whatever is in progress, nearest first: a pick on the map, an area drag, a line, rectangle or wall drag, a ruler measurement, a unit drag or selection box, a region move or a region drag. Next, a live flip or turn of a selection or region goes back to where it started; Enter keeps it instead. With nothing in progress, Esc clears the unit selection under Units mode's Select tool, and otherwise clears the selected region.
-- Dropping a `.aoe2scenario`, `.scn`, `.scx` or `.scx2` file onto the window opens it.
+- Esc cancels whatever is in progress, nearest first: a pick on the map, an area drag, a selection handle or knob drag, a line, rectangle or wall drag, a ruler measurement, a unit drag or selection box, a region move or a region drag. Next, a live flip, turn or move of a selection or region goes back to where it started; Enter keeps it instead. With nothing in progress, Esc clears the unit selection under Units mode's Select tool, and otherwise clears the selected region.
+- Dropping a `.aoe2scenario`, `.scn`, `.scx`, `.scx2` or `.aoescn` file onto the window opens it.
 
 ## Picking on the map
 
@@ -36,15 +36,15 @@ These apply while a trigger field's Set, Pick or eyedropper button, or the Garri
 - Cliff: right-click or right-drag erases cliffs.
 - Draw Line: hold Shift to snap to one of 16 directions. Draw Rectangle: hold Shift for a square. Both follow Shift as you press or release it during the drag.
 - Right-click cancels a line or rectangle drag.
-- Select: drag to select a region. Dragging inside a region you have just pasted moves it.
-- Paint Can and the Eyedropper ignore the right button.
+- Select: drag to select a region. Dragging inside a region you have just pasted moves it. Ctrl+drag inside a selected region moves its contents, and once it is flipped, turned or moved a plain drag inside does too. Drag a region's square handle to resize the selection, or the round knob above it to turn it in quarter turns; right-click or Esc during the drag cancels it.
+- Paint Can, Text and the Eyedropper ignore the right button.
 
 ## Units mode
 
-- Select: a click selects a unit, and a repeat click walks down a stack. Ctrl+click toggles a unit, Shift+click adds one, and a plain click on empty ground clears the selection. A drag draws a box, even from on top of a unit; Ctrl+drag toggles what it covers, Shift+drag adds it.
+- Select: a click selects a unit, and a repeat click walks down a stack. Ctrl+click toggles a unit, Shift+click adds one, and a plain click on empty ground clears the selection. A drag draws a box, even from on top of a unit; Ctrl+drag toggles what it covers, Shift+drag adds it. With two or more units selected, under Select or Move, drag a square handle of the box around them to spread or contract them, or the round knob to turn them in quarter turns.
 - Move: drag a unit, or a selected unit to move the whole selection. Dropping on a building that can hold them garrisons them; hold Shift to keep it a move.
-- Hold Alt as you click with Place Unit, drop with Move, or start a Unit Brush drag, for one off-grid placement.
-- Arrow keys nudge the selection by a tenth of a tile, Shift+arrow by a whole tile. With nothing selected, an arrow key does whatever the Pan commands bind it to.
+- Hold Alt as you click with Place Unit, drop with Move, or start a Unit Brush drag, for one off-grid placement. Buildings bigger than 1x1 stay on the grid.
+- Arrow keys nudge the selection by a tenth of a tile, Shift+arrow by a whole tile. A selection holding a building bigger than 1x1 moves a whole tile, unless every such building is a gate stepped across its one-tile width. With nothing selected, an arrow key does whatever the Pan commands bind it to.
 - Delete deletes the selection, without asking.
 - Place Unit with a wall picked: drag to lay a run, and hold Shift for one straight segment in one of 8 directions. Unit Line: hold Shift for a line at an even angle (with a wall, Place Unit's straight segment). Unit Shape: hold Shift for a square, a circle, or a triangle with 45-degree sides. Shift answers at once, without a mouse move. Right-click or Esc cancels any of these drags.
 - Eyedropper: a click copies a unit's type, owner and facing or variant; Shift+click copies the type only; a repeat click walks down a stack. With *Switch back after a pick* ticked, Ctrl+click picks and stays on the Eyedropper.

@@ -282,6 +282,7 @@ class UnitsPanel(QWidget):
         on_garrison_duplicate=None,
         codec_field_supported=None,
         portrait_civ_for=None,
+        stored_const_text=None,
         rng=None,
         on_unit_field_step=None,
         on_rotation_drag=None,
@@ -302,6 +303,8 @@ class UnitsPanel(QWidget):
         self._codec_field_supported = codec_field_supported or (lambda _name: True)
         # GH #372: a player's portrait civ (civ_art.player_portrait_civ()), None for GAIA's portraits.
         self._portrait_civ_for = portrait_civ_for or (lambda _player_id: None)
+        # TASK-515.08: [(player_id, unit)] -> a note on the ids the file stores while an id map shows them, else None.
+        self._stored_const_text = stored_const_text or (lambda _pairs: None)
         # No-op defaults so the panel stays constructible on its own, the
         # same contract MapOptionsPanel/TriggerPanel/PlayersPanel's
         # callbacks have.
@@ -1097,10 +1100,14 @@ class UnitsPanel(QWidget):
             self._apply_conditional_fields([unit])
         finally:
             self._populating = False
-        self.selection_card.show_const(unit.unit_const)
+        self.selection_card.show_const(unit.unit_const, const_text=self._const_text(unit.unit_const, [entry]))
         self._has_selection = True
         self._selection_count = 1
         self._apply_slot()
+
+    def _const_text(self, const: int, entries) -> str | None:
+        note = self._stored_const_text([(entry.player_id, entry.unit) for entry in entries])
+        return None if note is None else f"{const} ({note})"
 
     def show_group(self, entries) -> None:
         """2+ selected units (GH #71): the same grid, each field showing the
@@ -1124,7 +1131,7 @@ class UnitsPanel(QWidget):
         if common_const is None:
             self.selection_card.show_mixed(len(consts))
         else:
-            self.selection_card.show_const(common_const)
+            self.selection_card.show_const(common_const, const_text=self._const_text(common_const, entries))
         self.unit_field_labels["reference_id"].setText("")
         self.unit_field_labels["garrisoned_in_id"].setText("")
         coords = {

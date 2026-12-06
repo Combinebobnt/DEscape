@@ -22,9 +22,16 @@ from __future__ import annotations
 
 import numpy as np
 import pytest
+from test_invalidate_units_splice import (
+    RUN_WALL_CONST,
+    RUN_WALL_RADIAN,
+    UNITS_FIXTURE_PATH,
+    _oracle,
+    run_wall_install,  # noqa: F401 -- pytest fixture, imported for its name
+)
 from test_unit_edit_sprite_bbox import art  # noqa: F401 -- pytest fixture, imported for its name
 
-from descape import render_flat, render_paint, render_units
+from descape import render_flat, render_paint, render_units, viewer_history
 from descape.render_cache import FlatChunkCache
 from testkit.render_family import set_render_global
 
@@ -628,6 +635,42 @@ def test_other_flat_edits_of_an_off_centre_unit_repaint_its_spill(art, monkeypat
         conftest.close_window(window)
 
 
+PALISADE = 72  # the art fixture draws each stored shape in its own colour
+
+
+def test_a_wall_move_repaints_the_spill_of_an_off_centre_neighbour_it_reshapes(art, monkeypatch) -> None:  # noqa: F811
+    """TASK-735: B at x 17.7 (spilling into tile 18) stores the diagonal-run
+    shape 4 with one neighbour (C, NE), so it draws the tower. A Shift Nudge
+    brings A to its SW: B now draws 4 with no rewrite (it already stores 4), so
+    only A is in the edit, and its 8-neighbour widening reaches B's tile but
+    not tile 18. Every level must still equal a fresh cache."""
+    from PyQt5.QtCore import Qt
+
+    from descape import unit_sprites
+
+    window = _window()
+    try:
+        _setup_units(window)
+        model = window._ensure_unit_edits()
+        with window._unit_edit(model, "Setup", [1]):
+            wall_a = model.add(1, PALISADE, 15.5, 27.5)
+            wall_b = model.add(1, PALISADE, 17.7, 26.5, rotation=4.0)
+            model.add(1, PALISADE, 18.5, 25.5)
+        _pin_view(window, monkeypatch, 0)
+        _select(window, 1, wall_a)
+        b_draw = lambda: render_units.wall_variant_rotation_overrides(window.scenario).get(  # noqa: E731
+            (1, window.scenario.unit_manager.units[1].index(wall_b))
+        )
+        assert b_draw() == unit_sprites.WALL_TOWER, "B does not draw the tower before the move"
+        before = _warm(window)
+        assert window.on_unit_nudge(1, 0, Qt.ShiftModifier)
+        assert (int(wall_a.x), int(wall_a.y)) == (16, 27)
+        assert wall_b.rotation == 4.0 and b_draw() is None, "B was rewritten, or still draws an override"
+        _check(window, "Shift Nudge of A beside B", before)
+    finally:
+        conftest.close_window(window)
+
+
 def test_a_plain_flat_nudge_with_sprites_off_repaints_the_spill(art, monkeypatch) -> None:  # noqa: F811
     """T3: T1's first two steps with Show sprites off, where the coloured rect
     shifts by the same offset."""
@@ -641,3 +684,197 @@ def test_a_plain_flat_nudge_with_sprites_off_repaints_the_spill(art, monkeypatch
         _nudge_and_check(window, units[0], _NUDGES[:2])
     finally:
         conftest.close_window(window)
+
+
+# --- TASK-576: wall Delete, GAIA restore and the Eraser's window splice ------
+
+_RUN_Y = 26
+
+
+def _palisade_run(window, xs) -> dict:
+    """An integer-encoded PALISADE run on _RUN_Y: ends store the tower (2), the rest 0."""
+    model = window._ensure_unit_edits()
+    with window._unit_edit(model, "Setup", [1]):
+        return {
+            x: model.add(1, PALISADE, x + 0.5, _RUN_Y + 0.5, rotation=0.0 if min(xs) < x < max(xs) else 2.0)
+            for x in xs
+        }
+
+
+def _filler(window) -> None:
+    """Off-view units, so a 1-unit batch stays under _if_spliceable()'s cost ratio."""
+    model = window._ensure_unit_edits()
+    with window._unit_edit(model, "Setup", [3]):
+        for i in range(2 * viewer_history._SPLICE_COST_RATIO):
+            model.add(3, VILLAGER, 50.5 + i, 60.5)
+
+
+def _spy_refreshes(window, monkeypatch) -> list:
+    refreshes = []
+    real = window._after_unit_mutation
+    monkeypatch.setattr(
+        window, "_after_unit_mutation", lambda changed=None, **kw: (refreshes.append(changed), real(changed, **kw))[1]
+    )
+    return refreshes
+
+
+def _assert_fresh(window, what: str, levels=LEVELS) -> None:
+    for mip in levels:
+        assert np.array_equal(_level(window, mip), _fresh(window, mip)), f"{what}: level {mip} differs from a fresh cache"
+
+
+def test_a_reshaping_wall_delete_splices_and_its_undo_and_redo_match_fresh(art, monkeypatch) -> None:  # noqa: F811
+    """T3: GH #340's single Delete of a mid-run wall hands _after_unit_mutation()
+    one splice list, walks no rows, rewrites both neighbours to run ends, and
+    leaves every level like a fresh cache; undo and redo do too."""
+    from PyQt5.QtCore import Qt
+
+    window = _window()
+    try:
+        _setup_units(window)
+        row = _palisade_run(window, range(18, 23))
+        _pin_view(window, monkeypatch, 0)
+        before = _warm(window)
+        refreshes = _spy_refreshes(window, monkeypatch)
+        counts = _count_paths(window, monkeypatch)
+
+        _select(window, 1, row[20])
+        window.on_unit_delete(Qt.NoModifier)
+
+        assert not any(u is row[20] for u in window.scenario.unit_manager.units[1])
+        assert (row[19].rotation, row[21].rotation) == (2.0, 2.0), "the neighbours were not rewritten"
+        assert len(refreshes) == 1 and refreshes[0], f"expected one spliced refresh: {refreshes}"
+        assert counts == {"splices": 1, "rows": 0}, counts
+        _check(window, "reshaping wall Delete", before)
+        after = _shown(window)
+        window.undo()
+        _check(window, "its undo", after)
+        window.redo()
+        _assert_fresh(window, "its redo")
+    finally:
+        conftest.close_window(window)
+
+
+def test_a_gaia_delete_undo_splices_its_mid_list_restore(art, monkeypatch) -> None:  # noqa: F811
+    """T4: undo of a GAIA unit's Delete puts it back mid-list, which now splices."""
+    from PyQt5.QtCore import Qt
+
+    window = _window()
+    try:
+        _setup_units(window)
+        _filler(window)
+        model = window._ensure_unit_edits()
+        with window._unit_edit(model, "Setup", [0]):
+            first = model.add(0, HERO, 18.5, 26.5)
+            model.add(0, HERO, 22.5, 26.5)
+        _pin_view(window, monkeypatch, 0)
+        _select(window, 0, first)
+        window.on_unit_delete(Qt.NoModifier)
+        before = _warm(window)
+        refreshes = _spy_refreshes(window, monkeypatch)
+        counts = _count_paths(window, monkeypatch)
+
+        window.undo()
+
+        assert window.scenario.unit_manager.units[0].index(first) == 0, "the fixture's restore is not mid-list"
+        assert len(refreshes) == 1 and refreshes[0] is not None, f"the undo went whole canvas: {refreshes}"
+        assert counts == {"splices": 1, "rows": 0}, counts
+        _check(window, "GAIA Delete undo", before)
+    finally:
+        conftest.close_window(window)
+
+
+def test_a_delete_that_reshapes_no_wall_leaves_a_stale_own_tile_index_unbuilt(art) -> None:  # noqa: F811
+    """Only GH #340's rewrites read the own-tile index: a plain Delete after an
+    undo (which leaves the index stale) must not pay a whole-map build for it."""
+    from PyQt5.QtCore import Qt
+
+    window = _window()
+    try:
+        _setup_units(window)
+        model = window._ensure_unit_edits()
+        with window._unit_edit(model, "Setup", [0]):
+            unit = model.add(0, HERO, 18.5, 26.5)
+        window.undo()
+        window.redo()
+        assert render_units.live_own_tile_index(window.scenario) is None, "the fixture's index is not stale"
+        unit = next(u for u in window.scenario.unit_manager.units[0] if (u.x, u.y) == (18.5, 26.5))
+        _select(window, 0, unit)
+        window.on_unit_delete(Qt.NoModifier)
+        assert render_units.live_own_tile_index(window.scenario) is None, "the Delete built the own-tile index"
+    finally:
+        conftest.close_window(window)
+
+
+def test_an_eraser_flush_over_a_wall_run_splices_inside_its_window(art, monkeypatch) -> None:  # noqa: F811
+    """T8: a level first built mid-stroke walks the live lists; the flush drops
+    it, splices the erased wall with its reshaped neighbours, and every level
+    equals a fresh cache after the flush and after the stroke ends."""
+    window = _window()
+    try:
+        _setup_units(window)
+        _filler(window)
+        row = _palisade_run(window, range(18, 23))
+        _pin_view(window, monkeypatch, 0)
+        window.eraser_action.setChecked(True)
+        window.brush_size_spin.setValue(1)
+        for name, action in window.eraser_target_actions.items():
+            action.setChecked(name == "buildings")
+        _level(window, 0)
+        assert 1 not in window._cache._level_icon_layers, "level 1 must first build inside the window"
+        refreshes = _spy_refreshes(window, monkeypatch)
+
+        window.on_edit_stroke_start()
+        window.on_edit_stroke_tiles([(20, _RUN_Y)], 0)
+        assert not any(u is row[20] for u in window.scenario.unit_manager.units[1])
+        _level(window, 1)  # a zoom onto a never-built level, mid-drag
+        assert ("icons", 1) in window._cache._window_built, "level 1 was not built inside the window"
+        window._erase_refresh_timer.stop()
+        window._flush_erase_refresh()
+
+        assert len(refreshes) == 1 and refreshes[0], f"the flush did not splice: {refreshes}"
+        assert any(s.unit is row[20] for s in refreshes[0])
+        _assert_fresh(window, "after the flush")
+        window.on_edit_stroke_end()
+        assert (row[19].rotation, row[21].rotation) == (2.0, 2.0)
+        _assert_fresh(window, "after the stroke end")
+    finally:
+        conftest.close_window(window)
+
+
+@pytest.mark.parametrize("style", ["stepped", "sloped"])
+def test_a_reshaping_wall_delete_in_stepped_and_sloped_matches_a_fresh_render(style, run_wall_install) -> None:  # noqa: F811
+    """T3's twin: the same single Delete, now handed splices, takes Stepped/Sloped's
+    wholesale sources with the reach-padded scoped repaint (const:remove)."""
+    from PyQt5.QtCore import Qt
+
+    from descape.render_cache import IsoChunkCache, SlopedChunkCache
+    from descape.viewer import ViewerWindow
+
+    conftest.ensure_qapp()
+    window = ViewerWindow()
+    try:
+        window.load_scenario(UNITS_FIXTURE_PATH)
+        window.terrain_style_combo.setCurrentText(style.capitalize())
+        window.show_garrisoned_action.setChecked(True)  # the fixture's garrisoned villager, as the oracle draws it
+        window.mode_combo.setCurrentText("Units")
+        assert isinstance(window._cache, IsoChunkCache if style == "stepped" else SlopedChunkCache)
+        model = window._ensure_unit_edits()
+        with window._unit_edit(model, "Add walls", [1]):
+            row = {x: model.add(1, RUN_WALL_CONST, x + 0.5, 40.5, rotation=RUN_WALL_RADIAN) for x in range(38, 43)}
+        canvas_w, canvas_h = window._cache.canvas_dims(0)
+        before = window._cache.render_rect(0, 0, canvas_w, canvas_h).copy()
+        refreshes = []
+        real = window._after_unit_mutation
+        window._after_unit_mutation = lambda changed=None, **kw: (refreshes.append(changed), real(changed, **kw))[1]
+
+        _select(window, 1, row[40])
+        window.on_unit_delete(Qt.NoModifier)
+
+        assert len(refreshes) == 1 and refreshes[0], f"expected one spliced refresh: {refreshes}"
+        after = window._cache.render_rect(0, 0, canvas_w, canvas_h).copy()
+        assert not np.array_equal(after, before)
+        assert np.array_equal(after, _oracle(style, window.scenario, sprites=True)[:canvas_h, :canvas_w])
+    finally:
+        window.edit_history.mark_saved()
+        window.close()

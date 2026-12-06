@@ -42,12 +42,15 @@ from descape.unit_model import (
     reanchored,
 )
 from descape.viewer_common import (
-    OFF_GRID_FALLBACK_MESSAGE,
+    BUILDINGS_ON_GRID_REASON,
     _garrison_referrers,
     _ghost_entry,
     _team_colors,
     _unit_name,
     clamp_group_delta,
+    grid_bound_axes,
+    holds_grid_bound_building,
+    off_grid_status,
 )
 
 # D2's arrow-key nudge amounts, in tiles: a fine nudge, and Shift's whole-tile
@@ -509,14 +512,20 @@ class _ViewerUnitMoveMixin:
             if self._garrison_units(host_entry, entries) and turned:
                 self._log_status("Move: the turn was dropped, since a garrisoned unit keeps its facing")
             return
-        if group:
-            self._move_group(entry, pos, modifiers)
-            return
+        with self._macro_unit_move(key, entry, group) as move:
+            if group:
+                self._move_group(entry, pos, modifiers, move)
+                return
+            stand_in = self._drag_stand_in(entry, False)
+            point = self._placement_point(pos, modifiers, unit_const=stand_in.unit_const)
+            if point is None:
+                return
+            move["by"] = [point[0] - stand_in.x, point[1] - stand_in.y]
+            self._commit_unit_drag_to(entry, stand_in, point)
+
+    def _commit_unit_drag_to(self, entry, stand_in, point) -> None:
+        """A single unit's drop on the resolved map `point`, turned as `stand_in` (_drag_stand_in())."""
         unit = entry.unit
-        stand_in = self._drag_stand_in(entry, False)
-        point = self._placement_point(pos, modifiers, unit_const=stand_in.unit_const)
-        if point is None:
-            return
         model = self._ensure_unit_edits()
         if model is None:
             return
@@ -717,7 +726,8 @@ class _ViewerUnitMoveMixin:
         None. Snapped moves by whole tiles from the press's cover tile, so
         every member keeps its parity; off-grid moves the anchor onto the point,
         as a single off-grid move does. Both measure each member as the
-        drag's turn leaves it (_drag_stand_in()), a gate's new span included."""
+        drag's turn leaves it (_drag_stand_in()), a gate's new span included.
+        A group holding a building bigger than 1x1 moves by whole tiles (GH #163)."""
         index = self.map_view._unit_index
         if index is None:
             return None
@@ -726,15 +736,20 @@ class _ViewerUnitMoveMixin:
             return None
         pos = self.map_view._clamped_to_map_rect(pos)
         point, fell_back = self._resolve_placement_point(pos, modifiers)
-        if commit and fell_back:
-            self._log_status(OFF_GRID_FALLBACK_MESSAGE)
-        off_grid = self._off_grid_requested(modifiers)
+        stand_ins = [self._drag_stand_in(e, True) for e in entries]
+        kept = self._off_grid_requested(modifiers) and holds_grid_bound_building(stand_ins)
+        off_grid = self._off_grid_requested(modifiers) and not kept
+        if kept and point is not None:
+            # The picked tile, as a plain snapped drag takes it, not the floor of the exact point.
+            point = tuple(t + 0.5 for t in self.map_view._pick_tile(pos))
         if point is None:
             # Off the diamond in Stepped/Sloped: the ground-plane point, which the clamp then pulls in.
             ground = self.map_view.ground_map_point(pos)
             if ground is None:
                 return None
             point = ground if off_grid else (math.floor(ground[0]) + 0.5, math.floor(ground[1]) + 0.5)
+        if commit and (message := off_grid_status(fell_back, kept)):
+            self._log_status(message)
         unit = self._drag_stand_in(anchor, True)
         if off_grid:
             dx, dy = point[0] - unit.x, point[1] - unit.y
@@ -742,14 +757,21 @@ class _ViewerUnitMoveMixin:
             grab = self._drag_grab_tile or (int(unit.x), int(unit.y))
             dx, dy = math.floor(point[0]) - grab[0], math.floor(point[1]) - grab[1]
         mm = self.scenario.map_manager
-        dx, dy, clamped = clamp_group_delta(
-            [self._drag_stand_in(e, True) for e in entries], dx, dy, mm.map_width, mm.map_height, whole_tiles=not off_grid
-        )
+        dx, dy, clamped = clamp_group_delta(stand_ins, dx, dy, mm.map_width, mm.map_height, whole_tiles=not off_grid)
         return entries, dx, dy, clamped
 
-    def _move_group(self, anchor, pos, modifiers) -> None:
-        """on_unit_move for a key in a 2+ selection: every member moves by the
-        same clamped delta, in one undo record (GH #75).
+    def _move_group(self, anchor, pos, modifiers, move: dict) -> None:
+        """on_unit_move for a key in a 2+ selection; `move` takes the clamped delta as its `by`."""
+        resolved = self._group_delta(anchor, pos, modifiers, commit=True)
+        if resolved is None:
+            return
+        entries, dx, dy, clamped = resolved
+        move["by"] = [dx, dy]
+        self._move_group_by(entries, dx, dy, clamped)
+
+    def _move_group_by(self, entries, dx, dy, clamped: bool) -> None:
+        """_move_group()'s drop: every member moves by the same clamped delta,
+        in one undo record (GH #75).
 
         A turn the drag holds lands on each member at its own spot, then the
         delta (GH #280). With a zero delta that is a turn in place: only the
@@ -758,10 +780,6 @@ class _ViewerUnitMoveMixin:
         A turned gate's corner pieces land on its turned ends either way, and
         with a turn pending a selected piece of a selected gate rides with it
         rather than turning or being judged on its own (TASK-532)."""
-        resolved = self._group_delta(anchor, pos, modifiers, commit=True)
-        if resolved is None:
-            return
-        entries, dx, dy, clamped = resolved
         if self._drag_turn:
             # TASK-532: a selected corner piece of a selected gate turns with it and is never judged.
             entries = self._without_carried_pieces(entries)
@@ -1538,10 +1556,19 @@ class _ViewerUnitMoveMixin:
         entries = [e for e in (index.entry_for_key(k) for k in self._selection) if e is not None]
         if not entries:
             return False
+        with self._macro_unit_op("nudge", modifiers=modifiers, dx=dx, dy=dy):
+            return self._nudge_entries(entries, dx, dy, modifiers)
+
+    def _nudge_entries(self, entries, dx: int, dy: int, modifiers) -> bool:
+        """on_unit_nudge()'s step, inside its macro step's scope."""
         model = self._ensure_unit_edits()
         if model is None:
             return False
-        whole_tiles = bool(modifiers & Qt.ShiftModifier)
+        # GH #163: along a building's span>1 axis the step is a whole tile, so it never moves in the file and not on screen.
+        kept = not modifiers & Qt.ShiftModifier and any(
+            (gx and dx) or (gy and dy) for gx, gy in (grid_bound_axes(e.unit.unit_const) for e in entries)
+        )
+        whole_tiles = bool(modifiers & Qt.ShiftModifier) or kept
         step = _UNIT_NUDGE_STEP_SHIFT if whole_tiles else _UNIT_NUDGE_STEP
         mm = self.scenario.map_manager
         _cx, _cy, clamped = clamp_group_delta(
@@ -1557,7 +1584,7 @@ class _ViewerUnitMoveMixin:
         label = "Nudge unit" if len(entries) == 1 else f"Nudge {len(entries)} units"
         clauses = self._gate_move_clauses(
             self._move_units(model, entries, dx * step, dy * step, label), [e.unit for e in entries]
-        )
+        ) + (f"; a whole tile, since {BUILDINGS_ON_GRID_REASON}" if kept else "")
         if len(entries) == 1:
             unit = entries[0].unit
             self._log_status(f"Moved {_unit_name(unit.unit_const)} to ({unit.x:g}, {unit.y:g}){clauses}")

@@ -124,7 +124,7 @@ def test_an_undone_lift_or_one_back_where_it_started_is_no_step(windows):
     assert [s.kind for s in recording.steps] == ["region"] and not recording.unrecorded
 
 
-def test_a_units_lift_is_not_recorded_and_counted_once(windows):
+def test_a_units_lift_is_one_selected_units_step(windows):
     window = windows()
     window.mode_combo.setCurrentText(settings.MODE_LABELS["units"])
     window._selection = [unit_pick.unit_key(1, unit) for unit in window.scenario.unit_manager.units[1][:2]]
@@ -134,7 +134,10 @@ def test_a_units_lift_is_not_recorded_and_counted_once(windows):
     window.on_selection_transform(CW)
     assert window._apply_lift_key()
     recording = window.stop_macro_recording()
-    assert recording.steps == () and [count for _label, count in recording.unrecorded] == [1], recording.unrecorded
+    assert [(s.kind, s.data["op"], s.data["args"]) for s in recording.steps] == [
+        (macro_steps.UNITS, "transform", {"element": mirror_tools.compose(CW, CW)})
+    ]
+    assert not recording.unrecorded
 
 
 def test_a_lift_never_applied_with_enter_is_still_its_step(windows):

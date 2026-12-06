@@ -9,6 +9,10 @@ game's content root:
 - each graphic SLP, the first archive in drs_archive.AOC_GRAPHICS_ORDER
   holding its id winning, as resources/_common/drs/graphics/slp_<id>.slp,
   bytes as stored;
+- each terrain.drs SLP, a terrain's n x n diamond tiles, as the square
+  texture resources/_common/terrain/textures/2x/slp_<id>.png
+  (terrain_mosaic.square_texture()); one that will not decode is skipped,
+  logged, and its terrain draws its flat colour;
 - blendomatic.dat, copied to resources/_common/dat/blendomatic_x1.dat;
 - interfac.drs' palette (bina PALETTE_ID) under resources/_common/palettes/,
   with a palettes.conf naming it and playercolor_white.pal, a neutral
@@ -18,9 +22,12 @@ game's content root:
   language_x1_p1.dll (a later one winning), as
   resources/<lang>/strings/key-value/key-value-strings-utf8.txt, <lang> from
   the tables' resource language (Game.strings_any_language reads it
-  whatever DEscape's own language is).
+  whatever DEscape's own language is);
+- interfac.drs' unit, building and tech icon SLPs, one PNG per frame named
+  by the .dat's icon id, in the folders DE keeps its portraits in
+  (write_portraits(); games.AOC.icon_suffix tells the lookup they are PNGs).
 
-Terrain textures and portraits come in later stages. `key` hashes the install
+`key` hashes the install
 path, each source file's name, size and mtime, and ROOT_FORMAT, which any
 change to what the builder writes bumps. A root is built in a staging folder
 beside its target and renamed into place whole, so a complete root never
@@ -31,9 +38,9 @@ deleted by hand, which is safe while the 1999 game is not shown.
 The builder only reads the install, and its output is the user's own derived
 data, never committed or shipped. Qt-free.
 
-HD Edition's root is a second recipe of the same shape (descape/hd_content.py);
-recipe() gives the module for a Game.install kind, and callers reach either
-through it.
+HD Edition's root is a second recipe of the same shape (descape/hd_content.py),
+Age of Empires' a third (descape/aoe1_content.py); recipe() gives the module
+for a Game.install kind, and callers reach each through it.
 """
 
 from __future__ import annotations
@@ -53,7 +60,7 @@ import yaml
 from descape import drs_archive, games
 
 # Bump on any change to what build_root() writes: every user's root is rebuilt once.
-ROOT_FORMAT = 1
+ROOT_FORMAT = 4
 CACHE_ROOT = Path(platformdirs.user_cache_dir("DEscape", appauthor=False)) / "game_roots" / "aoc"
 META_NAME = "root.json"
 INSTALL_ENV = "AOC_INSTALL_PATH"
@@ -64,10 +71,13 @@ PLACEHOLDER = "The folder holding language.dll and Data/"
 DATA_DIR = "Data"
 # What validate_install() asks of an install, besides one of games.AOC.dat_subpaths.
 REQUIRED_FILES = ("Data/graphics.drs", "Data/terrain.drs", "Data/interfac.drs", "language.dll")
+# The Conquerors' strings, asked for with its .dat: without them its own units show .dat codes, not names.
+EXPANSION_FILES = ("language_x1.dll",)
 STRINGS_DLLS = ("language.dll", "language_x1.dll", "language_x1_p1.dll")
 BLENDOMATIC = "Data/blendomatic.dat"
 
 GRAPHICS_SUBPATH = "resources/_common/drs/graphics"
+TERRAIN_DRS = "Data/terrain.drs"
 BLENDOMATIC_SUBPATH = "resources/_common/dat/blendomatic_x1.dat"
 PALETTE_SUBPATH = "resources/_common/palettes"
 STRINGS_SUBPATH = "resources/{lang}/strings/key-value/key-value-strings-utf8.txt"
@@ -78,6 +88,13 @@ WHITE_PLAYER_PALETTE = "playercolor_white.pal"
 # Player 7's player_color_base in the AoC .dat: palette 128..135 is a grey ramp. Every base is a multiple of 8.
 GREY_RAMP_BASE = 128
 RAMP_LENGTH = 8
+# interfac.drs' icon SLPs, each written where DE keeps that portrait set (asset_source's icon folders).
+# Buildings: 50705, the first of the four architecture sets (50705..50708), whose castles match.
+PORTRAIT_SETS = (
+    (50730, "widgetui/textures/ingame/units"),
+    (50705, "widgetui/textures/ingame/buildings"),
+    (50729, "widgetui/textures/ingame/tech"),
+)
 
 # A resource language id (LANGID) to DE's folder under resources/: whole ids first, then the primary language.
 _LANG_FOLDERS = {0x0404: "tw", 0x080A: "mx", 0x0416: "br"}
@@ -98,7 +115,10 @@ class RootBuildError(RuntimeError):
 
 
 # Each Game.install kind with a derived root, to the module building it; each has this module's public functions.
-_RECIPES = {games.AOC_INSTALL: "descape.legacy_content", games.HD_INSTALL: "descape.hd_content"}
+_RECIPES = {
+    games.AOC_INSTALL: "descape.legacy_content", games.HD_INSTALL: "descape.hd_content",
+    games.AOE1_INSTALL: "descape.aoe1_content",
+}
 
 
 def recipe(install: str):
@@ -166,15 +186,16 @@ def validate_install(path: Path) -> tuple[bool, str]:
     missing = [rel for rel in REQUIRED_FILES if (found := _find(path, rel)) is None or not found.is_file()]
     if missing:
         return False, f"Not an Age of Kings / The Conquerors install: missing {', '.join(missing)}"
-    if _dat(path) is None:
-        return False, f"No Conquerors data here ({' or '.join(games.AOC.dat_subpaths)}): an Age of Kings-only install is not supported"
+    if _dat(path) is None or any((found := _find(path, rel)) is None or not found.is_file() for rel in EXPANSION_FILES):
+        wanted = f"{' or '.join(games.AOC.dat_subpaths)} with {', '.join(EXPANSION_FILES)}"
+        return False, f"No Conquerors data here ({wanted}): an Age of Kings-only install is not supported"
     return True, "The Conquerors install found."
 
 
 def source_files(install: Path) -> list[Path]:
     """Every install file build_root() reads, the ones present."""
     rels = [f"{DATA_DIR}/{name}" for name in drs_archive.AOC_GRAPHICS_ORDER]
-    rels += ["Data/interfac.drs", "Data/terrain.drs", BLENDOMATIC, *STRINGS_DLLS]
+    rels += ["Data/interfac.drs", TERRAIN_DRS, BLENDOMATIC, *STRINGS_DLLS]
     return [p for rel in rels if (p := _find(install, rel)) is not None and p.is_file()]
 
 
@@ -231,14 +252,16 @@ def build_root(install: Path, progress: Progress | None = None) -> Path:
     key = root_key(install)
     target = CACHE_ROOT / key
     CACHE_ROOT.mkdir(parents=True, exist_ok=True)
-    # What a bad file can fail is read first, so a failed build leaves no 90 MB staging folder behind.
+    # What a bad file can fail is read first, so a failed build leaves no 130 MB staging folder behind.
     step(0, "reading the game's palette and names")
     palette_bytes, ramp = _read_palette(install)
     strings, lang = _read_strings(install)
     staging = CACHE_ROOT / f"{key}.partial-{os.getpid()}-{secrets.token_hex(4)}"
     staging.mkdir()
     step(5, "unpacking the unit art")
-    count = _write_graphics(install, staging, lambda share: step(5 + round(85 * share), "unpacking the unit art"))
+    count = _write_graphics(install, staging, lambda share: step(5 + round(80 * share), "unpacking the unit art"))
+    step(85, "building the terrain textures")
+    terrains = _write_terrains(install, staging, palette_bytes)
     step(90, "copying the palette, terrain blends and names")
     write_palettes(staging, palette_bytes, ramp)
     blend = _find(install, BLENDOMATIC)
@@ -246,7 +269,11 @@ def build_root(install: Path, progress: Progress | None = None) -> Path:
         (staging / BLENDOMATIC_SUBPATH).parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(blend, staging / BLENDOMATIC_SUBPATH)
     _write_strings(staging, strings, lang)
-    meta = {"format": ROOT_FORMAT, "key": key, "install": str(install), "language": lang, "graphics": count}
+    portraits = _write_icons(install, staging, palette_bytes, ramp)
+    meta = {
+        "format": ROOT_FORMAT, "key": key, "install": str(install), "language": lang,
+        "graphics": count, "terrains": terrains, "portraits": portraits,
+    }
     (staging / META_NAME).write_text(json.dumps(meta, indent=1) + "\n", encoding="utf-8")
     step(100, "done")
     return _place(staging, target)
@@ -276,6 +303,110 @@ def _write_graphics(install: Path, out: Path, share: Callable[[float], None]) ->
     return len(ids)
 
 
+def _write_terrains(
+    install: Path, out: Path, palette_bytes: bytes, terrain_drs: str = TERRAIN_DRS, tag: str = "aoc",
+    slope_frames: int = 0, tile_px: int | None = None,
+) -> int:
+    """Each terrain.drs SLP as its square texture under out's TERRAIN_TEXTURE_SUBPATH; the count written.
+    `terrain_drs`: the archive under `install`; `tag` names the root in log lines (aoe1_content passes its own).
+    `slope_frames`: how many frames after the flat mosaic are left out; `tile_px`: the diamond's width, the
+    1999 game's when None."""
+    import numpy as np
+    from PIL import Image
+
+    from descape import asset_source, debug_log, slp_decoder, smx_decoder, terrain_mosaic
+
+    palette = smx_decoder.palette_array(_jasc_rows(palette_bytes))
+    folder = out / asset_source.TERRAIN_TEXTURE_SUBPATH
+    folder.mkdir(parents=True)
+    try:
+        archive = drs_archive.DrsArchive(_find(install, terrain_drs))
+    except (OSError, ValueError, struct.error) as exc:  # the unit art stands without it: every terrain draws flat
+        debug_log.log(f"{tag} root: terrain.drs not read ({exc})", level=debug_log.WARNING)
+        return 0
+    written = 0
+    for slp_id in archive.ids("slp"):
+        try:
+            frames = terrain_frames(archive, slp_id, palette)
+            if len(frames) <= slope_frames:
+                raise ValueError(f"{len(frames)} frames, no flat mosaic before its {slope_frames} slope frames")
+            flat = frames[: len(frames) - slope_frames] if slope_frames else frames
+            texture = terrain_mosaic.square_texture(flat, tile_px or terrain_mosaic.SOURCE_TILE_PX)
+        except (slp_decoder.SLDError, ValueError) as exc:
+            debug_log.log(f"{tag} root: terrain slp_{slp_id} not built ({exc})", level=debug_log.WARNING)
+            continue
+        Image.fromarray(np.ascontiguousarray(texture)).save(folder / f"slp_{slp_id}.png")
+        written += 1
+    return written
+
+
+def _write_icons(install: Path, out: Path, palette_bytes: bytes, ramp) -> int:
+    from descape import smx_decoder
+
+    archive = drs_archive.DrsArchive(_find(install, "Data/interfac.drs"))
+    palette = smx_decoder.palette_array(_jasc_rows(palette_bytes))
+    return write_portraits(archive, out, palette, smx_decoder.player_shades(ramp))
+
+
+def write_portraits(archive, out: Path, palette, shades) -> int:
+    """Each frame of interfac.drs' icon SLPs (PORTRAIT_SETS) as out/<folder>/<frame:03d>_<slp id>.png, the
+    frame index being the .dat's icon id; the count written. Player colour is left transparent over its grey
+    shading (`shades`, the neutral ramp's), as DE's portraits keep it (catalog_thumbs.tinted()). A set or
+    frame that will not decode is skipped, logged."""
+    import numpy as np
+    from PIL import Image
+
+    from descape import debug_log, slp_decoder
+
+    written = 0
+    for slp_id, subpath in PORTRAIT_SETS:
+        folder = out / subpath
+        folder.mkdir(parents=True, exist_ok=True)
+        try:
+            art = slp_decoder.SLPArt(archive.read("slp", slp_id))
+        except (KeyError, ValueError, struct.error) as exc:
+            debug_log.log(f"portraits: icon slp_{slp_id} not read ({exc})", level=debug_log.WARNING)
+            continue
+        for index in range(art.frame_count):
+            try:
+                frame = art.decode_frame(index, palette=palette, shades=shades)
+            except slp_decoder.SLDError as exc:
+                debug_log.log(f"portraits: icon slp_{slp_id} frame {index} not built ({exc})", level=debug_log.WARNING)
+                continue
+            if frame.main is None:
+                continue
+            rgba = frame.main.copy()
+            if frame.playercolor is not None:
+                rgba[frame.playercolor[..., 3] > 0, 3] = 0
+            Image.fromarray(np.ascontiguousarray(rgba)).save(folder / f"{index:03d}_{slp_id}.png")
+            written += 1
+    return written
+
+
+def terrain_frames(archive, slp_id: int, palette) -> list:
+    """terrain.drs SLP slp_id's frames as RGBA diamonds in stored order. ValueError for an empty frame."""
+    from descape import slp_decoder
+
+    art = slp_decoder.SLPArt(archive.read("slp", slp_id))
+    frames = [art.decode_frame(i, palette=palette).main for i in range(art.frame_count)]
+    if any(frame is None for frame in frames):
+        raise ValueError("an empty frame")
+    return frames
+
+
+def terrain_archive(install: Path):
+    """(the install's terrain.drs, its palette array) for terrain_frames(): the terrain review pack."""
+    from descape import smx_decoder
+
+    raw, _ramp = _read_palette(install)
+    return drs_archive.DrsArchive(_find(install, TERRAIN_DRS)), smx_decoder.palette_array(_jasc_rows(raw))
+
+
+def _jasc_rows(raw: bytes) -> list[tuple[int, ...]]:
+    lines = raw.decode("latin-1").splitlines()
+    return [tuple(int(v) for v in line.split()[:3]) for line in lines[3 : 3 + int(lines[2])] if line.strip()]
+
+
 def _read_palette(install: Path) -> tuple[bytes, list[tuple[int, int, int]]]:
     """interfac.drs' JASC palette as stored, and the neutral player ramp from it. ValueError for a bad or short one."""
     raw = drs_archive.DrsArchive(_find(install, "Data/interfac.drs")).read("bina", PALETTE_ID)
@@ -287,7 +418,7 @@ def palette_ramp(raw: bytes, where: str) -> list[tuple[int, int, int]]:
     lines = raw.decode("latin-1").splitlines()
     if len(lines) < 3 or lines[0].strip() != "JASC-PAL":
         raise ValueError(f"{where} {PALETTE_ID} is not a JASC-PAL palette")
-    palette = [tuple(int(v) for v in line.split()[:3]) for line in lines[3:3 + int(lines[2])] if line.strip()]
+    palette = _jasc_rows(raw)
     if len(palette) < GREY_RAMP_BASE + RAMP_LENGTH:
         raise ValueError(f"{where} palette {PALETTE_ID} holds {len(palette)} colours, not 256")
     return [palette[GREY_RAMP_BASE + i % RAMP_LENGTH] for i in range(256)]
@@ -308,10 +439,11 @@ def jasc_palette(colours) -> str:
     return f"JASC-PAL\r\n0100\r\n{len(colours)}\r\n{rows}"
 
 
-def _read_strings(install: Path) -> tuple[dict[int, str], str]:
+def _read_strings(install: Path, dlls: tuple[str, ...] = STRINGS_DLLS) -> tuple[dict[int, str], str]:
+    """`dlls`' string tables merged, a later one winning, and the first one's DE language folder."""
     merged: dict[int, str] = {}
     langs: list[int] = []
-    for name in STRINGS_DLLS:
+    for name in dlls:
         path = _find(install, name)
         if path is None or not path.is_file():
             continue

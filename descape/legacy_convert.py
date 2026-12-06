@@ -75,7 +75,6 @@ class ConversionReport:
     dropped_consts: Counter = field(default_factory=Counter)  # const -> units, unknown to the AoE2 tables
     links_cut: int = 0  # garrison links to a missing host, or to the unit itself
     unmeasured_band: str | None = None  # a band with no DE-import pair: rules are The Conquerors'
-    aok_links_cleared: int = 0  # AoK's 0 "not garrisoned"
     renumbered: int = 0  # negative or repeated reference_ids given fresh ones
     rewritten: Counter = field(default_factory=Counter)  # rule -> units whose image it set
     kept_gate_rotations: int = 0  # gates with a nonzero stored rotation, unmeasured
@@ -105,8 +104,6 @@ class ConversionReport:
             out.append(f"Left out {n} units of {len(self.dropped_consts)} object types AoE2:DE does not have.")
         if self.links_cut:
             out.append(f"Unloaded {self.links_cut} garrisoned units whose host is not on the map or is the unit itself.")
-        if self.aok_links_cleared:
-            out.append(f"Read {self.aok_links_cleared} Age of Kings garrison fields of 0 as not garrisoned.")
         if self.renumbered:
             out.append(f"Gave {self.renumbered} units with a negative or repeated id a new one.")
         if self.kept_gate_rotations:
@@ -268,16 +265,12 @@ def plan_units(legacy: LoadedScenario, rng: random.Random, report: ConversionRep
             report.renumbered += 1
         seen.add(rid)
         ids[id(unit)] = rid
-    aok = legacy.source_format.game == scenario_format.AOK
     out: list[list[dict]] = []
     for row in kept:
         specs = []
         for unit in row:
             host = unit.garrisoned_in_id
-            if aok and host == 0:
-                host = -1
-                report.aok_links_cleared += 1
-            elif host != -1 and (host not in seen or host == ids[id(unit)]):
+            if host != -1 and (host not in seen or host == ids[id(unit)]):
                 host = -1
                 report.links_cut += 1
             rule = unit_rule(unit.unit_const)

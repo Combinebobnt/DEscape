@@ -15,6 +15,9 @@ from descape import debug_log, perf_trace
 
 @pytest.fixture(autouse=True)
 def _fresh_trace_state(monkeypatch):
+    # Its import registers the real idle scheduler: done first, the restore below keeps it.
+    from descape import viewer_canvas  # noqa: F401
+
     debug_log.clear()
     # Reset module state directly rather than via flush() (which is itself
     # under test and a no-op while disabled) -- a leftover step from a test
@@ -123,6 +126,7 @@ def test_watchdog_lateness_includes_the_ending_reader(monkeypatch):
         clock.t += 0.2
         return "1000000 0 1"
 
+    monkeypatch.setattr(ts.time, "thread_time_ns", lambda: 1000000)
     monkeypatch.setattr(ts.sys, "platform", "linux")
     monkeypatch.setattr(ts, "resource", SimpleNamespace(RUSAGE_THREAD=99, getrusage=lambda scope: usage))
     monkeypatch.setattr(ts, "SCHEDSTAT", SimpleNamespace(read_text=read))
@@ -607,6 +611,17 @@ def test_level_events_inside_an_op_print_on_its_line_and_alone_still_flush_a_vie
     lines = _lines()
     assert lines[0].endswith("| levels: -1 flush>rebuild 3.0ms (op:zoom)")
     assert lines[1].startswith("perf view: levels: -2 build 40.0ms (other)")
+
+
+def test_placeholder_counts_aggregate_but_do_not_print_as_timings(clock):
+    with perf_trace.where("repaint"):
+        for missing in (2.0, 1.0):
+            perf_trace.level_event("placeholder<0", 2, 0.0, split={"missing 0": missing, "missing -1": 0.0})
+    [event] = perf_trace._level_events.values()
+    assert event.split == {"missing 0": 3.0, "missing -1": 0.0}
+    perf_trace.flush_idle()
+    assert "levels: 2 placeholder<0 0.0ms x2 (repaint)" in _lines()[0]
+    assert "missing " not in _lines()[0]
 
 
 def test_level_warm_ticks_join_the_warm_bucket(clock):
@@ -1167,3 +1182,142 @@ def test_a_sub_phase_is_null_without_its_parent_open(clock):
     perf_trace.enable(False)
     with perf_trace.phase("unit_plan"):
         assert perf_trace.sub_phase("unit_plan", "scan") is perf_trace._NULL_PHASE
+
+
+# --- viewport paint (TASK-644) -------------------------------------------------
+
+
+def _viewport(clock, ms: float, items: tuple[float, ...] = (), first_paint: bool = False) -> None:
+    """One viewport event of `ms` total wrapping timed canvas paints `items`."""
+    with perf_trace.viewport_paint():
+        for item_ms in items:
+            with perf_trace.phase("repaint"):
+                clock.advance(item_ms)
+            if first_paint:
+                perf_trace.first_paint_done()
+        clock.advance(ms - sum(items))
+
+
+def test_a_viewport_event_is_its_own_figure_and_leaves_item_repaints_alone(clock):
+    perf_trace.begin_drag()
+    _timed_phase(clock, "patch", 1)
+    perf_trace.step()
+    _timed_phase(clock, "patch", 1)
+    perf_trace.step()
+    with perf_trace.viewport_paint():
+        with perf_trace.phase("repaint"):
+            with perf_trace.repaint_phase("rings"):
+                clock.advance(1)
+            clock.advance(1)
+        with perf_trace.phase("repaint"):
+            clock.advance(1)
+        clock.advance(9)
+    perf_trace.end_drag("draw")
+    lines = _lines()
+    assert ", 1.00 steps/repaint" in lines[0], "steps/repaint still counts item calls"
+    assert lines[2] == (
+        "  | repaint: 2 calls, 3ms total (max 2.0) [rings 1.0 x1; other 2.0], "
+        "viewport paint: 1 events, 12ms total (max 12.0)"
+    )
+    assert perf_trace._viewport_durations == [] and perf_trace._repaint_durations == []
+
+
+def test_item_only_output_is_unchanged_without_a_viewport_event(clock):
+    _timed_phase(clock, "repaint", 2)
+    perf_trace.flush_idle()
+    assert _lines()[0].startswith("perf view: repaint: 1 calls, 2ms total (max 2.0), composite ")
+
+
+def test_a_viewport_only_event_schedules_idle_and_flushes_alone(clock):
+    calls = []
+    perf_trace.set_idle_scheduler(lambda: calls.append(1))
+    _viewport(clock, 4)
+    assert calls == [1]
+    perf_trace.flush_idle()
+    assert _lines()[-1].startswith("perf view: viewport paint: 1 events, 4ms total (max 4.0), composite ")
+    perf_trace.flush_idle()
+    assert len(_lines()) == 1, "flushed state carried over"
+    perf_trace.begin_drag()
+    _viewport(clock, 3)
+    perf_trace.flush("load")
+    assert _lines()[-1].startswith("perf load: viewport paint: 1 events, 3ms total"), "no fake item counts"
+    assert "steps/repaint" not in _lines()[-1]
+
+
+def test_an_armed_first_paint_flushes_at_viewport_exit_with_its_siblings(clock):
+    perf_trace.arm("load")
+    with perf_trace.viewport_paint():
+        with perf_trace.phase("repaint"):
+            clock.advance(5)
+        perf_trace.first_paint_done()
+        assert debug_log.get_log_text() == "(empty)", "flushed before the viewport event ended"
+        assert perf_trace._armed_label == "load"
+        clock.advance(7)  # a later sibling overlay item
+    assert _lines()[-1].startswith(
+        "perf load: repaint: 1 calls, 5ms total (max 5.0), viewport paint: 1 events, 12ms total (max 12.0)"
+    )
+    assert perf_trace._armed_label is None and not perf_trace._first_paint_deferred
+    perf_trace.flush_idle()
+    assert len(_lines()) == 1, "the load row printed twice"
+
+
+def test_a_viewport_event_without_the_first_canvas_signal_keeps_the_arm(clock):
+    perf_trace.arm("load")
+    _viewport(clock, 2)
+    assert perf_trace._armed_label == "load" and debug_log.get_log_text() == "(empty)"
+    # A direct/capture paint outside any viewport event still flushes at once.
+    with perf_trace.phase("repaint"):
+        clock.advance(1)
+    perf_trace.first_paint_done()
+    assert _lines()[-1].startswith("perf load: repaint: 1 calls, 1ms total (max 1.0), viewport paint: 1 events")
+
+
+def test_a_failed_viewport_paint_still_consumes_the_one_shot_arm(clock):
+    """The canvas signals first paint once, so a raising paint must not leave the arm stuck."""
+    perf_trace.arm("load")
+    with pytest.raises(RuntimeError), perf_trace.viewport_paint():
+        perf_trace.first_paint_done()
+        raise RuntimeError
+    assert perf_trace._viewport_depth == 0 and not perf_trace._first_paint_deferred
+    assert perf_trace._armed_label is None
+    assert _lines()[-1].startswith("perf load: viewport paint: 1 events")
+    perf_trace.arm("re-render")
+    _viewport(clock, 1)
+    assert perf_trace._armed_label == "re-render" and len(_lines()) == 1, "a later paint inherited the deferral"
+    _viewport(clock, 2, items=(1,), first_paint=True)
+    assert _lines()[-1].startswith("perf re-render: repaint: 1 calls, 1ms total (max 1.0), viewport paint: 2 events")
+
+
+def test_a_nested_or_reset_viewport_paint_counts_once_and_never_goes_negative(clock):
+    with perf_trace.viewport_paint():
+        with perf_trace.viewport_paint():
+            clock.advance(2)
+        clock.advance(3)
+    assert perf_trace._viewport_durations == [pytest.approx(5)]
+    with perf_trace.viewport_paint():
+        perf_trace.reset()
+    assert perf_trace._viewport_depth == 0
+    perf_trace.arm("load")
+    with perf_trace.phase("repaint"):
+        clock.advance(1)
+    perf_trace.first_paint_done()
+    assert _lines()[-1].startswith("perf load: repaint: 1 calls"), "a stale depth kept deferring"
+
+
+def test_a_viewport_stall_is_covered_once_with_its_nested_repaint(clock):
+    _viewport(clock, 300, items=(100,))
+    perf_trace.stall(300.0)
+    assert _lines()[-1] == (
+        "perf stall 300ms (in viewport paint; covered 300 of 300: viewport paint 300, repaint 100)"
+    )
+    assert perf_trace._step_totals == [] and perf_trace._current_step == {}
+
+
+def test_viewport_paint_is_the_null_context_while_disabled(clock):
+    perf_trace.enable(False)
+    assert perf_trace.viewport_paint() is perf_trace._NULL_PHASE
+    perf_trace.arm("load")
+    with perf_trace.viewport_paint():
+        clock.advance(5)
+    assert perf_trace._viewport_durations == [] and perf_trace._viewport_depth == 0
+    assert list(perf_trace._recent) == []

@@ -171,6 +171,7 @@ def test_a_pan_with_no_drag_prints_its_own_view_line(traced_window):
     map_view.scale(1.25, 1.25)
     assert _spin_until(lambda: "perf view: repaint:" in debug_log.get_log_text(), timeout_s=5.0)
     assert "perf drag" not in debug_log.get_log_text()
+    assert ", viewport paint: " in debug_log.get_log_text(), "TASK-644: the pan's viewport events"
 
 
 def _region_mouse(map_view, kind, tile) -> None:
@@ -200,6 +201,7 @@ def test_a_live_region_move_is_one_drag_line_naming_region_overlay(traced_window
     _region_mouse(map_view, "press", (22, 22))
     for tile in ((22, 22), (23, 22), (23, 22)):
         _region_mouse(map_view, "move", tile)
+        map_view.viewport().repaint()
     _region_mouse(map_view, "release", (23, 22))
 
     assert moved == [(1, 0, False)]
@@ -208,6 +210,7 @@ def test_a_live_region_move_is_one_drag_line_naming_region_overlay(traced_window
     drag = text[text.index("perf drag select-move:") :]
     assert drag.startswith("perf drag select-move: 2 steps"), drag
     assert "region_overlay " in drag, drag
+    assert ", viewport paint: " in drag, "TASK-644: the drag's viewport events"
 
 
 def test_escape_mid_select_drag_closes_its_drag_line(traced_window):
@@ -397,6 +400,8 @@ def test_the_first_paint_after_a_load_splits_its_repaint_into_its_phases(monkeyp
     try:
         [line] = [line for line in debug_log.get_log_text().splitlines() if "perf load: repaint" in line]
         assert "; blit " in line and "; other " in line, line
+        # TASK-644: the load row waits for its viewport event, so it carries that sample.
+        assert ", viewport paint: " in line, line
         if pooled:
             assert " [prepare " in line and "; join " in line, line
         else:
@@ -544,3 +549,48 @@ def test_a_trigger_ring_paint_records_a_rings_repaint_phase(traced_window):
     view.viewport().repaint()
     calls, _ms = perf_trace._repaint_phases["rings"]
     assert calls >= 2, "the fill and the outline each time their paint"
+
+
+def test_a_plain_scene_item_paints_inside_viewport_paint_not_repaint(traced_window, monkeypatch):
+    """TASK-644: a Qt item outside the canvas's `repaint` (as Select's ants are)
+    is timed only by the whole-event `viewport paint`."""
+    from PyQt5.QtGui import QPainterPath
+    from PyQt5.QtWidgets import QApplication, QGraphicsPathItem
+
+    class Clock:
+        t = 100.0
+
+        def perf_counter(self) -> float:
+            return self.t
+
+    clock = Clock()
+    painted = []
+
+    class CostlyItem(QGraphicsPathItem):
+        def paint(self, painter, option, widget=None):
+            super().paint(painter, option, widget)
+            painted.append(1)
+            clock.t += 0.040
+
+    view = traced_window.map_view
+    centre = view.mapToScene(view.viewport().rect().center())
+    path = QPainterPath()
+    path.addRect(centre.x() - 20, centre.y() - 20, 40, 40)
+    item = CostlyItem(path)
+    item.setZValue(1e9)
+    view.scene().addItem(item)
+    QApplication.processEvents()
+    monkeypatch.setattr(perf_trace, "time", clock)
+
+    def sample() -> tuple[float, float]:
+        perf_trace._clear_repaints()
+        painted.clear()
+        view.viewport().repaint()
+        assert perf_trace._viewport_durations, "no viewport paint event was timed"
+        return sum(perf_trace._viewport_durations), sum(perf_trace._repaint_durations)
+
+    viewport_ms, repaint_ms = sample()
+    assert painted and viewport_ms == pytest.approx(40 * len(painted)) and repaint_ms == 0
+    item.hide()
+    assert sample() == (0, 0) and not painted
+    view.scene().removeItem(item)

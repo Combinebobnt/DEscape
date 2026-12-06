@@ -40,10 +40,12 @@ class _NonSquareMapManager:
 
 
 def _stub_window(mm: _NonSquareMapManager) -> SimpleNamespace:
+    from descape.hover_memory import HoverMemory
     from descape.viewer import ViewerWindow
 
     window = SimpleNamespace(
         _hover_tile=None,
+        _hover_memory=HoverMemory(),
         scenario=SimpleNamespace(map_manager=mm),
         hover_label=_Label(),
         # The Terrain-mode page's copy of the readout (GH #56); _set_hover_text() writes both.

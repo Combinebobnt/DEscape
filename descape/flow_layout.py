@@ -13,6 +13,8 @@ class FlowLayout(QLayout):
         super().__init__(parent)
         self._items: list[QLayoutItem] = []
         self._spacing = spacing
+        # The wrapped height at the width last laid out at, which minimumSize() reports; None before a layout.
+        self._wrapped_height: int | None = None
         self.setContentsMargins(0, 0, 0, 0)
 
     def addItem(self, item: QLayoutItem) -> None:
@@ -38,7 +40,13 @@ class FlowLayout(QLayout):
 
     def setGeometry(self, rect: QRect) -> None:
         super().setGeometry(rect)
-        self._arrange(rect, apply=True)
+        height = self._arrange(rect, apply=True)
+        if height != self._wrapped_height:
+            self._wrapped_height = height
+            # The parent's layout caches our minimum: a new line count re-asks it on the next pass.
+            parent = self.parentWidget()
+            if parent is not None:
+                parent.updateGeometry()
 
     def sizeHint(self) -> QSize:
         """One line: the width every item wants side by side."""
@@ -49,13 +57,17 @@ class FlowLayout(QLayout):
         return QSize(width + margins.left() + margins.right(), height + margins.top() + margins.bottom())
 
     def minimumSize(self) -> QSize:
-        """The widest single item at the size it is laid out at: anything wider wraps."""
+        """The widest single item at the size it is laid out at: anything wider wraps. As tall as
+        the wrap at the width last laid out at, so the column above gives every line its room."""
         size = QSize()
         for item in self._items:
             if not item.isEmpty():
                 size = size.expandedTo(item.sizeHint())
         margins = self.contentsMargins()
-        return size + QSize(margins.left() + margins.right(), margins.top() + margins.bottom())
+        size += QSize(margins.left() + margins.right(), margins.top() + margins.bottom())
+        if self._wrapped_height is not None:
+            size.setHeight(max(size.height(), self._wrapped_height))
+        return size
 
     def _gap(self) -> int:
         if self._spacing >= 0:

@@ -198,12 +198,13 @@ def _inject_no_cover():
 
     def lifted(*args, **kwargs):
         contribution = real(*args, **kwargs)
-        if contribution is not None:
-            for key, entries in contribution.by_anchor.items():
-                contribution.by_anchor[key] = [
-                    (draw, px, py, _NEVER_BELOW, order) for draw, px, py, _rise, order in entries
-                ]
-        return contribution
+        if contribution is None:
+            return None
+        lifted_by_anchor = {
+            key: [(draw, px, py, _NEVER_BELOW, order) for draw, px, py, _rise, order in entries]
+            for key, entries in contribution.by_anchor.items()
+        }
+        return type(contribution)(contribution.skip_id, lifted_by_anchor, contribution.bboxes, contribution.farm_tiles)
 
     return RENDER, "_resolve_unit_sprite", lifted
 

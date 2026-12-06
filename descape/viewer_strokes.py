@@ -463,11 +463,12 @@ class _ViewerStrokesMixin:
         # The tool's own label whatever the Target: tools/bench_gui_drag.py parses it.
         perf_trace.flush(base_label.lower().replace(" ", "-"))
 
-    def on_shape_commit(self, tiles, latch: unit_shape.ShapeLatch | None = None, span=None, shift=False) -> None:
+    def on_shape_commit(self, tiles, latch: unit_shape.ShapeLatch | None = None, span=None, shift=False) -> bool:
         """Draw Line / Draw Rectangle: one undo record per drag, applied at
         release with the exact tile set MapView's preview named
         (shape_tools.committed_tiles()). `span` and `shift` are the drag's
         directed span for a macro step; a commit without one is not recorded.
+        Returns whether it wrote (the Text tool's extras line waits on that).
 
         Shaped like on_fill() rather than the stroke handlers, for the same
         reason: there is no live drag to give feedback during, so per-event
@@ -479,7 +480,7 @@ class _ViewerStrokesMixin:
         long enough that the window would otherwise look hung."""
         self._macro_begin()
         if self.scenario is None or self._busy or not tiles:
-            return
+            return False
         # Unit Line and Unit Shape (GH #365) hand back the latch their press
         # read, and commit from it alone: above the _WALL_TOOLS check, which
         # would send a unit pick to _commit_wall_run() and its refusal.
@@ -491,17 +492,18 @@ class _ViewerStrokesMixin:
             if done:
                 # The tool's fields as the press latched them, not as they stand at release.
                 self._macro_shape_done(span, shift, self._macro_press_fields)
-            return
+            return bool(done)
         # Place Unit's wall branch (GH #98) is the other non-terrain shape
         # commit, so this method's whole body below is the terrain branch.
         # Dispatched before the tree/eye-candy size prompt, which has nothing
         # to say about units.
         if self._current_tool in _WALL_TOOLS:
-            if self._commit_wall_run(tiles, self.units_panel.selected_object_const()):
+            done = self._commit_wall_run(tiles, self.units_panel.selected_object_const())
+            if done:
                 self._macro_shape_done(span, shift)
-            return
+            return bool(done)
         if self._refuse_legacy_terrain():
-            return
+            return False
         mm = self.scenario.map_manager
         terrain_id = self.terrain_panel.terrain_id()
         # Read once, before the busy guard: one drag is one Target.
@@ -521,7 +523,7 @@ class _ViewerStrokesMixin:
                 f"trees/eye candy units, which may take a while. Continue?"
             )
             if not self._confirm_large("Large edit", question):
-                return
+                return False
 
         # GH #88: read before the busy guard disables the window (and with it the box).
         beach_on = on_base and self.auto_beach_check.isEnabled() and self.auto_beach_check.isChecked()
@@ -563,6 +565,7 @@ class _ViewerStrokesMixin:
             changed = len(tile_record.changes) if tile_record is not None else 0
             self._log_status(self._layer_edit_status(label, target, terrain_id, changed, len(tiles)))
         self._macro_shape_done(span, shift)
+        return True
 
     def _replace_status(self, tile_record: TileDiffRecord | None) -> str:
         """The Replace Brush's release line on the Terrain target: how many tiles of the press tile's terrain became the pick."""

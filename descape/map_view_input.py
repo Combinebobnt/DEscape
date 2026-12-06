@@ -317,6 +317,9 @@ class _MapViewInputMixin:
         # from a swallowed release dies at the next left press, whichever tool presses.
         if self._mode == "units" and event.button() == Qt.LeftButton:
             self._reset_unit_gesture()
+        # TASK-255: a press on a selection handle starts its drag; a right press cancels one.
+        if self._handle_press(event):
+            return
         # The Ruler, deliberately ABOVE the Units branch below rather than
         # beside the tool checks under it: that branch is independent of the
         # active tool, so it would otherwise swallow every ruler click in
@@ -359,7 +362,9 @@ class _MapViewInputMixin:
                     tile = self._pick_tile(pos)
                     # A press left open by a lost release closes first, so drags never nest.
                     self._close_region_drag_trace()
-                    if self._region_movable and self._tile_in_region(tile):
+                    ctrl = bool(event.modifiers() & Qt.ControlModifier) and self._region_ctrl_movable
+                    if (self._region_movable or ctrl) and self._tile_in_region(tile):
+                        self._move_by_ctrl = not self._region_movable
                         self._move_anchor = tile
                         self._move_current = tile
                         self._region_drag_label = "select-move"
@@ -598,6 +603,10 @@ class _MapViewInputMixin:
                         self.on_area_edit(*area)
                 self._set_area_hover(self._area_hit(pos))
             return
+        if self._handle_drag is not None:
+            if event.button() == Qt.LeftButton:
+                self._handle_release(event.pos())
+            return
         # A left release only ever DECIDES for the Ruler; the endpoint was
         # already placed by mouseMoveEvent, so there is nothing to redraw. A
         # release inside the start tile deliberately leaves the session
@@ -778,6 +787,9 @@ class _MapViewInputMixin:
             return
         if event.key() == Qt.Key_Escape and self._area_drag is not None:
             self._cancel_area_drag()
+            return
+        if event.key() == Qt.Key_Escape and self._handle_drag is not None:
+            self._cancel_handle_drag()
             return
         # Above the Ruler's own Escape below: the two are never live at once
         # (different tools), so order is arbitrary, but a mutating tool's
@@ -1039,6 +1051,9 @@ class _MapViewInputMixin:
             self._clear_tile_pick_preview()
         if self._area_drag is None:
             self._set_area_hover(None)
+        if self._handle_drag is not None and QApplication.mouseButtons() == Qt.NoButton:
+            self._cancel_handle_drag()
+        self._set_handle_hover(None)
         # Defensive, same reasoning as the stroke close above: a marquee
         # drag that exits the widget without a release must not leave a
         # dangling rectangle on screen with no pending selection to resolve
@@ -1456,6 +1471,8 @@ class _MapViewInputMixin:
             if end is not None:
                 self._area_drag_end = end
             self._update_area_drag_preview()
+            return
+        if self._handle_mouse_move(event):
             return
         # A held Pan drag keeps its hover: a zone met at the scroll limit would flip it to NoDrag.
         if (self._area_edit is not None or self._location_edit is not None) and not event.buttons() & Qt.LeftButton:

@@ -131,6 +131,27 @@ def test_a_legacy_file_fast_units_match_the_library_walk(legacy_path: Path, monk
     test_fast_units._assert_units_agree(*test_fast_units._load_both(spy, load_map_and_units, legacy_path))
 
 
+def test_an_age_of_kings_files_units_read_ungarrisoned(legacy_path: Path) -> None:
+    """TASK-742: AoK stores garrisoned_in_id 0 for "no host"; it reads as -1 under both walks, so the
+    default filter (Show Garrisoned Units off) draws the units, and the units gates still open."""
+    from descape.unit_filter import UnitFilter
+    from descape.unit_model import UnitEditModel
+
+    loaded = _load_or_skip(legacy_path)
+    if scenario_format.no_host_value(loaded.source_format) != 0:
+        pytest.skip(f"data {loaded.source_format.data_version}: stores -1 for no host")
+    library = load_map_and_units(legacy_path, fast_units=False)
+    for doc in (loaded, library):
+        assert not [u for us in doc.unit_manager.units for u in us if u.garrisoned_in_id == 0]
+    # The library walk's parsed structs keep the stored 0: only the live Units read -1.
+    stored = [s.retriever_map["garrisoned_in_id"].data for p in library._scenario.sections["Units"].retriever_map["players_units"].data
+              for s in p.retriever_map["units"].data]  # fmt: skip
+    assert not stored or stored.count(0) > len(stored) / 2
+    UnitEditModel(library)
+    shown = [UnitFilter().matches(p, u) for p, us in enumerate(loaded.unit_manager.units) for u in us]
+    assert not shown or sum(shown) > len(shown) / 2
+
+
 def test_a_legacy_file_stores_only_old_tree_variants(legacy_path: Path) -> None:
     """legacy_import.tree_variant()'s premise (TASK-685): every legacy tree stores an integer in 0..13
     whose 3v+2 stays inside its DE graphic's variant count (the corpus max is 3 for bamboo, 8 for the

@@ -95,7 +95,7 @@ class _LevelCache:
     def level_warm_job(self, mip):
         return SimpleNamespace(gen=self._walk(), install=self.installed.append, kind="walk")
 
-    def pack_warm_job(self, mip, after_level_warm=False):
+    def pack_warm_job(self, mip, after_level_warm=False, slice_tiles=None):
         return None
 
     def native_prime_job(self, mip, after_level_warm=False):

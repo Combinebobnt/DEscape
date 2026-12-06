@@ -17,7 +17,7 @@ from pathlib import Path
 import pytest
 from AoE2ScenarioParser.datasets.terrains import TerrainId
 
-from descape import dat_derive, game_dataset, object_catalog, terrain_catalog, terrain_palette
+from descape import dat_derive, game_dataset, games, object_catalog, terrain_catalog, terrain_palette
 from descape.terrain_catalog import CATEGORY_MODDABLE, CATEGORY_OTHER, CATEGORY_UNUSED, display_name, terrains
 from testkit import data_mod_fixture
 from testkit.data_mod_fixture import MOON_GRASS, SW_FARM, SW_JUNGLE, SW_LAKE, SW_METAL, SW_SANDBANK
@@ -60,6 +60,18 @@ def test_no_terrain_falls_through_to_a_catch_all():
     building the catalog succeed" -- stated as its own case because that is
     the invariant a new enum member would break."""
     assert all(e.category for e in terrains())
+
+
+@pytest.mark.parametrize("game_id", [g.id for g in games.GAMES])
+def test_every_games_terrains_have_a_category(game_id):
+    """A game whose .dat names an id DE retired (HD Edition's JUNGLE_ROAD) must still build the
+    catalog, or opening one of its files with its own data raises."""
+    with game_dataset.activated(game_id):
+        terrain_catalog.terrains.cache_clear()
+        try:
+            assert all(e.category for e in terrains())
+        finally:
+            terrain_catalog.terrains.cache_clear()
 
 
 def test_the_hidden_set_is_exactly_the_junk_entries():

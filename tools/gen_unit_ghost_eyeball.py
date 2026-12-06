@@ -97,7 +97,7 @@ def _subjects(window):
 
     index = window.map_view._unit_index
     picks: dict[tuple[str, bool], object] = {}
-    for entry in index.entries:
+    for entry in index.live():
         span = tile_span(entry.unit.unit_const, render_units.NON_BUILDING_SPAN)
         label = "building" if span[0] > 2 else ("unit" if span == (1, 1) else None)
         if label is None:

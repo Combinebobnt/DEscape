@@ -288,6 +288,14 @@
       "max_range": 0.0,
       "pierce_armour": 0
     },
+    "51": {
+      "hp": 40,
+      "attack": 0,
+      "melee_armour": 0,
+      "range": 0.0,
+      "max_range": 0.0,
+      "pierce_armour": 0
+    },
     "54": {
       "hp": 15
     },
@@ -296,6 +304,38 @@
     },
     "56": {
       "hp": 25
+    },
+    "58": {
+      "hp": 100,
+      "attack": 10,
+      "melee_armour": 3,
+      "range": 9.0,
+      "max_range": 9.0,
+      "pierce_armour": 0
+    },
+    "60": {
+      "hp": 20,
+      "attack": 3,
+      "melee_armour": 0,
+      "range": 0.0,
+      "max_range": 0.0,
+      "pierce_armour": 0
+    },
+    "62": {
+      "hp": 400,
+      "attack": 22,
+      "melee_armour": 1,
+      "range": 0.0,
+      "max_range": 0.0,
+      "pierce_armour": 0
+    },
+    "63": {
+      "hp": 200,
+      "attack": 20,
+      "melee_armour": 3,
+      "range": 0.0,
+      "max_range": 0.0,
+      "pierce_armour": 0
     },
     "65": {
       "hp": 8,
@@ -385,6 +425,14 @@
       "max_range": 0.0,
       "pierce_armour": 0
     },
+    "78": {
+      "hp": 250,
+      "attack": 15,
+      "melee_armour": 0,
+      "range": 0.0,
+      "max_range": 0.0,
+      "pierce_armour": 0
+    },
     "79": {
       "hp": 100,
       "attack": 3,
@@ -395,6 +443,14 @@
     },
     "80": {
       "hp": 1
+    },
+    "81": {
+      "hp": 150,
+      "attack": 0,
+      "melee_armour": 0,
+      "range": 12.0,
+      "max_range": 12.0,
+      "pierce_armour": 0
     },
     "82": {
       "hp": 350,
@@ -565,8 +621,56 @@
       "max_range": 0.0,
       "pierce_armour": 4
     },
+    "118": {
+      "hp": 25,
+      "attack": 0,
+      "melee_armour": 0,
+      "range": 0.0,
+      "max_range": 0.0,
+      "pierce_armour": 0
+    },
+    "119": {
+      "hp": 25,
+      "attack": 3,
+      "melee_armour": 0,
+      "range": 0.0,
+      "max_range": 0.0,
+      "pierce_armour": 0
+    },
+    "120": {
+      "hp": 25,
+      "attack": 3,
+      "melee_armour": 0,
+      "range": 0.0,
+      "max_range": 0.0,
+      "pierce_armour": 0
+    },
     "121": {
       "hp": 25
+    },
+    "122": {
+      "hp": 25,
+      "attack": 4,
+      "melee_armour": 0,
+      "range": 4.0,
+      "max_range": 4.0,
+      "pierce_armour": 0
+    },
+    "123": {
+      "hp": 25,
+      "attack": 3,
+      "melee_armour": 0,
+      "range": 0.0,
+      "max_range": 0.0,
+      "pierce_armour": 0
+    },
+    "124": {
+      "hp": 25,
+      "attack": 3,
+      "melee_armour": 0,
+      "range": 0.0,
+      "max_range": 0.0,
+      "pierce_armour": 0
     },
     "125": {
       "hp": 25,
@@ -579,6 +683,14 @@
     "126": {
       "hp": 20,
       "attack": 2,
+      "melee_armour": 0,
+      "range": 0.0,
+      "max_range": 0.0,
+      "pierce_armour": 0
+    },
+    "127": {
+      "hp": 25,
+      "attack": 0,
       "melee_armour": 0,
       "range": 0.0,
       "max_range": 0.0,
@@ -684,6 +796,14 @@
       "range": 0.0,
       "max_range": 0.0,
       "pierce_armour": 4
+    },
+    "156": {
+      "hp": 25,
+      "attack": 0,
+      "melee_armour": 0,
+      "range": 0.0,
+      "max_range": 0.0,
+      "pierce_armour": 0
     },
     "157": {
       "hp": 20,
@@ -860,6 +980,62 @@
     "226": {
       "hp": 25
     },
+    "227": {
+      "hp": 180,
+      "attack": 20,
+      "melee_armour": 0,
+      "range": 0.0,
+      "max_range": 0.0,
+      "pierce_armour": 0
+    },
+    "228": {
+      "hp": 25,
+      "attack": 0,
+      "melee_armour": 0,
+      "range": 2.0,
+      "max_range": 2.0,
+      "pierce_armour": 0
+    },
+    "229": {
+      "hp": 180,
+      "attack": 20,
+      "melee_armour": 0,
+      "range": 0.0,
+      "max_range": 0.0,
+      "pierce_armour": 0
+    },
+    "230": {
+      "hp": 150,
+      "attack": 9,
+      "melee_armour": 0,
+      "range": 0.0,
+      "max_range": 0.0,
+      "pierce_armour": 0
+    },
+    "231": {
+      "hp": 100,
+      "attack": 6,
+      "melee_armour": 0,
+      "range": 0.0,
+      "max_range": 0.0,
+      "pierce_armour": 0
+    },
+    "233": {
+      "hp": 350,
+      "attack": 25,
+      "melee_armour": 2,
+      "range": 0.0,
+      "max_range": 0.0,
+      "pierce_armour": 1
+    },
+    "234": {
+      "hp": 75,
+      "attack": 10,
+      "melee_armour": 0,
+      "range": 7.0,
+      "max_range": 7.0,
+      "pierce_armour": 0
+    },
     "235": {
       "hp": 200,
       "attack": 65,
@@ -884,11 +1060,43 @@
       "max_range": 7.0,
       "pierce_armour": 2
     },
+    "239": {
+      "hp": 180,
+      "attack": 20,
+      "melee_armour": 0,
+      "range": 0.0,
+      "max_range": 0.0,
+      "pierce_armour": 0
+    },
+    "240": {
+      "hp": 170,
+      "attack": 10,
+      "melee_armour": 0,
+      "range": 0.0,
+      "max_range": 0.0,
+      "pierce_armour": 1
+    },
+    "241": {
+      "hp": 180,
+      "attack": 11,
+      "melee_armour": 0,
+      "range": 0.0,
+      "max_range": 0.0,
+      "pierce_armour": 0
+    },
     "242": {
       "hp": 1
     },
     "243": {
       "hp": 1
+    },
+    "245": {
+      "hp": 180,
+      "attack": 0,
+      "melee_armour": 0,
+      "range": 12.0,
+      "max_range": 12.0,
+      "pierce_armour": 0
     },
     "246": {
       "hp": 1,
@@ -918,6 +1126,22 @@
       "melee_armour": 0,
       "range": 9.0,
       "max_range": 9.0,
+      "pierce_armour": 0
+    },
+    "251": {
+      "hp": 25,
+      "attack": 3,
+      "melee_armour": 0,
+      "range": 0.0,
+      "max_range": 0.0,
+      "pierce_armour": 0
+    },
+    "259": {
+      "hp": 25,
+      "attack": 0,
+      "melee_armour": 0,
+      "range": 0.0,
+      "max_range": 0.0,
       "pierce_armour": 0
     },
     "264": {
@@ -1092,6 +1316,14 @@
       "melee_armour": 0,
       "range": 20.0,
       "max_range": 20.0
+    },
+    "301": {
+      "hp": 40,
+      "attack": 0,
+      "melee_armour": 0,
+      "range": 0.0,
+      "max_range": 0.0,
+      "pierce_armour": 0
     },
     "302": {
       "hp": 15
@@ -1366,6 +1598,22 @@
       "max_range": 10.0,
       "pierce_armour": 4
     },
+    "381": {
+      "hp": 350,
+      "attack": 25,
+      "melee_armour": 2,
+      "range": 0.0,
+      "max_range": 0.0,
+      "pierce_armour": 1
+    },
+    "382": {
+      "hp": 25,
+      "attack": 0,
+      "melee_armour": 0,
+      "range": 0.0,
+      "max_range": 0.0,
+      "pierce_armour": 0
+    },
     "383": {
       "hp": 400,
       "attack": 100,
@@ -1476,6 +1724,11 @@
     "48": 4.0,
     "49": 5.0,
     "50": 4.0,
+    "51": 2.0,
+    "58": 11.0,
+    "60": 4.0,
+    "62": 5.0,
+    "63": 5.0,
     "65": 2.0,
     "68": 5.0,
     "69": 10.0,
@@ -1487,7 +1740,9 @@
     "75": 4.0,
     "76": 4.0,
     "77": 4.0,
+    "78": 5.0,
     "79": 8.0,
+    "81": 14.0,
     "82": 6.0,
     "83": 4.0,
     "84": 5.0,
@@ -1508,23 +1763,42 @@
     "112": 1.0,
     "116": 5.0,
     "117": 3.0,
+    "118": 4.0,
+    "119": 4.0,
+    "120": 4.0,
+    "122": 4.0,
+    "123": 4.0,
+    "124": 4.0,
     "125": 12.0,
     "126": 3.0,
+    "127": 4.0,
     "132": 5.0,
     "133": 5.0,
     "154": 3.0,
     "155": 3.0,
+    "156": 4.0,
     "157": 5.0,
     "158": 4.0,
     "159": 2.0,
     "162": 1.0,
     "163": 4.0,
     "199": 9.0,
+    "227": 4.0,
+    "229": 5.0,
+    "230": 4.0,
+    "231": 4.0,
+    "233": 5.0,
+    "234": 9.0,
     "235": 16.0,
     "236": 10.0,
     "237": 9.0,
+    "239": 5.0,
+    "241": 5.0,
+    "245": 14.0,
     "248": 15.0,
     "250": 12.0,
+    "251": 4.0,
+    "259": 4.0,
     "264": 7.0,
     "265": 7.0,
     "266": 7.0,
@@ -1551,6 +1825,7 @@
     "297": 13.0,
     "298": 4.0,
     "299": 8.0,
+    "301": 2.0,
     "329": 1.0,
     "330": 3.0,
     "337": 14.0,
@@ -1568,11 +1843,14 @@
     "378": 4.0,
     "379": 10.0,
     "380": 11.0,
+    "381": 5.0,
+    "382": 4.0,
     "383": 17.0,
     "384": 8.0,
     "386": 15.0,
     "394": 12.0,
     "397": 17.0,
     "398": 17.0
-  }
+  },
+  "auras": {}
 }

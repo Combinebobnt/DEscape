@@ -40,6 +40,12 @@ Mole under construction (1), neither of which is a wall.
 
 Gates are in, so a hidden wall line isn't left with gate-shaped lumps in it.
 
+Age of Empires stores its walls (72, 117, 155) at 3 shapes, so the shape count
+is per game (`_WALL_ANGLE_COUNT_BY_GAME`). Its set here holds them while
+unit_sprites' wall family stays empty: Show Walls and wall opacity reach them,
+the 5-shape neighbour drawing and Top-down Flat's wall art never do. So under
+Age of Empires the equality below does not hold: its connector set is empty.
+
 **This set equals unit_sprites.wall_connector_consts(), with no divergence.**
 Aqueduct (231) used to be the one member beyond it, while its connector
 membership was an open decision. On 2026-09-26 (GH #110) the user decided to
@@ -297,8 +303,13 @@ _GATE_CLASS = 39
 # Packed/unpacked mobile siege (trebuchets, packed TC): .dat buildings that stay units here.
 _MOBILE_SIEGE_CLASSES = frozenset({51, 54})
 
-# The five stored SHAPES that make a wall a wall, per AGENTS.md's hard rule.
+# The stored SHAPES that make a wall a wall, per AGENTS.md's hard rule: five, or Age of Empires'
+# three (72, 117, 155, measured from descape/aoe1/'s tables 2026-12-02; TASK-515.07).
 _WALL_ANGLE_COUNT = 5
+_WALL_ANGLE_COUNT_BY_GAME = games.PerGame(
+    "unit_kind: the stored shape count of a class-27 wall",
+    {"aoe2": _WALL_ANGLE_COUNT, "ror": _WALL_ANGLE_COUNT, "aoe1": 3, "aoc": _WALL_ANGLE_COUNT, "hd": _WALL_ANGLE_COUNT},
+)
 
 # object_catalog.json's `objects[<const>]["type"]` -- the .dat's unit.type.
 _EYE_CANDY_TYPE = 10
@@ -372,11 +383,11 @@ def _angle_counts() -> dict[int, int]:
 def wall_consts() -> frozenset[int]:
     """Every const Show Walls hides: real walls plus all four orientations of
     every gate. See the module docstring for why class 27 alone is not it."""
-    angle_counts = _angle_counts()
+    angle_counts, shapes = _angle_counts(), _WALL_ANGLE_COUNT_BY_GAME.active()
     walls = {
         const
         for const, entry in _objects().items()
-        if entry.get("class") == _WALL_CLASS and angle_counts.get(const) == _WALL_ANGLE_COUNT
+        if entry.get("class") == _WALL_CLASS and angle_counts.get(const) == shapes
     }
     gates = {const for group in gate_orientation.groups().values() for const in group}
     return frozenset(walls | gates)
@@ -533,8 +544,11 @@ def _ror_gaia_only() -> set[int]:
 # Each game's editor-measured rule, called by gaia_only_consts() over the active game's catalog.
 _GAIA_ONLY_BY_GAME = games.PerGame(
     "unit_kind: the objects a game's editor lists for GAIA only",
-    # aoc and hd: not measured, neither game's editor is run here; view-only.
-    {"aoe2": lambda: _GAIA_ONLY_EXTRA_CONSTS | _aoe2_gaia_only(), "ror": _ror_gaia_only, "aoc": frozenset, "hd": frozenset},
+    # aoe1, aoc and hd: not measured, no game's editor lists were read for them; view-only.
+    {
+        "aoe2": lambda: _GAIA_ONLY_EXTRA_CONSTS | _aoe2_gaia_only(), "ror": _ror_gaia_only,
+        "aoe1": frozenset, "aoc": frozenset, "hd": frozenset,
+    },
 )
 
 

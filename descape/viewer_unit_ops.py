@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 from collections import Counter
 
 from PyQt5.QtWidgets import (
@@ -17,6 +18,8 @@ from descape import (
     move_turn,
     placement_rules,
     region_transform,
+    render_cache_splice,
+    render_units,
     unit_kind,
     unit_pick,
     unit_references,
@@ -142,6 +145,11 @@ class _ViewerUnitOpsMixin:
             if self._place_rotate_armed():
                 self._log_status("Rotate: nothing to rotate (hover the map to turn the preview)")
             return
+        with self._macro_unit_op("rotate", steps=steps):
+            self._rotate_selection(steps, gate_steps, variant_steps)
+
+    def _rotate_selection(self, steps: int, gate_steps: int | None, variant_steps) -> None:
+        """on_unit_rotate()'s turn of the unit selection, inside its macro step's scope."""
         index = self.map_view._unit_index
         if index is None:
             return
@@ -366,6 +374,11 @@ class _ViewerUnitOpsMixin:
         """
         if self.scenario is None or self.mode != "units" or not self._selection:
             return
+        with self._macro_unit_op("variant", **({"random": True} if randomize else {"steps": steps})):
+            self._variant_selection(steps, randomize)
+
+    def _variant_selection(self, steps: int, randomize: bool) -> None:
+        """on_unit_variant()'s step of the unit selection, inside its macro step's scope."""
         index = self.map_view._unit_index
         if index is None:
             return
@@ -437,11 +450,14 @@ class _ViewerUnitOpsMixin:
             steps = direction  # no facing to take a step size from
         else:
             steps = direction * unit_rotation.quarter_turn_steps(unit_rotation.angle_count_for(entry.unit.unit_const))
-        self.on_unit_rotate(
-            steps,
-            gate_steps=direction * gate_orientation.QUARTER_TURN_STEPS,
-            variant_steps=lambda count: direction * unit_rotation.quarter_turn_steps(count),
-        )
+        # One step for the pair: on_unit_rotate()'s own scope is nested in this one.
+        selected = self.mode == "units" and self._selection
+        with self._macro_unit_op("rotate_coarse", direction=direction) if selected else contextlib.nullcontext():
+            self.on_unit_rotate(
+                steps,
+                gate_steps=direction * gate_orientation.QUARTER_TURN_STEPS,
+                variant_steps=lambda count: direction * unit_rotation.quarter_turn_steps(count),
+            )
 
     def _unit_brush_stroke_refuses_rotate(self) -> bool:
         """GH #355: with a Unit Brush stroke open, logs why Rotate does nothing and says True."""
@@ -501,6 +517,11 @@ class _ViewerUnitOpsMixin:
         """
         if self.scenario is None or not self._selection:
             return
+        with self._macro_unit_op("delete"):
+            self._delete_selection()
+
+    def _delete_selection(self) -> None:
+        """on_unit_delete()'s removal of the unit selection, inside its macro step's scope."""
         index = self.map_view._unit_index
         if index is None:
             return
@@ -590,8 +611,9 @@ class _ViewerUnitOpsMixin:
         write. Returns (walls, ends): how many walls beside a removed wall
         or gate were reshaped (GH #340), and (cliffs reshaped to end caps,
         cliffs left alone, note) for the cliff runs it leaves (GH #286),
-        both planned before the removal. Any rewrite makes the record
-        wholesale, and so does `spliceable` False (Find's Delete). The label
+        both planned before the removal. A cliff rewrite or a 2+ unit
+        removal makes the record wholesale, and so does `spliceable` False
+        (Find's Delete); a single removal's wall rewrites splice. The label
         leaves out `carried_ids`, a gate's corner pieces (TASK-532)."""
         units = [e.unit for e in removable]
         walls = self._removal_rewrites(units)
@@ -602,21 +624,23 @@ class _ViewerUnitOpsMixin:
         count = sum(1 for e in removable if id(e.unit) not in carried_ids)
         label = f"{verb} unit" if count == 1 else f"{verb} {count} units"
         reshaped = 0
-        if walls or cliffs:
-            # The reshaped neighbours have no removal splice: wholesale, for any count.
+        single = len(removable) == 1 and spliceable
+        if cliffs or (walls and not single):
+            # The reshaped cliffs, and a 2+ unit Delete's walls, have no splice: wholesale.
             with self._unit_edit(model, label, players):
                 model.remove_many(units)
                 wall_run.apply_rewrites(model, walls)
                 reshaped, write_note = self._apply_cliff_end_rewrites(model, cliffs)
             note = note or write_note
-        elif len(removable) == 1 and spliceable:
-            # Splice-eligible (Batch D's D5's "single Delete", with nothing to reshape): a batch of
+        elif single:
+            # Splice-eligible (Batch D's D5's "single Delete"): a batch of
             # 2+ removals keeps the wholesale path below instead, since each
             # unit's own list index (render_cache_splice.UnitSplice.index, needed
             # for wall_variant_rotation_overrides' key) shifts under a
             # LATER removal from the same player's list -- see UnitSplice's
             # own docstring. That 2+ path passes no splices, so no per-unit
             # index has to survive a later removal and it takes remove_many().
+            # GH #340's reshaped walls each add a same-tile splice at their post-removal index.
             entry = removable[0]
             unit = entry.unit
             old_own, old_tiles = self._unit_footprint(unit)
@@ -625,9 +649,15 @@ class _ViewerUnitOpsMixin:
             with self._unit_edit(model, label, players, splices):
                 model.remove(unit)
                 splices.append(UnitSplice(entry.player_id, idx, unit, old_own, None, old_tiles, ()))
-                # No patch_index_for_remove() exists (see unit_pick.py's own
-                # D4 note) -- a full rebuild is the only path for a removal.
-                self._rebuild_unit_index()
+                wall_run.apply_rewrites(model, walls)
+                # Only a reshape reads the index: after an undo it is stale and costs a full build.
+                own_index = render_units.unit_own_tile_index(self.scenario) if walls else None
+                for _player_id, wall, _variant in walls:
+                    own, tiles = self._unit_footprint(wall)
+                    player_id, index = render_cache_splice._locate(own_index, wall)
+                    splices.append(UnitSplice(player_id, index, wall, own, own, tiles, tiles))
+                # Reshaped walls keep their rect, so only the removed unit needs an index patch.
+                self._patch_unit_index_for_remove(entry.player_id, unit)
         else:
             with self._unit_edit(model, label, players):
                 model.remove_many(units)

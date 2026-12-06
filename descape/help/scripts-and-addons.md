@@ -10,6 +10,8 @@ A script is a small Python file that edits the open map: paint a patch of terrai
 
 The first time you run a script, DEscape asks "Run script?" and shows its path. No is the default. Once you say Yes it runs that file without asking again, until the file changes: an edited script asks again.
 
+Each script also gets its own row in Settings > Keybinds, in the Scripts section, unbound until you give it a key; the key runs the script as choosing its row does. A script added while DEscape runs gets its row once **Tools > Scripts** or Settings opens. A key you gave a script that has since left the folder is kept, and comes back with the file. If you gave that key to another command meanwhile, the script's key is cleared; a command still on its default key loses it to the script instead. Either way the status line says so. With scripts off for the session, no script key is active.
+
 A script needs an open scenario that can be edited. It is refused while another edit is still in progress, and on a document shown with another game's data. Starting DEscape with `--no-addons`, or with `DESCAPE_NO_ADDONS=1` set, turns scripts off for that session: the rows are greyed out and say why.
 
 ## What a run does
@@ -92,6 +94,8 @@ ADDON_COMMANDS.register(
 ```
 
 `AddonCommand(name, title, status_tip, run, refusal=None)`: `name` is the command's id and must be unique across every addon, `title` is its row in **Tools > Addons**, and `status_tip` is the row's tooltip. Choosing the row calls `run(editor)`, with the same `editor` a script gets and the same rules: one undo step labelled with the title, everything put back on an error or Cancel, output in **Help > Debug Log**. `refusal(editor)`, if given, is asked each time the menu opens and again before a run: it returns why the command cannot run now (the row is greyed out with that reason) or None. It should only read through `editor`: a change it makes to a unit or tile is put back, and its row is greyed out.
+
+Each command also gets its own row in Settings > Keybinds, in the Addons section. Its key asks `refusal` first, as choosing the row does, and a refused command only says why on the status line. A key you gave a command whose addon is not loaded this session is kept for when it is.
 
 An addon that raises while it loads, or calls `sys.exit()`, is skipped, and none of the commands it registered appear. Other addons still load.
 

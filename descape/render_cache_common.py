@@ -27,6 +27,7 @@ _DRAW_ONLY_LAYER_FIELDS = ("colour_mood",)
 
 # Unit-pack tiles derived per pack_warm_job() step. Measured 2026-09-27 at
 # 0.9-1.5us per occupied tile (Dos Pilas the densest), so a slice is ~1-1.5ms dev.
+# The idle size: during input LevelWarmer passes level_warm.INPUT_PACK_TILES (TASK-031.98).
 PACK_WARM_TILES = 1024
 
 
@@ -78,11 +79,11 @@ def box_reduce2(src: np.ndarray) -> np.ndarray:
 @dataclass
 class _Reduced:
     """One reduced chunk (render_reduced_rect()): its pixels, the stamp of every
-    REAL coarsest-level chunk under it when it was built, and that level's
-    canvas_dims() then."""
+    REAL coarsest-level chunk under it when its block was last built, and that
+    level's canvas_dims() then. A stale parent's block is rebuilt in place."""
 
     pixels: np.ndarray
-    parents: tuple[tuple[tuple[int, int, int], int], ...]
+    parents: dict[tuple[int, int, int], int]
     dims: tuple[int, int]
 
 

@@ -42,7 +42,7 @@ from descape import (
 )
 from descape.scenario_io import load_map_and_units
 from descape.terrain_palette import PLAYER_COLORS
-from testkit.render_family import render_global, set_render_cache_global, set_render_global
+from testkit.render_family import render_cache_global, render_global, set_render_cache_global, set_render_global
 
 from test_unit_sprites import CONST, FILE_NAME, build_sld
 
@@ -855,6 +855,61 @@ def test_on_job_done_fires_after_each_neighbours_pack_derive(native_kernel, spri
     assert _pack_pending(cache, 0) == 0
 
 
+class _ChainCache:
+    """Every job kind present: a level job of `level_kind`, a pack derive and a prime, one step each."""
+
+    def __init__(self, level_kind: str = "walk") -> None:
+        self.level_kind = level_kind
+        self.ran: list[tuple[int, str]] = []
+
+    def _job(self, mip, kind):
+        from descape.render_cache_common import LevelWarmJob
+
+        def gen():
+            self.ran.append((mip, kind))
+            yield
+
+        return LevelWarmJob(gen=gen(), install=lambda _payload: True, kind=kind)
+
+    def level_warm_job(self, mip):
+        return self._job(mip, self.level_kind)
+
+    def pack_warm_job(self, mip, after_level_warm=False, slice_tiles=None):
+        return self._job(mip, "pack")
+
+    def native_prime_job(self, mip, after_level_warm=False):
+        return self._job(mip, "native")
+
+
+@pytest.mark.parametrize("level_kind", ["walk", "flush"])
+def test_a_pack_skip_mip_chains_no_pack_and_notifies_once_after_its_prime(level_kind) -> None:
+    """TASK-031.91 A1: the pending level's chain is [level job, prime]; a mip outside pack_skip keeps all three.
+    A level with pending_elev has a flush job in the walk's place, kept the same way."""
+    cache = _ChainCache(level_kind)
+    warmer = level_warm.LevelWarmer()
+    done = []
+    notifying = warmer.start(cache, [2, 1], pack_skip=(2,), on_job_done=lambda m: done.append((m, list(cache.ran))))
+    assert notifying == {2, 1}
+    assert [(m, job.kind, notify) for m, job, notify in warmer._queue] == [
+        (2, level_kind, False), (2, "native", True), (1, level_kind, False), (1, "pack", False), (1, "native", True),
+    ]
+    warmer.run_to_completion()
+    assert done == [(2, [(2, level_kind), (2, "native")]), (1, cache.ran)]
+    assert (2, "pack") not in cache.ran
+
+
+def test_a_cancelled_pack_skip_chain_notifies_nothing() -> None:
+    cache = _ChainCache()
+    warmer = level_warm.LevelWarmer()
+    done = []
+    warmer.start(cache, [2], pack_skip=(2,), on_job_done=done.append)
+    warmer.tick()
+    assert cache.ran == [(2, "walk")], "vacuous: the walk did not run before the cancel"
+    warmer.cancel()
+    warmer.run_to_completion()
+    assert done == []
+
+
 def test_on_job_done_does_not_fire_for_a_cancelled_pack_derive(
     native_kernel, sprite_install, mixed_scenario, monkeypatch,  # noqa: F811
 ) -> None:
@@ -876,6 +931,94 @@ def test_on_job_done_does_not_fire_for_a_cancelled_pack_derive(
         warmer.cancel()
         warmer.run_to_completion()
     assert done == []
+
+
+# --- input-sized pack slices (TASK-031.98 F1) ---------------------------------
+
+
+def _record_pack_slices(monkeypatch, warmer=None) -> list[int]:
+    """Each UnitPack.ensure()'s tile count, only inside a warmer's pack job when `warmer` is given."""
+    from descape import native_composite
+
+    sizes: list[int] = []
+    real = native_composite.UnitPack.ensure
+
+    def ensure(pack, idx):
+        if warmer is None or (warmer._job is not None and warmer._job.kind == "pack"):
+            sizes.append(int(idx.size))
+        return real(pack, idx)
+
+    monkeypatch.setattr(native_composite.UnitPack, "ensure", ensure)
+    return sizes
+
+
+@pytest.fixture
+def small_pack_slices(monkeypatch):
+    """Slice sizes small enough that the mixed scenario's pack takes several of each."""
+    set_render_cache_global(monkeypatch, "PACK_WARM_TILES", 4)
+    monkeypatch.setattr(level_warm, "INPUT_PACK_TILES", 1)
+    monkeypatch.setattr(level_warm, "_now", _StepClock())
+
+
+@pytest.mark.parametrize("stamped", [True, False])
+def test_a_pack_step_derives_input_sized_slices_only_while_input_is_live(
+    native_kernel, sprite_install, mixed_scenario, small_pack_slices, monkeypatch, stamped,  # noqa: F811
+) -> None:
+    if stamped:
+        level_warm.note_input()
+    with composite_backend.use_backend("native"):
+        cache = _iso_cache(mixed_scenario)
+        warmer = level_warm.LevelWarmer()
+        sizes = _record_pack_slices(monkeypatch, warmer)
+        warmer.start(cache, [1])
+        while warmer.tick():
+            pass
+    assert len(sizes) > 2, f"vacuous: {sizes}"
+    want = level_warm.INPUT_PACK_TILES if stamped else render_cache_global("PACK_WARM_TILES")
+    assert max(sizes) == want, sizes
+
+
+def test_a_pack_walk_switches_to_input_slices_at_its_next_slice(
+    native_kernel, sprite_install, mixed_scenario, small_pack_slices, one_step_ticks, monkeypatch,  # noqa: F811
+) -> None:
+    monkeypatch.setattr(level_warm, "INPUT_BUDGET_MS", 0)
+    with composite_backend.use_backend("native"):
+        cache = _iso_cache(mixed_scenario)
+        warmer = level_warm.LevelWarmer()
+        sizes = _record_pack_slices(monkeypatch, warmer)
+        warmer.start(cache, [1])
+        while not sizes:
+            assert warmer.tick(), "the warm drained before its pack derive -- vacuous"
+        level_warm.note_input()
+        while warmer.tick():
+            pass
+    idle = render_cache_global("PACK_WARM_TILES")
+    assert sizes[0] == idle and len(sizes) > 2, sizes
+    assert set(sizes[1:]) == {level_warm.INPUT_PACK_TILES}, sizes
+
+
+def test_a_drain_and_a_bare_pack_job_keep_the_idle_slice_with_input_live(
+    native_kernel, sprite_install, mixed_scenario, small_pack_slices, monkeypatch,  # noqa: F811
+) -> None:
+    """run_to_completion() never reads the stamp; pack_warm_job() without slice_tiles is the bench and test path."""
+    level_warm.note_input()
+    idle = render_cache_global("PACK_WARM_TILES")
+    with composite_backend.use_backend("native"):
+        cache = _iso_cache(mixed_scenario)
+        warmer = level_warm.LevelWarmer()
+        sizes = _record_pack_slices(monkeypatch, warmer)
+        warmer.start(cache, [1])
+        warmer.run_to_completion()
+        assert len(sizes) > 2 and max(sizes) == idle, sizes
+
+        bare = _iso_cache(mixed_scenario)
+        bare._level(1)
+        sizes = _record_pack_slices(monkeypatch)
+        job = bare.pack_warm_job(1)
+        assert job is not None, "vacuous: nothing pending"
+        for _ in job.gen:
+            pass
+    assert len(sizes) > 2 and max(sizes) == idle, sizes
 
 
 @pytest.mark.gui
@@ -909,6 +1052,54 @@ def test_a_neighbours_load_warm_starts_only_after_its_pack_derive(native_kernel,
             window._start_level_warm()
             window._level_warmer.run_to_completion()
             assert sorted(calls) == sorted((m, 0) for m in mips)
+        finally:
+            conftest.close_window(window)
+
+
+@pytest.mark.gui
+@pytest.mark.parametrize("chain_pack", [False, True])
+def test_the_pending_anchors_load_warm_waits_on_no_pack_and_refines_re_arm_derives_it(
+    native_kernel, monkeypatch, chain_pack,  # noqa: F811
+) -> None:
+    """TASK-031.91 A1: the placeholder's level warms [walk, prime] and its load warm is queued with no pack derived;
+    the re-arm after refine queues the pack. viewer_render.PENDING_CHAIN_PACK (the bench's A arm) keeps the old chain."""
+    from descape import render_cache_leveled, settings
+    from testkit.viewer_family import set_viewer_global
+
+    import conftest
+
+    monkeypatch.setattr(settings, "_preload_zoom_levels", True)
+    set_viewer_global(monkeypatch, "PENDING_CHAIN_PACK", chain_pack)
+    with composite_backend.use_backend("native"):
+        window = conftest.stepped_window(UNITS_FIXTURE)
+        try:
+            cache = window._cache
+            window._level_warmer.run_to_completion()
+            cold = [
+                m for m in cache.mip_levels()
+                if not cache.is_level_resident(m) and cache._levels[m].tile_px <= render_cache_leveled.NATIVE_PRIME_MAX_TILE_PX
+            ]
+            assert cold, "every primeable level is resident -- vacuous"
+            anchor = cold[-1]
+            target = (anchor, 0, 0, 0, 0)
+            pending = [anchor]
+            monkeypatch.setattr(window.map_view, "viewport_chunk_target", lambda: target)
+            monkeypatch.setattr(window, "_pending_level", lambda: pending[0])
+            calls = []
+            monkeypatch.setattr(window, "_queue_load_warm", lambda mip: calls.append((mip, _pack_pending(cache, mip))))
+
+            window._start_level_warm()
+            kinds = [job.kind for m, job, _notify in window._level_warmer._queue if m == anchor]
+            assert kinds == (["walk", "pack", "native"] if chain_pack else ["walk", "native"])
+            window._level_warmer.run_to_completion()
+            assert [m for m, _pending in calls] == [anchor]
+            assert (calls[0][1] == 0) is chain_pack, "the load warm's pack state does not follow the arm"
+
+            # Refine: the level is no longer pending, and the re-arm derives what the chain skipped.
+            pending[0] = None
+            window._start_level_warm()
+            window._level_warmer.run_to_completion()
+            assert _pack_pending(cache, anchor) == 0
         finally:
             conftest.close_window(window)
 
@@ -1105,11 +1296,30 @@ class _FakeJobsCache:
 
         return LevelWarmJob(gen=gen(), install=lambda _payload: True)
 
-    def pack_warm_job(self, mip: int, after_level_warm: bool = False):
+    def pack_warm_job(self, mip: int, after_level_warm: bool = False, slice_tiles=None):
         return None
 
     def native_prime_job(self, mip: int, after_level_warm: bool = False):
         return None
+
+
+def test_cancel_reports_only_time_spent_stepping_the_discarded_job(one_step_ticks, monkeypatch) -> None:
+    from descape import perf_trace
+
+    clock = _StepClock()
+    monkeypatch.setattr(level_warm, "_now", clock)
+    monkeypatch.setattr(perf_trace, "_enabled", False)
+    drops = []
+    monkeypatch.setattr(perf_trace, "level_event", lambda *args, **kwargs: drops.append((args, kwargs)))
+    cache = _FakeJobsCache(clock, steps=3, step_ms=7)
+    warmer = _warm(cache, [3, 2])
+    _first_step(warmer)
+    clock.t += 0.5  # Time between event-loop turns is not discarded work.
+    _first_step(warmer)
+    warmer.cancel()
+    warmer.cancel()  # Neither the queued mip nor a second cancel emits a drop.
+
+    assert drops == [(("drop-walk", 3, 0.0), {"split": {"spent": pytest.approx(14.0)}})]
 
 
 def test_a_job_starts_only_on_a_fresh_tick(monkeypatch) -> None:
@@ -1233,7 +1443,7 @@ def test_a_traced_tick_names_its_longest_step_by_the_unit_it_resolved(monkeypatc
 
             return LevelWarmJob(gen=walk(), install=lambda _payload: True)
 
-        def pack_warm_job(self, mip, after_level_warm=False):
+        def pack_warm_job(self, mip, after_level_warm=False, slice_tiles=None):
             return None
 
         def native_prime_job(self, mip, after_level_warm=False):

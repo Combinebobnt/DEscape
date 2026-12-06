@@ -263,7 +263,7 @@ def test_escape_reverts_and_keeps_the_selection_then_a_second_escape_clears_it()
         window.flip_horizontal_action.trigger()
         window.rotate_group_ccw_action.trigger()
         _key(window, Qt.Key_Escape)
-        assert _last_status(window) == "Reverted to before the first flip or turn"
+        assert _last_status(window) == "Reverted to before the first flip, turn or move"
         assert _state(window) == before
         assert window._selection == selection and window._lift is None
         _key(window, Qt.Key_Escape)
@@ -587,7 +587,7 @@ def test_escape_after_a_non_square_turn_restores_the_tiles_and_the_first_rectang
         window.rotate_group_cw_action.trigger()
         assert window._region == (41, 39, 44, 44)
         _key(window, Qt.Key_Escape)
-        assert _last_status(window) == "Reverted to before the first flip or turn"
+        assert _last_status(window) == "Reverted to before the first flip, turn or move"
         assert _region_tiles(window, (36, 36, 50, 50)) == start
         assert window._region == rect and window._lift is None
         _key(window, Qt.Key_Escape)  # the second Escape clears the region, as it always has

@@ -851,7 +851,7 @@ def test_scatter_move_pixels_follow_the_unit_and_undo_restores_them(monkeypatch)
 @pytest.mark.parametrize("style", ["Flat", "Stepped", "Sloped"])
 def test_a_gaia_only_erase_keeps_gaia_and_undoes_through_splices(style: str, monkeypatch) -> None:
     """Erase captures all nine players at press. Pruned at commit to GAIA,
-    the record takes _gaia_membership_diff(), so undo and redo of a mid-list
+    the record takes _ordered_membership_diff(), so undo and redo of a mid-list
     removal splice (unpruned, the tail shape refused it and they repainted
     wholesale). Each repaint must match a wholesale rebuild of the same cache.
     Flat gets the diff too, but its cost ratio against this small fixture's

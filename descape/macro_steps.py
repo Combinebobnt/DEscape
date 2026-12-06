@@ -27,11 +27,11 @@ from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass
 from typing import Any
 
-from descape import shape_tools, tool_options
+from descape import macro_unit_steps, shape_tools, tool_options
 
-# A recorded coordinate is below this; no map DEscape opens comes near it.
-COORD_LIMIT = 1 << 16
-MODIFIERS = ("shift", "ctrl", "alt", "meta")
+# Re-exported: every caller still reads these here.
+from descape.macro_consts import COORD_LIMIT, MODIFIERS, OWNER_MAX, TRANSFORM_ELEMENTS
+
 BUTTONS = ("left", "right")
 # The fields every tool step carries: which mode and tool, its option values and its picks.
 TOOL_FIELDS = ("mode", "tool", "options", "picks")
@@ -80,25 +80,15 @@ FILTER_FIELDS = (
     "show_gaia", "show_trees", "show_walls", "show_buildings", "show_eye_candy",
     "show_obstacles", "show_invisible", "show_garrisoned", "show_inactive",
 )
-OWNER_MAX = 8
 # Each shape tool's settings.ToolDef.drag_shape (tests/test_macro.py checks it), and Place
 # Unit's wall drag, which MapView draws as "wall" when the pick is a wall.
 SHAPE_TOOLS = frozenset({"draw_line", "draw_rect"}) | UNIT_SHAPE_TOOLS
 SHAPE_OF = {"draw_line": "line", "draw_rect": "rect", "unit_line": "unit_line", "unit_shape": "unit_shape", "place_unit": "wall"}
 CLICK_TOOLS = frozenset({"fill"})
-# Flip and Rotate Group on the committed region: the lift's composed D4 element
-# (mirror_tools.TRANSFORMS' names but the identity, which writes nothing), as a reader reads it.
-TRANSFORM_ELEMENTS = {
-    "r": "a quarter turn clockwise",
-    "r2": "a half turn",
-    "r3": "a quarter turn counterclockwise",
-    "mx": "flipped West to North",
-    "my": "flipped West to South",
-    "d": "flipped on one diagonal",
-    "a": "flipped on the other diagonal",
-}
 # The steps that only change the selection, for a run that pushed nothing.
 SELECTION_KINDS = frozenset({"region", "select_all", "deselect"})
+# The kinds whose runner reads the committed region (tests/test_macro_provenance.py pins the set).
+REGION_KINDS = frozenset({"scatter", "transform"})
 # Scatter Units in Region's settings, as scatter_dialog's widgets bound them (tests/test_macro_scatter.py checks).
 SCATTER_RESTRICTS = ("any", "water", "terrain")
 SCATTER_COUNT_MAX = 100000
@@ -116,6 +106,10 @@ FIND_ACTIONS = ("delete", "replace", "owner")
 FIND_FLAGS = ("regex", "case_sensitive", "match_captions", "include_garrisoned", "include_off_map")
 # A field step's model: OptionsEditModel (Map Options, Players, Diplomacy, Disabled Objects) or MessagesEditModel.
 FIELD_DOMAINS = ("options", "messages")
+# The step that runs another saved macro's steps (macro.expand()).
+CALL = "call"
+# An edit to the units selected in Units mode (macro_unit_steps.py).
+UNITS = "units"
 
 
 def option_names_for(tool: str) -> tuple[str, ...] | None:
@@ -134,6 +128,9 @@ def holds_data_id(steps) -> bool:
             return True
         # Civilisations, disables lists, AI scripts and string-table ids are each game's own.
         if step.kind == "field" and (step.data.get("domain") == "options" or str(step.data.get("field")).endswith("_id")):
+            return True
+        # A selection's units are named by object id, outside the picks.
+        if step.kind == UNITS:
             return True
     return False
 
@@ -449,6 +446,29 @@ def _field_problem(data: Mapping) -> str | None:
     return None
 
 
+def valid_stem(name: Any) -> bool:
+    """Whether `name` can be a macro's file stem: text naming a file directly in
+    the macros folder, never a path out of it or a dotfile."""
+    return (
+        isinstance(name, str)
+        and bool(name.strip())
+        and not name.startswith(".")
+        and not any(c in name for c in "/\\\0")
+    )
+
+
+def _call_problem(data: Mapping) -> str | None:
+    """Another saved macro, by file stem, its extent's low corner landing on `at`."""
+    if not valid_stem(data.get("macro")):
+        return f"'macro' must name a macro file, not {data.get('macro')!r}"
+    return _point_problem(data.get("at"), "'at'")
+
+
+def _units_problem(data: Mapping) -> str | None:
+    """An edit to selected units, with the selection as the points of the units it held (macro_unit_steps.py)."""
+    return macro_unit_steps.units_problem(data) or _unit_picks_problem(data.get("picks", {}))
+
+
 def _no_problem(_data: Mapping) -> str | None:
     return None
 
@@ -533,6 +553,11 @@ def _shift_find(data: Mapping, dx: int, dy: int) -> dict:
     if data["area"] is None:
         return dict(data)
     return {**data, "area": _shift_region({"region": data["area"]}, dx, dy)["region"]}
+
+
+def _shift_call(data: Mapping, dx: int, dy: int) -> dict:
+    x, y = data["at"]
+    return {**data, "at": [x + dx, y + dy]}
 
 
 def _no_shift(data: Mapping, _dx: int, _dy: int) -> dict:
@@ -653,6 +678,15 @@ def _describe_region(data, _tool, _pick_name) -> str:
     return f"Select ({x0}, {y0}) to ({x1 - 1}, {y1 - 1})"
 
 
+def _describe_call(data, _label, pick_name) -> str:
+    """`pick_name("macro", stem)` gives the called macro's current title, or None when no saved macro has that stem."""
+    title = pick_name("macro", data["macro"])
+    if title is None:
+        return f'Run macro file "{data["macro"]}" (not saved)'
+    x, y = data["at"]
+    return f'Run macro "{title}" at ({x}, {y})'
+
+
 @dataclass(frozen=True)
 class StepKind:
     """One kind of step. `runner` names the ViewerWindow method that runs it,
@@ -667,6 +701,8 @@ class StepKind:
     shift: Callable[[Mapping, int, int], dict]
     describe: Callable[[Mapping, str, Callable], str] | None = None
     map_wide: bool = False
+    # A non-tool kind whose handler reads Tool Options rows: the rows for a step's data, filled as a tool step's are.
+    option_names: Callable[[Mapping], tuple[str, ...]] | None = None
 
 
 STEP_KINDS: dict[str, StepKind] = {
@@ -693,6 +729,12 @@ STEP_KINDS: dict[str, StepKind] = {
         ),
         StepKind("find", "Find and Replace", "_macro_run_find", False, _find_problem, _find_points, _shift_find, _describe_find),
         StepKind("field", "Set field", "_macro_run_field", False, _field_problem, _no_points, _no_shift, _describe_field),
+        StepKind(
+            UNITS, "Selected units", "_macro_run_units", False, _units_problem, macro_unit_steps.units_points,
+            macro_unit_steps.shift_units, macro_unit_steps.describe_units_step, option_names=macro_unit_steps.option_names,
+        ),
+        # Expanded away before a run (macro.expand()); its own points are none, so an unexpanded extent never counts them.
+        StepKind(CALL, "Run macro", "_macro_run_call", False, _call_problem, _no_points, _shift_call, _describe_call),
     )
 }
 
@@ -799,13 +841,15 @@ def prepare(kind: str, data: Mapping, option_names: Iterable[str], where: str) -
     modifier or button, or an option value the schema cannot take.
     `option_names` are the rows the step's tool reads; `where` leads a reason."""
     known = STEP_KINDS.get(kind)
-    if known is None:
+    # A call is only ever run expanded; unexpanded it reads as an older build, which has no call step, reads it.
+    if known is None or known.name == CALL:
         return None, f"{where} uses a step this program does not have"
     names = _ordered(option_names)
     reason = _input_refusal(known, data, where)
     if reason:
         return None, reason
-    values, defaulted, ignored, clamped, reason = _reconcile(data.get("options", {}), names, where, fill=known.tool_step)
+    fill = known.tool_step or known.option_names is not None
+    values, defaulted, ignored, clamped, reason = _reconcile(data.get("options", {}), names, where, fill=fill)
     if reason:
         return None, reason
     per_event = []
@@ -821,7 +865,7 @@ def prepare(kind: str, data: Mapping, option_names: Iterable[str], where: str) -
 
 
 def _input_refusal(known: StepKind, data: Mapping, where: str) -> str:
-    groups = [data, *data.get("events", ())] if known.name == "stroke" else [data]
+    groups = [data, *data.get("events", ())] if known.name == "stroke" else [data.get("args", {}) if known.name == UNITS else data]
     for group in groups:
         for mod in group.get("mods", ()):
             if mod not in MODIFIERS:

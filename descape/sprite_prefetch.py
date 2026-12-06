@@ -36,7 +36,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from descape import composite_backend, mod_graphics, render_units, unit_kind, unit_sprites
+from descape import composite_backend, mod_graphics, render_units, sprite_art, unit_kind, unit_sprites
 from descape.sld_decoder import LayerKind, SLDFile
 from descape.unit_filter import UnitFilter
 
@@ -100,7 +100,8 @@ def prefetch_level_sprites(
     if not ENABLED or composite_backend.native is None or x2_may_draw(max_fit_half_w):
         return 0
     directory = unit_sprites._graphics_dir()
-    if directory is None:
+    # A worker walks .sld only (_job()): another art format decodes on the GUI thread, as with no prefetch.
+    if directory is None or sprite_art.fmt().suffix != ".sld":
         return 0
     t0 = time.perf_counter()
     hints, overrides_ms = _hints(scenario, unit_filter)
@@ -139,7 +140,7 @@ def _hints(scenario, unit_filter: UnitFilter) -> tuple[dict[str, list[tuple]], f
     skipped_stems = unit_sprites._particle_stems()
     stem_ok: dict[str, bool] = {}
     by_file: dict[str, list[tuple]] = {}
-    offset = unit_sprites.ANGLE_ZERO_OFFSET_DEG
+    offset = sprite_art.angle_zero_offset()
 
     def add(unit_id: int, entry: dict, rotation: float, seed, piece_index: int) -> None:
         file_name = str(entry["file_name"])

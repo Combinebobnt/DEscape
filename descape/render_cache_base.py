@@ -17,6 +17,7 @@ from descape import (
     terrain_blend,
 )
 from descape.grid_overlay import DEFAULT_GRID, GridBake
+from descape.mask_queue import MaskPending
 from descape.render_cache_common import (
     _BUILD_TIME_LAYER_FIELDS,
     _DRAW_ONLY_LAYER_FIELDS,
@@ -242,7 +243,7 @@ class _ChunkCacheBase(_ChunkCacheMipMixin, _ChunkCacheUnitsMixin, _ChunkCachePat
     def _stamp(self, key: tuple[int, int, int]) -> None:
         """Marks chunk `key`'s pixels as newly set. _insert() and _write_slice()
         are the only writers of a cached chunk's pixels, and both call this, so
-        a reduced entry built over the old pixels fails _reduced_valid()."""
+        a reduced entry's block built over the old pixels is stale (_parent_current())."""
         self._stamp_counter += 1
         self._chunk_stamp[key] = self._stamp_counter
         if self._stamp_counter % STAMP_PRUNE_EVERY == 0:
@@ -357,13 +358,26 @@ class _ChunkCacheBase(_ChunkCacheMipMixin, _ChunkCacheUnitsMixin, _ChunkCachePat
         """Derives the level's pending unit-pack tiles under `rects` before a
         pooled batch's first prepare, so no later prepare writes the pack."""
 
+    def opening_pack_cold(self, mip: int) -> bool:
+        """Whether derive_opening_pack(mip) would derive anything: a pooled,
+        sprites-on cache whose level `mip` has composited nothing and has no
+        pack yet. Never builds a level or pack."""
+        return False
+
+    def derive_opening_pack(self, mip: int) -> None:
+        """Derives level `mip`'s whole unit pack once, before a cold paint
+        covering every real chunk fetches any (TASK-031.79)."""
+
     def _derive_pack_for_slices(self, mip: int, rects: list[tuple[int, int, int, int]]) -> None:
         """A pooled patch batch's _derive_pack_over(): `rects` (LEVEL pixels)
         are scattered slices, whose bounding rect can span the map."""
 
     def _pooled_chunks(self, mip: int, keys: list[tuple[int, int, int]]):
         """Yields get_chunk(*key) for each of `keys` in order, the misses
-        composited on the chunk pool (TASK-031.64). Per POOL_BATCH keys:
+        composited on the chunk pool (TASK-031.64), or in a key's place the
+        MaskPending a live caller's cold layer mask raised for it
+        (TASK-031.94; render_rect() raises it after the rest). Per
+        POOL_BATCH keys:
 
         1. Prepare each miss on this thread (prepare_chunk_job()) and submit
            its kernel at once, so prepare overlaps the kernels. Nothing is
@@ -371,7 +385,8 @@ class _ChunkCacheBase(_ChunkCacheMipMixin, _ChunkCacheUnitsMixin, _ChunkCachePat
         2. Join (join_chunk_jobs()): this thread runs unstarted jobs too.
         3. In key order, a painted job goes through install_chunk() and
            yields its scratch; anything else yields get_chunk(), which is a
-           touch on a hit and a synchronous composite on a declined miss.
+           touch on a hit and a synchronous composite on a declined miss, or
+           the MaskPending its prepare or composite raised.
 
         Why that is the serial loop's result, LRU included: nothing pumps the
         event loop between the first prepare and the last install, so no
@@ -393,13 +408,18 @@ class _ChunkCacheBase(_ChunkCacheMipMixin, _ChunkCacheUnitsMixin, _ChunkCachePat
             missing = [i for i, key in enumerate(batch) if key not in self._cache]
             jobs: list[ChunkJob | None] = [None] * len(batch)
             painted: list[bool] = [False] * len(batch)
+            owed: dict[int, MaskPending] = {}
             if missing:
                 self._derive_pack_over(mip, [self._chunk_rect(*batch[i]) for i in missing])
                 snapshot = self._heights_snapshot(mip)
                 submitted = []
                 try:
                     for i in missing:
-                        job = self.prepare_chunk_job(*batch[i], heights=snapshot)
+                        try:
+                            job = self.prepare_chunk_job(*batch[i], heights=snapshot)
+                        except MaskPending as pending:
+                            owed[i] = pending  # its layer mask is loading: the rest of the batch still runs
+                            continue
                         if job is None:
                             continue
                         try:
@@ -425,8 +445,10 @@ class _ChunkCacheBase(_ChunkCacheMipMixin, _ChunkCacheUnitsMixin, _ChunkCachePat
                 job, jobs[i] = jobs[i], None
                 if job is not None and self.install_chunk(job, painted[i]):
                     yield job.scratch
+                elif i in owed:
+                    yield owed[i]
                 else:
-                    yield self.get_chunk(*key)
+                    yield self._chunk_or_owed(key)
 
     def render_rect(self, x0: int, y0: int, x1: int, y1: int, mip: int = 0) -> np.ndarray:
         """Assembles pixels for [x0, x1) x [y0, y1) -- LEVEL `mip` pixels,
@@ -438,7 +460,11 @@ class _ChunkCacheBase(_ChunkCacheMipMixin, _ChunkCacheUnitsMixin, _ChunkCachePat
         / tests/test_flat_chunks.py (Flat) at mip=0, tests/
         test_mip_geometry.py (Phase B-D-b) at mip != 0. With a chunk pool
         set (set_chunk_executor()) the misses composite on it instead
-        (_pooled_chunks()), to the same pixels and cache state."""
+        (_pooled_chunks()), to the same pixels and cache state.
+
+        Inside mask_queue.live() a chunk whose layer mask is still loading
+        is skipped, every other chunk still composites and caches, and the
+        call then raises that MaskPending instead of returning (TASK-031.94)."""
         canvas_w, canvas_h = self.canvas_dims(mip)
         x0, y0 = max(0, x0), max(0, y0)
         x1, y1 = min(canvas_w, x1), min(canvas_h, y1)
@@ -449,8 +475,12 @@ class _ChunkCacheBase(_ChunkCacheMipMixin, _ChunkCacheUnitsMixin, _ChunkCachePat
         cx0, cy0 = x0 // self.chunk_px, y0 // self.chunk_px
         cx1, cy1 = (x1 - 1) // self.chunk_px, (y1 - 1) // self.chunk_px
         keys = [(mip, cx, cy) for cy in range(cy0, cy1 + 1) for cx in range(cx0, cx1 + 1)]
-        chunks = self._pooled_chunks(mip, keys) if self._pools(keys) else (self.get_chunk(*key) for key in keys)
+        chunks = self._pooled_chunks(mip, keys) if self._pools(keys) else (self._chunk_or_owed(key) for key in keys)
+        owed = None
         for (_mip, cx, cy), chunk in zip(keys, chunks, strict=True):
+            if isinstance(chunk, MaskPending):
+                owed = owed or chunk
+                continue
             chunk_x0, chunk_y0 = cx * self.chunk_px, cy * self.chunk_px
             ox0, oy0 = max(x0, chunk_x0), max(y0, chunk_y0)
             ox1, oy1 = min(x1, chunk_x0 + chunk.shape[1]), min(y1, chunk_y0 + chunk.shape[0])
@@ -459,7 +489,16 @@ class _ChunkCacheBase(_ChunkCacheMipMixin, _ChunkCacheUnitsMixin, _ChunkCachePat
             out[oy0 - y0 : oy1 - y0, ox0 - x0 : ox1 - x0] = chunk[
                 oy0 - chunk_y0 : oy1 - chunk_y0, ox0 - chunk_x0 : ox1 - chunk_x0
             ]
+        if owed is not None:
+            raise owed  # every other chunk is cached; the block itself is never handed out partial
         return out
+
+    def _chunk_or_owed(self, key: tuple[int, int, int]):
+        """get_chunk(*key), or the MaskPending a live caller's cold layer mask raised (TASK-031.94)."""
+        try:
+            return self.get_chunk(*key)
+        except MaskPending as pending:
+            return pending
 
     def _init_terrain_ids(self) -> None:
         """Builds the terrain-id and layer mirrors on either backend (2.9 ms

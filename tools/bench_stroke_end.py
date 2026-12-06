@@ -67,11 +67,15 @@ next call no less to do.
 then undone: Place, Nudge and Delete of the splice-eligible unit nearest the
 map centre (Place: its const and owner, on a free tile near the centre),
 then Nudge and Delete of the nearest wall or connector whose Delete
-reshapes no neighbour (a reshape makes the record wholesale), which take the
-wholesale source path (path `scoped`). Every row is preceded by a
+reshapes no neighbour, then (`wr-delete`) Delete of the nearest wall whose
+lone Delete reshapes a neighbour (GH #340), then (`p-place`, `p-delete`) Place and
+Delete of the splice-eligible unit nearest the centre owned by players 1 to
+8. Before TASK-576 the wall rows took the wholesale source path (path
+`scoped`) and the wall-run Delete the whole canvas (`lazy`). Each undo row
+(`u-<name>`) is followed by its redo (`r-<name>`), then an untimed undo, so
+every later row starts from the same document. Every row is preceded by a
 `resident` line, taken once the warms are idle: the levels holding an icon
-layer (top-down Flat) and each level's chunk count. A `-memb` undo row (a
-non-GAIA Place or Delete) is a membership undo: whole canvas, `lazy`.
+layer (top-down Flat) and each level's chunk count.
 
 --blend on|off sets View > Layers > Terrain Blending (on needs the game
 install's blendomatic and fails without it).
@@ -132,7 +136,10 @@ Columns:
              sizing of the block rects behind them, rect_patch the
              patch_composite_rects() time, also inside unit_patch;
              splice_visible the splices invalidate_units() put into the visible
-             level alone (a batch past both 1000 caps)
+             level alone (a batch past both 1000 caps); invalidate_units is
+             the viewer's unit_sources phase; own_tile_live 1 when the
+             memoized own-tile index was current before the call (a stale
+             one is rebuilt by its first reader, about 61 ms on Dos Pilas)
   bbox line  (Stepped/Sloped unit edits) tight / reach: dims, patch_area()
              over every resident level and resident chunks per level
              (mip:count) each would touch; sub: whether tight lies inside
@@ -179,12 +186,17 @@ _WINDOW_TIMERS = (
     ("apply_dirty", "_apply_dirty"),
     ("after_units", "_after_unit_mutation"),
     ("index", "_rebuild_unit_index"),
+    # The in-place pick index patches (TASK-764); a fallback rebuild inside them also counts under index.
+    ("index_patch", "_patch_unit_index_for_remove"),
+    ("index_patch", "_patch_unit_index_for_splices"),
     ("refs", "_on_unit_references_moved"),
     ("stats", "_repopulate_stats_players"),
     # Arming the level warm: more to arm once a patch has evicted the levels not in view (TASK-442).
     ("warm_start", "_start_level_warm"),
     # The block-rect sizing behind Stepped's per-chunk rects; absent on a build without them.
     ("rect_bbox", "_unit_edit_chunk_rects"),
+    # The membership undo/redo diff walk (TASK-739).
+    ("diff", "_membership_diff"),
 )
 _CACHE_TIMERS = (
     ("invalidate_units", "invalidate_units"), ("patch", "patch"), ("patch_rects", "patch_rects"),
@@ -652,9 +664,12 @@ def _visible_tiles(cache, target) -> int:
 
 def _timed(window, timers: _Timers, paints: list, action) -> tuple[float, float, int, dict, str, list[str]]:
     """Runs `action` (the handler under test), then pumps the next paint(s)."""
+    from descape import render_units
+
     _pump(0.2)
     # A gen-2 pass over ~13k units otherwise lands at random inside a handler (~300ms).
     gc.collect()
+    own_tile_live = render_units.live_own_tile_index(window.scenario) is not None
     del paints[:]
     timers.reset()
     timers.armed = True
@@ -682,13 +697,14 @@ def _timed(window, timers: _Timers, paints: list, action) -> tuple[float, float,
         ms["rects"] = timers.rect_count
     if timers.bbox_lines:
         ms["probe"] = timers.probe_ms
+    ms["own_tile_live"] = int(own_tile_live)
     return handler_ms, sum(paints), len(paints), ms, path, list(timers.bbox_lines)
 
 
 def _row(label: str, result, before: int, after: int) -> str:
     handler_ms, paint_ms, n_paints, ms, path, bbox_lines = result
     subs = " ".join(
-        f"{k} {v:.2f}" if k in ("area", "rect_area") else f"{k} {v}" if k in ("evict_others", "rects", "splice_visible")
+        f"{k} {v:.2f}" if k in ("area", "rect_area") else f"{k} {v}" if k in ("evict_others", "rects", "splice_visible", "own_tile_live")
         else f"{k} {v:.1f}"
         for k, v in ms.items()
     )
@@ -849,13 +865,15 @@ def _nearest(units_by_player, centre, keep, check=None):
 
 
 def _run_units_case(window, timers: _Timers, paints: list) -> list[str]:
-    """Five single-unit edits through the window's own handlers, each then
+    """Six single-unit edits through the window's own handlers, each then
     undone, every call timed: Place, Nudge and Delete of the splice-eligible
     unit nearest the centre (Place: its const and owner, on a free tile near
-    the centre), and Nudge and Delete of the wall or connector nearest the
-    centre, which take the wholesale source path. Each row is preceded by the
-    residency it starts from, the warms idle. A non-GAIA Place or Delete undo
-    is a membership undo (whole canvas)."""
+    the centre), Nudge and Delete of the wall or connector nearest the
+    centre whose Delete reshapes no neighbour, and Delete of the nearest
+    wall whose lone Delete does (GH #340), then Place and Delete of the
+    nearest splice-eligible unit owned by players 1 to 8. Each undo is
+    followed by its redo and an untimed undo. Each row is preceded by the
+    residency it starts from, the warms idle."""
     from PyQt5.QtCore import QPointF, Qt
 
     from descape import unit_sprites
@@ -882,54 +900,93 @@ def _run_units_case(window, timers: _Timers, paints: list) -> list[str]:
         window._selection = [(player, unit.reference_id)]
         window._refresh_selection_view()
 
-    def edit_and_undo(name: str, player: int, unit, action, membership: bool) -> None:
+    def edit_and_undo(name: str, player: int, unit, action) -> None:
         if unit is not None:
             select(player, unit)
-        if timed(name, action):
-            # A non-GAIA Place or Delete undo is a membership undo: whole canvas, reported, not gated.
-            timed(f"u-{name}" + ("-memb" if membership and player != 0 else ""), window.undo)
+        if timed(name, action) and timed(f"u-{name}", window.undo) and timed(f"r-{name}", window.redo):
+            window.undo()  # untimed: every later row starts from the same document
 
-    walls = unit_sprites.wall_connector_consts()
-    plain = _nearest(units, centre, _const_splice_eligible)
-    # One whose Delete reshapes no neighbour: a reshape sends the record wholesale (GH #340), past the branch.
-    wall = _nearest(units, centre, lambda u: u.unit_const in walls, lambda u: not window._removal_rewrites([u]))
-    if plain is None:
-        return ["      no splice-eligible unit: skipped"]
-    player, unit = plain
-    lines.append(f"      unit P{player} const {unit.unit_const} at {unit.x:.1f},{unit.y:.1f}")
     occupied = {(int(u.x), int(u.y)) for us in units for u in us}
     free = sorted(
         ((x, y) for y in range(mm.map_height) for x in range(mm.map_width) if (x, y) not in occupied),
         key=lambda t: (t[0] + 0.5 - centre[0]) ** 2 + (t[1] + 0.5 - centre[1]) ** 2,
     )
-    assert window.units_panel.pick_object(unit.unit_const) and window.units_panel.select_owner(player)
-    window.place_unit_action.setChecked(True)
     to_scene = view.tile_to_scene()
-    spot = None
-    for x, y in free[:50]:
-        # Untimed, and undone: finds a tile the placement rules accept.
-        pos = to_scene.map(QPointF(x + 0.5, y + 0.5))
-        count = _unit_count(window)
-        window.on_unit_place(pos, Qt.NoModifier)
-        if _unit_count(window) != count:
-            window.undo()
-            spot = pos
-            break
-    if spot is None:
-        lines.append("      no free tile took the Place: skipped")
-    else:
-        edit_and_undo("place", player, None, lambda: window.on_unit_place(spot, Qt.NoModifier), True)
-    # Shift: a whole tile, so the edit touches two tiles as a drag does.
-    edit_and_undo("nudge", player, unit, lambda: window.on_unit_nudge(1, 0, Qt.ShiftModifier), False)
-    edit_and_undo("delete", player, unit, lambda: window.on_unit_delete(Qt.NoModifier), True)
+
+    def place_spot(player: int, unit):
+        assert window.units_panel.pick_object(unit.unit_const) and window.units_panel.select_owner(player)
+        window.place_unit_action.setChecked(True)
+        for x, y in free[:400]:
+            # Untimed, and undone: finds a tile the placement rules accept (a building needs a clear footprint).
+            pos = to_scene.map(QPointF(x + 0.5, y + 0.5))
+            count = _unit_count(window)
+            window.on_unit_place(pos, Qt.NoModifier)
+            if _unit_count(window) != count:
+                window.undo()
+                return pos
+        return None
+
+    def place_and_delete(prefix: str, player: int, unit, nudge: bool) -> None:
+        spot = place_spot(player, unit)
+        if spot is None:
+            lines.append(f"      no free tile took the {prefix}Place: skipped")
+        else:
+            edit_and_undo(f"{prefix}place", player, None, lambda: window.on_unit_place(spot, Qt.NoModifier))
+        if nudge:
+            # Shift: a whole tile, so the edit touches two tiles as a drag does.
+            edit_and_undo(f"{prefix}nudge", player, unit, lambda: window.on_unit_nudge(1, 0, Qt.ShiftModifier))
+        edit_and_undo(f"{prefix}delete", player, unit, lambda: window.on_unit_delete(Qt.NoModifier))
+
+    walls = unit_sprites.wall_connector_consts()
+    plain = _nearest(units, centre, _const_splice_eligible)
+    # One whose Delete reshapes no neighbour, as TASK-442 picked, so its rows stay comparable.
+    wall = _nearest(units, centre, lambda u: u.unit_const in walls, lambda u: not window._removal_rewrites([u]))
+    if plain is None:
+        return ["      no splice-eligible unit: skipped"]
+    player, unit = plain
+    lines.append(f"      unit P{player} const {unit.unit_const} at {unit.x:.1f},{unit.y:.1f}")
+    place_and_delete("", player, unit, nudge=True)
     if wall is None:
         lines.append("      no wall or connector whose Delete reshapes nothing: wall rows skipped")
+    else:
+        player, unit = wall
+        lines.append(f"      wall P{player} const {unit.unit_const} at {unit.x:.1f},{unit.y:.1f}")
+        edit_and_undo("w-nudge", player, unit, lambda: window.on_unit_nudge(1, 0, Qt.ShiftModifier))
+        edit_and_undo("w-delete", player, unit, lambda: window.on_unit_delete(Qt.NoModifier))
+    # Picked after the wall rows (undone), so their pick and numbers stay TASK-442's.
+    run = _nearest(units, centre, lambda u: u.unit_const in walls, lambda u: _lone_reshaping_delete(window, units, u))
+    if run is None:
+        lines.append("      no wall whose lone Delete reshapes a neighbour: wall-run row skipped")
+    else:
+        player, unit = run
+        lines.append(f"      wall-run P{player} const {unit.unit_const} at {unit.x:.1f},{unit.y:.1f}")
+        edit_and_undo("wr-delete", player, unit, lambda: window.on_unit_delete(Qt.NoModifier))
+    # TASK-739: a player's unit, whose undo and redo take the ordered membership diff. Run even when
+    # `plain` is already a player's: a duplicate row is harmless.
+    owned = [us if 1 <= p <= 8 else [] for p, us in enumerate(units)]
+    player_plain = _nearest(owned, centre, _const_splice_eligible)
+    if player_plain is None:
+        lines.append("      no splice-eligible player unit: p- rows skipped")
         return lines
-    player, unit = wall
-    lines.append(f"      wall P{player} const {unit.unit_const} at {unit.x:.1f},{unit.y:.1f}")
-    edit_and_undo("w-nudge", player, unit, lambda: window.on_unit_nudge(1, 0, Qt.ShiftModifier), False)
-    edit_and_undo("w-delete", player, unit, lambda: window.on_unit_delete(Qt.NoModifier), True)
+    player, unit = player_plain
+    lines.append(f"      player unit P{player} const {unit.unit_const} at {unit.x:.1f},{unit.y:.1f}")
+    place_and_delete("p-", player, unit, nudge=False)
     return lines
+
+
+def _lone_reshaping_delete(window, units_by_player, unit) -> bool:
+    """Whether Delete of `unit` alone reshapes a neighbour (GH #340) and
+    removes exactly one unit: the single-Delete splice path, not a gate's
+    corner pieces or a garrison cascade."""
+    if not window._removal_rewrites([unit]):
+        return False
+    player = next(p for p, us in enumerate(units_by_player) if any(u is unit for u in us))
+    entry = window.map_view._unit_index.entry_for_key((player, unit.reference_id))
+    model = window._ensure_unit_edits()
+    if entry is None or model is None:
+        return False
+    _entries, removable, _cascaded = window._delete_preflight(model, [entry], carried=set())
+    return len(removable) == 1
 
 
 def _set_sprites(window, on: bool) -> None:

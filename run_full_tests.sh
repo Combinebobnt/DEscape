@@ -16,4 +16,4 @@ if [ ! -x ".venv/bin/python3" ]; then
 fi
 
 # A tautology rather than -m "": selects every item, and the .bat twin needs no empty-argument quoting.
-.venv/bin/python3 -m pytest -n auto --maxprocesses 8 --dist loadgroup -m "corpus or not corpus" --corpus-full "$@"
+.venv/bin/python3 -m pytest -n auto --maxprocesses 8 --dist loadgroup -m "corpus or not corpus" --corpus-full --default-tile-px "$@"

@@ -29,7 +29,8 @@ scope.
   7..53). Every write path must pass it through verbatim, never normalize it.
 - **Per game (GH #67).** A scenario is edited with its own game's data.
   Each game is a descriptor in `descape/games.py` (Return of Rome claims
-  header variant 2 and the Age of Empires 1.15 format, Age of Kings / The
+  header variant 2 and Age of Empires: Definitive Edition's `.aoescn`, Age
+  of Empires the 1.15 format, Age of Kings / The
   Conquerors the 1999 `.scn`/`.scx` formats and the 1.23 band (UserPatch
   `.scx2`, some HD Edition `.scx`), HD Edition its header-2 bands 1.21,
   1.24 and 1.26 (its header-3 files stay AoE2's), AoE2 every other). A file whose game's install is not configured
@@ -51,7 +52,8 @@ scope.
 - **Pre-DE documents save only their band's allowed edit families.** A
   FileHeader-version-2 file (Age of Empires, Rise of Rome, Age of Kings, The
   Conquerors and HD Edition `.scn`/`.scx`, UserPatch `.scx2`,
-  `LoadedScenario.source_format.legacy`)
+  `LoadedScenario.source_format.legacy`), and likewise an Age of Empires:
+  Definitive Edition `.aoescn` (header 2 or 3, whose bands have no family),
   saves back to its own format only the families `legacy_write.ALLOWED`
   gives its band (terrain, elevation, Messages text, diplomacy stances; a
   band gains one only once its oracle pair opened in that game). Enforced in
@@ -59,7 +61,8 @@ scope.
   `WriteBlockedError`) for any other kind of edit and for a changed tile
   outside the band's corpus-measured terrain ids or elevation;
   `check_destination()` refuses an `.aoe2scenario` name for one and,
-  mirrored, a `.scn`/`.scx`/`.scx2` name for any other document
+  mirrored, a `.scn`/`.scx`/`.scx2` name (and `.aoescn`, for any document
+  but AoE:DE's own) for any other document
   (`refuse_legacy_suffix()`; an HD Edition header-3 file, which HD saves as
   `.scx` too, may keep `.scx`), so DE bytes never replace an older game's
   file. The band
@@ -129,9 +132,14 @@ scope.
     the rule table only (`unit_rule()`); `tests/test_legacy_convert.py`,
     `tests/test_legacy_convert_oracle.py`.
   - Not an exception: a macro's replay (GH #321, `descape/viewer_macros.py`)
-    drives the handlers a hand edit drives, so each exception above keeps its
-    scope; a step stores the inputs (pick, facing, cliff piece), never a
-    computed rotation, variant, wall index or cliff frame to write back.
+    drives the handlers a hand edit drives, and a call step runs the called
+    macro's steps the same way, so each exception above keeps its
+    scope. A turned run (`descape/macro_transform.py`) maps a step's
+    inputs (points, picks, the ghost's pending state through
+    `mirror_tools`, and key counts) and drives the same handlers. A step
+    stores the inputs (pick, facing, cliff piece, a unit
+    selection as the points of the units it held), never a computed
+    rotation, variant, wall index or cliff frame to write back.
 - Gates carry no rotation at all: every visible gate const has
   `angle_count == 1`, and a gate's orientation lives in its `unit_const`,
   one const per orientation, so "rotating" a gate means swapping the const
@@ -144,11 +152,14 @@ scope.
   neighbour as the tower whatever its stored index, and every wall of a
   radian-encoded file by its neighbours (`unit_sprites.wall_drawn_shape()`),
   and a pre-DE file's trees with the variant AoE2:DE's importer gives them
-  (`legacy_import.drawn_rotation_overrides()`); those are draw-only too, and
+  (`legacy_import.drawn_rotation_overrides()`, off under a game whose art
+  holds the stored variants), and an id-mapped file's one-look objects with
+  a spread variant (`id_map.drawn_variant_overrides()`); those are draw-only too, and
   no write path may use them.
-- **The two exceptions to "a placed unit's `unit_const` never changes".**
-  `UnitEditModel.set_unit_const()` and
-  `UnitEditModel.replace_type()` are the only code anywhere that may change an
+- **The three exceptions to "a placed unit's `unit_const` never changes".**
+  `UnitEditModel.set_unit_const()`,
+  `UnitEditModel.replace_type()` and the id map's `apply()`/`restore()` are
+  the only code anywhere that may change an
   existing unit's `unit_const`. Each raises outside its scope rather than
   silently no-op'ing, and that guard is what keeps this rule enforced rather
   than merely documented.
@@ -163,6 +174,13 @@ scope.
     gate's orientation (`placement_rules.companion_landing()`),
     re-anchored on the footprint's low corner; `tests/test_unit_model.py`,
     the corner piece's sibling guard `tests/test_placement_rules.py`.
+  - *Id map* (TASK-515.08): `id_map.apply()`/`restore()`, an Age of Empires
+    1.15 or AoE:DE `.aoescn` document's live consts shown as Return of Rome's by a table and put
+    back under other data, a view-only legacy document with an `id_space()`
+    only; callers `batch_api._activate()` and
+    `viewer_game_root.sync_id_map()` only, through `id_map.sync()`, plus
+    the dev-only `tools/gen_aoe1_id_map_review_pack.py`, which never saves;
+    `tests/test_id_map.py`.
   - Not exceptions: Map mirroring and a pasted region's turn, which `add()`
     new gates and objects.
 - Walls carry shapes, not facings: a wall graphic's five stored frames
@@ -183,7 +201,9 @@ scope.
   UI path checks them through `garrison.refusal()`, and so does a script's
   `editor.garrison()`, so only a batch script stays unvalidated, as with
   `add()`. Clipboard paste (a region or copied units), `add()` and
-  `import_units()` (GH #315) set the field at construction only.
+  `import_units()` (GH #315) set the field at construction only. An Age of
+  Kings file's stored 0 reading as -1 at load is a read, not a change
+  (`docs/WRITE_RULES.md`).
 - **A new unit's `reference_id` is minted by `UnitEditModel.add()`**, except
   a same-document paste of a Unit Cut, which hands `add(reference_id=)` each
   cut unit's own id; `add()` raises for an id a live unit holds or one at or
@@ -245,8 +265,11 @@ break the other arrangements either. What usually breaks:
 - **Size.** Docked left or right a panel is narrow and tall, under the map
   it is wide and short, floating it is whatever size the user drags. Set
   minimum sizes so the content stays usable everywhere rather than tuning for
-  the default geometry. A form that changes shape with the dock's place
-  follows `dockLocationChanged`/`topLevelChanged`, as Trigger Details does
+  the default geometry. The editor panel's pages sit in a scroll area
+  (`descape/panel_scroll.py`), so a column too short for the panel and
+  Trigger Details together scrolls the panel instead of overlapping the
+  docks. A form that changes shape with the dock's place follows
+  `dockLocationChanged`/`topLevelChanged`, as Trigger Details does
   (`_sync_trigger_detail_layout()`).
 - **A floating dock is a window of its own.** `isAncestorOf()` from the main
   window stops at it (use `_owns_widget()`), it keeps its own focus widget

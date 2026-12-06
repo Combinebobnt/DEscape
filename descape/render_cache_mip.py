@@ -8,6 +8,7 @@ from descape import (
     composite_backend,
     perf_trace,
 )
+from descape.mask_queue import MaskPending
 from descape.render_cache_common import (
     _NEVER_STAMP,
     MIP_SCALE_SLACK,
@@ -210,11 +211,18 @@ class _ChunkCacheMipMixin:
         _has_unit_pack is True."""
         raise NotImplementedError
 
-    def pack_warm_job(self, mip: int, after_level_warm: bool = False) -> LevelWarmJob | None:
+    def pack_warm_job(
+        self, mip: int, after_level_warm: bool = False, slice_tiles=None
+    ) -> LevelWarmJob | None:
         """The level's pending unit-pack tiles, derived a slice per step
         (maintainer plan 2026-09-27) so a first-touch chunk finds them done.
         Separate from level_warm_job(), whose None is pinned against
         is_level_resident().
+
+        `slice_tiles`, if given, is called before each slice for its size
+        (LevelWarmer's input-sized slices, TASK-031.98); None keeps
+        PACK_WARM_TILES. Pacing stays in the warmer: the cache imports
+        nothing from level_warm.
 
         None when there is nothing to derive: no pack on this cache (numpy,
         units off, Flat); a level that isn't resident, unless
@@ -237,14 +245,15 @@ class _ChunkCacheMipMixin:
                 return None
         elif not after_level_warm:
             return None
-        return LevelWarmJob(gen=self._pack_warm_walk(mip), install=lambda _payload: True, kind="pack")
+        return LevelWarmJob(gen=self._pack_warm_walk(mip, slice_tiles), install=lambda _payload: True, kind="pack")
 
-    def _pack_warm_walk(self, mip: int):
+    def _pack_warm_walk(self, mip: int, slice_tiles=None):
         if not self.is_level_resident(mip):
             return
         pack = self._unit_pack_of(mip, create=True)
         pending = pack.pending()
-        for i in range(0, pending.size, PACK_WARM_TILES):
+        i = 0
+        while i < pending.size:
             yield
             if (
                 not self.is_level_resident(mip)
@@ -252,7 +261,10 @@ class _ChunkCacheMipMixin:
                 or self._unit_pack_of(mip, create=False) is not pack
             ):
                 return
-            pack.ensure(pending[i : i + PACK_WARM_TILES])
+            # By index, so a walk switches size at its next slice.
+            n = PACK_WARM_TILES if slice_tiles is None else max(1, int(slice_tiles()))
+            pack.ensure(pending[i : i + n])
+            i += n
 
     def native_prime_job(self, mip: int, after_level_warm: bool = False) -> LevelWarmJob | None:
         """The level's native composite inputs, primed an atom per step
@@ -334,12 +346,15 @@ class _ChunkCacheMipMixin:
         Each reduced chunk (chunk_px square in reduced-k pixels) is cached in
         its own LRU (`_reduced`, REDUCED_MAX_BYTES), apart from max_bytes, and
         built from k-1 (render_rect() at k = 1) over the 2x rect. Validity is
-        by stamps, not hooks at every delete: an entry records the stamp of
-        every REAL level-`mip` chunk under it, geometrically (an uncached one
-        as never valid), and serves only while each of those is still cached
-        with the same stamp (_reduced_valid()). Never the k-1 entries' stamps:
-        one is rebuilt only when read, so after an edit it could still be
-        present and old while the real chunks under it changed."""
+        by stamps, not hooks at every delete, and per parent block: an entry
+        records the stamp of every REAL level-`mip` chunk under it,
+        geometrically (an uncached one as never valid), and each parent's
+        block serves only while that parent is still cached with the same
+        stamp (_parent_current()). A stale parent's block alone is rebuilt
+        from level pixels (TASK-031.74), so a stroke step re-reduces one
+        parent, not the whole entry. Never the k-1 entries' stamps: one is
+        rebuilt only when read, so after an edit it could still be present
+        and old while the real chunks under it changed."""
         assert k >= 1, f"render_reduced_rect() needs k >= 1, got {k}; k = 0 is render_rect()"
         rw, rh = self.reduced_dims(mip, k)
         x0, y0 = max(0, x0), max(0, y0)
@@ -348,15 +363,22 @@ class _ChunkCacheMipMixin:
             return np.zeros((0, 0, 3), dtype=np.uint8)
         out = np.zeros((y1 - y0, x1 - x0, 3), dtype=np.uint8)
         size = self.chunk_px
+        owed = None
         for cy in range(y0 // size, (y1 - 1) // size + 1):
             for cx in range(x0 // size, (x1 - 1) // size + 1):
-                chunk = self._reduced_chunk(mip, k, cx, cy)
+                try:
+                    chunk = self._reduced_chunk(mip, k, cx, cy)
+                except MaskPending as pending:  # stores nothing over the incomplete parents; the rest still build
+                    owed = owed or pending
+                    continue
                 chunk_x0, chunk_y0 = cx * size, cy * size
                 ox0, oy0 = max(x0, chunk_x0), max(y0, chunk_y0)
                 ox1, oy1 = min(x1, chunk_x0 + chunk.shape[1]), min(y1, chunk_y0 + chunk.shape[0])
                 out[oy0 - y0 : oy1 - y0, ox0 - x0 : ox1 - x0] = chunk[
                     oy0 - chunk_y0 : oy1 - chunk_y0, ox0 - chunk_x0 : ox1 - chunk_x0
                 ]
+        if owed is not None:
+            raise owed  # as render_rect(): never a partial block
         return out
 
     def _reduced_parents(self, mip: int, k: int, cx: int, cy: int) -> list[tuple[int, int, int]]:
@@ -371,28 +393,57 @@ class _ChunkCacheMipMixin:
         cx0, cy0, cx1, cy1 = self.chunk_index_range(mip, x0, y0, x1, y1)
         return [(mip, pcx, pcy) for pcy in range(cy0, cy1 + 1) for pcx in range(cx0, cx1 + 1)]
 
+    def _parent_current(self, parent: tuple[int, int, int], stamp: int) -> bool:
+        """Whether a reduced entry's block over `parent` still holds: the parent
+        is cached with the stamp recorded when the block was built. Presence
+        matters on its own: patch() skips an uncached chunk, so an evicted
+        parent may have missed an edit."""
+        return stamp != _NEVER_STAMP and parent in self._cache and self._chunk_stamp.get(parent) == stamp
+
     def _reduced_valid(self, entry: _Reduced, key: tuple[int, int, int, int]) -> bool:
-        """Whether every real parent the entry at `key` recorded is still cached
-        with the stamp it had at build time. Presence matters on its own: patch()
-        skips an uncached chunk, so an evicted parent may have missed an edit."""
+        """Whether the entry at `key` has no stale parent block at the current canvas_dims()."""
         if entry.dims != self.canvas_dims(key[0]):
             return False
-        cache, stamps = self._cache, self._chunk_stamp
-        return all(
-            stamp != _NEVER_STAMP and parent in cache and stamps.get(parent) == stamp for parent, stamp in entry.parents
-        )
+        return all(self._parent_current(parent, stamp) for parent, stamp in entry.parents.items())
+
+    def _rebuild_parent_block(self, entry: _Reduced, key: tuple[int, int, int, int], parent: tuple[int, int, int]) -> None:
+        """Re-reduces `parent`'s block of `entry` in place from LEVEL pixels, never
+        the k-1 entry, and re-records its stamp. A parent block is chunk-aligned
+        (chunk_px is a multiple of 2**k), so each halving pairs the pixels a full
+        render's does, and a block on the canvas edge replicates the same last row."""
+        mip, k, cx, cy = key
+        _m, pcx, pcy = parent
+        px0, py0, px1, py1 = self._chunk_rect(mip, pcx, pcy)
+        src = self.render_rect(px0, py0, px1, py1, mip=mip)
+        with perf_trace.repaint_phase("reduce"):
+            for _ in range(k):
+                src = box_reduce2(src)
+        span = self.chunk_px << k
+        bx, by = (px0 - cx * span) >> k, (py0 - cy * span) >> k
+        entry.pixels[by : by + src.shape[0], bx : bx + src.shape[1]] = src
+        entry.parents[parent] = self._chunk_stamp.get(parent, _NEVER_STAMP) if parent in self._cache else _NEVER_STAMP
 
     def _reduced_chunk(self, mip: int, k: int, cx: int, cy: int) -> np.ndarray:
-        """Reduced chunk (mip, k, cx, cy): a valid entry, else built and stored.
-        A hit is a use of its parents, which keeps them as resident as a paint
-        at the level itself would: it move_to_end()s its real parents and the
-        k-1 entries under it still in the reduced LRU."""
+        """Reduced chunk (mip, k, cx, cy): a valid entry, else its stale parents'
+        blocks rebuilt in place (_rebuild_parent_block()), else, all stale, built
+        and stored whole. A read is a use of its parents, which keeps them as
+        resident as a paint at the level itself would: it move_to_end()s its real
+        parents and the k-1 entries under it still in the reduced LRU."""
         key = (mip, k, cx, cy)
         entry = self._reduced.get(key)
-        if entry is not None and self._reduced_valid(entry, key):
+        if entry is not None and entry.dims != self.canvas_dims(mip):
+            entry = None
+        elif entry is not None and not self._reduced_valid(entry, key):
+            stale = [parent for parent, stamp in entry.parents.items() if not self._parent_current(parent, stamp)]
+            if len(stale) == len(entry.parents):
+                entry = None  # the whole build below, with its k-1 shortcut
+            else:
+                for parent in stale:
+                    self._rebuild_parent_block(entry, key, parent)
+        if entry is not None:
             self._reduced.move_to_end(key)
             cache = self._cache
-            for parent, _stamp in entry.parents:
+            for parent in entry.parents:
                 if parent in cache:
                     cache.move_to_end(parent)
             if k > 1:
@@ -410,10 +461,10 @@ class _ChunkCacheMipMixin:
             src = self.render_reduced_rect(2 * x0, 2 * y0, 2 * x1, 2 * y1, mip, k - 1)
         with perf_trace.repaint_phase("reduce"):
             pixels = box_reduce2(src)
-        parents = tuple(
-            (parent, self._chunk_stamp.get(parent, _NEVER_STAMP) if parent in self._cache else _NEVER_STAMP)
+        parents = {
+            parent: self._chunk_stamp.get(parent, _NEVER_STAMP) if parent in self._cache else _NEVER_STAMP
             for parent in self._reduced_parents(mip, k, cx, cy)
-        )
+        }
         old = self._reduced.pop(key, None)
         if old is not None:
             self._reduced_bytes -= old.pixels.nbytes

@@ -159,8 +159,12 @@ def _parse_theme(raw, plan: ImportPlan) -> None:
         if key not in ("preset", "colors"):
             plan.problems.append(f"theme: unknown key {_short(key)}")
     preset = raw.get("preset")
-    if not isinstance(preset, str) or preset not in themes.PRESETS:
+    if not isinstance(preset, str) or preset not in themes.THEME_CHOICES:
         plan.problems.append(f"theme.preset: unknown preset {_short(preset)}; theme skipped")
+        return
+    if preset == themes.SYSTEM_THEME and raw.get("colors"):
+        plan.problems.append("theme.colors: ignored with the System theme")
+        plan.values["theme"] = {"preset": preset, "colors": {}}
         return
     colors = _parse_colors(raw.get("colors", {}), themes.ROLE_IDS, "theme.colors", plan)
     plan.values["theme"] = {"preset": preset, "colors": colors or {}}
@@ -267,7 +271,7 @@ def describe_changes(values: dict) -> list[str]:
     if theme is not None:
         current_preset, current_colors = settings.get_theme(), settings.get_theme_colors()
         if theme["preset"] != current_preset:
-            lines.append(f"Theme: {themes.preset_label(current_preset)} -> {themes.preset_label(theme['preset'])}")
+            lines.append(f"Theme: {themes.theme_label(current_preset)} -> {themes.theme_label(theme['preset'])}")
         if theme["colors"] != current_colors:
             shown = ", ".join(f"{themes.role_label(r)} {h}" for r, h in theme["colors"].items()) or "none"
             lines.append(f"Chrome colour overrides: {shown}")

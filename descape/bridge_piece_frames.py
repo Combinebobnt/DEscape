@@ -50,8 +50,8 @@ _AOE2 = {
 _TABLE = games.PerGame(
     "bridge_piece_frames: what each frame of a DE bridge piece shows",
     # ror: the same consts, file names and frame counts (tests/test_bridge_piece_frames.py).
-    # aoc and hd: no DE bridge pieces.
-    {"aoe2": _AOE2, "ror": _AOE2, "aoc": {}, "hd": {}},
+    # aoe1, aoc and hd: no DE bridge pieces.
+    {"aoe2": _AOE2, "ror": _AOE2, "aoe1": {}, "aoc": {}, "hd": {}},
 )
 
 

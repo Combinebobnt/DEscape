@@ -1,6 +1,7 @@
 """Turning and flipping a just-pasted region as a block (GH #197), through a
 real offscreen ViewerWindow: Edit > Rotate Selection and Flip Selection on
-an armed paste, ViewerWindow.on_region_transform() behind them.
+an armed paste, ViewerWindow.on_region_transform() behind them. Each turn is
+its own undo record (TASK-748, tests/test_paste_step_undo.py).
 
 Built on tests/test_region_move.py's shape: the blank template, the Select
 tool, Copy then Paste at a hovered tile. Every ViewerWindow() here must call
@@ -104,20 +105,25 @@ def _last_status(window) -> str:
     return window.status_log.toPlainText().splitlines()[-1]
 
 
-def test_paste_then_rotate_is_one_undo_record_and_one_undo_restores_the_map():
+def test_paste_then_rotate_is_two_undo_records_and_two_undos_restore_the_map():
     window = _select_window()
     try:
         _setup(window)
         before_tiles, before_units = _tiles(window), _units(window)
         depth = len(window.edit_history.records)
         _paste(window)
+        pasted_tiles, pasted_units = _tiles(window), _units(window)
         window.rotate_cw_action.trigger()
         assert _last_status(window) == "Rotated pasted region ↻"
-        assert len(window.edit_history.records) == depth + 1
-        assert _tiles(window) != before_tiles
+        assert [r.label for r in window.edit_history.records[depth:]] == ["Paste Region", "Rotate Pasted Region ↻"]
+        assert _tiles(window) != pasted_tiles
+        window.undo()
+        assert (_tiles(window), _units(window)) == (pasted_tiles, pasted_units)
+        assert window._paste_move is not None and window._paste_move.element == "id"
         window.undo()
         assert _tiles(window) == before_tiles
         assert _units(window) == before_units
+        assert window._paste_move is None
     finally:
         _close(window)
 
@@ -156,7 +162,7 @@ def test_turns_that_compose_to_the_identity_reproduce_the_plain_paste(actions):
         assert window._paste_move.element == "id"
         assert _tiles(window) == plain_tiles
         assert _units(window) == plain_units
-        assert len(window.edit_history.records) == depth
+        assert len(window.edit_history.records) == depth + len(actions), "each turn is its own record"
         assert window._region == (40, 40, 45, 43)
     finally:
         _close(window)
@@ -188,7 +194,7 @@ def test_a_flip_after_a_turn_flips_the_turned_block():
         _close(window)
 
 
-def test_turn_move_turn_stays_one_record_and_the_move_shifts_the_pivot():
+def test_turn_move_turn_is_one_record_each_and_the_move_shifts_the_pivot():
     window = _select_window()
     try:
         _setup(window)
@@ -203,8 +209,13 @@ def test_turn_move_turn_stays_one_record_and_the_move_shifts_the_pivot():
         assert window._paste_move.element == "id"
         # Back to the plain block, centred on the moved pivot: (40, 40) + (3, 2).
         assert window._paste_move.anchor == (43, 42)
-        assert len(window.edit_history.records) == depth + 1
+        assert [r.label for r in window.edit_history.records[depth:]] == [
+            "Paste Region", "Rotate Pasted Region ↻", "Move Pasted Region", "Rotate Pasted Region ↺",
+        ]
         window.undo()
+        assert window._paste_move.pivot2 == (85 + 6, 83 + 4) and window._paste_move.element == region_transform.ROTATE_CW
+        for _ in range(3):
+            window.undo()
         assert _tiles(window) == before
     finally:
         _close(window)

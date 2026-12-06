@@ -26,7 +26,7 @@ from __future__ import annotations
 import struct
 from dataclasses import dataclass
 
-from descape import legacy_write
+from descape import legacy_write, scenario_format
 
 # 0xFFFFFFFE means "unset" for a string-table id -- the same sentinel across
 # all six id retrievers.
@@ -70,13 +70,16 @@ def has_string_id(spec: MessageFieldSpec, retriever_map: dict) -> bool:
 
 def raw_payloads(loaded) -> dict[str, bytes]:
     """Each present text field's stored bytes, trailing NUL included, walked
-    from messages_section_start (ids first, if any, then <h-prefixed payloads)."""
+    from messages_section_start (ids first, if any, then <h-prefixed payloads,
+    each after its 2-byte DE string marker where the structure has one: .aoescn 3.13)."""
     retriever_map = loaded._scenario.sections["Messages"].retriever_map
     fields = present_fields(retriever_map)
     ids = sum(has_string_id(s, retriever_map) for s in fields)
     body, pos = loaded.decompressed_body, loaded.messages_section_start + 4 * ids
     out = {}
     for spec in fields:
+        if f"separator_{spec.retriever}" in retriever_map:
+            pos += len(retriever_map[f"separator_{spec.retriever}"].data)
         n = max(0, struct.unpack_from("<h", body, pos)[0])
         out[spec.field_id] = body[pos + 2 : pos + 2 + n]
         pos += 2 + n
@@ -90,7 +93,10 @@ def stored_text(loaded, spec: MessageFieldSpec, payloads: dict[str, bytes] | Non
         text = loaded._scenario.sections["Messages"].retriever_map[spec.retriever].data
         return text if isinstance(text, str) else str(text)
     raw = (payloads if payloads is not None else raw_payloads(loaded))[spec.field_id]
-    return legacy_write.decode(raw[:-1] if raw.endswith(b"\x00") else raw)
+    raw = raw[:-1] if raw.endswith(b"\x00") else raw
+    if loaded.source_format.game == scenario_format.AOESCN:  # AoE:DE writes UTF-8, not a code page
+        return raw.decode("utf-8", errors="replace")
+    return legacy_write.decode(raw)
 
 
 def normalize_for_display(text: str) -> tuple[str, str | None]:

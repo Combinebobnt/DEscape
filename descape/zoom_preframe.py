@@ -46,8 +46,9 @@ _stall_dump_file = None
 _stall_dump_checked = False
 
 
-def _arm_stall_dump() -> bool:
-    """Bench-only, process-lifetime handle; never truncate a previous dump."""
+def arm_stall_dump(timeout: float = 0.08, header: str | None = None) -> bool:
+    """Bench-only, process-lifetime handle; never truncate a previous dump. The canvas paint arms it
+    too (TASK-031.95), writing `header` first so a traceback can be matched to its stall line."""
     global _stall_dump_file, _stall_dump_checked
     if not _stall_dump_checked:
         _stall_dump_checked = True
@@ -65,11 +66,18 @@ def _arm_stall_dump() -> bool:
     if _stall_dump_file is None:
         return False
     try:
-        faulthandler.dump_traceback_later(0.08, file=_stall_dump_file)
+        if header is not None:
+            _stall_dump_file.write(header + "\n")
+            _stall_dump_file.flush()
+        faulthandler.dump_traceback_later(timeout, file=_stall_dump_file)
     except (OSError, ValueError, RuntimeError) as exc:
         debug_log.log(f"preframe stall dump unavailable: {exc}")
         return False
     return True
+
+
+def cancel_stall_dump() -> None:
+    faulthandler.cancel_dump_traceback_later()
 
 
 class Frame:
@@ -470,7 +478,7 @@ class PreframeWarmer(_IdleTimerDriver):
                 gc_hold.idle_soon()
                 return False
             direction = self._pending.pop(0)
-            armed = _arm_stall_dump() if traced else False
+            armed = arm_stall_dump() if traced else False
             try:
                 self._job = self._make_job(direction)
             finally:
@@ -486,7 +494,7 @@ class PreframeWarmer(_IdleTimerDriver):
             self._job = None
             return True
         kind = job.next_step
-        armed = _arm_stall_dump() if traced else False
+        armed = arm_stall_dump() if traced else False
         try:
             job.step()
         finally:

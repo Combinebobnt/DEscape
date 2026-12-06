@@ -16,6 +16,7 @@ from PyQt5.QtWidgets import QApplication
 from descape import (
     clipboard_history,
     debug_log,
+    macro_provenance,
     perf_trace,
     placement_rules,
     region_clipboard,
@@ -127,9 +128,12 @@ class _ViewerRegionMixin:
         self._region = region
         # Cleared unconditionally: this is the single sync point for every
         # committed-region change, and a selection that is no longer the
-        # paste's own is not movable. paste_region()/on_region_move() re-arm
+        # paste's own is not movable. paste_region() and a paste step re-arm
         # AFTER calling this, which is why their arming comes last.
         self._set_paste_move(None)
+        # Outside a step or re-arm this is the user's lapse: no undo arms the paste again (TASK-748).
+        if not self._paste_step_active:
+            self._drop_paste_chain()
         self.map_view.set_region(region)
         self._update_tool_enabled()
         if self._find_dialog is not None:
@@ -175,7 +179,7 @@ class _ViewerRegionMixin:
         mm = self.scenario.map_manager
         width, height = mm.map_width, mm.map_height
         # Same off-map skip as units_in_screen_rect: a moved-off entry isn't drawn.
-        entries = [e for e in index.entries if 0 <= e.own_x < width and 0 <= e.own_y < height]
+        entries = [e for e in index.live() if 0 <= e.own_x < width and 0 <= e.own_y < height]
         self._selection = [unit_pick.unit_key(e.player_id, e.unit) for e in entries]
         self._stack_cycle = None
         self._refresh_selection_view()
@@ -256,7 +260,7 @@ class _ViewerRegionMixin:
         # remember: a move replays its OWN snapshot, so leaving it armed would
         # still be correct, but dragging after the user has shifted clipboard
         # intent would move the PREVIOUSLY pasted content.
-        self._set_paste_move(None)
+        self._lapse_paste()
         self._update_tool_enabled()
         self._refresh_clipboard_dialog()
 
@@ -322,13 +326,13 @@ class _ViewerRegionMixin:
         the History window restores its selection by id because _push()'s
         redo truncation and overflow trim both shift every later index."""
         return [
-            (id(record), record.label, ", ".join(sorted(record.kinds())))
+            (id(record), record.label, ", ".join(sorted(record.kinds())), macro_provenance.saveable(record))
             for record in self.edit_history.records
         ]
 
     def _show_history_dialog(self) -> None:
         if self._history_dialog is None:
-            self._history_dialog = EditHistoryDialog(self, on_jump=self._on_history_jump)
+            self._history_dialog = EditHistoryDialog(self, on_jump=self._on_history_jump, on_save=self._save_history_macro)
         # show() before the refresh, not after: the refresh below deliberately
         # skips a hidden window, and Close only hides this one.
         self._history_dialog.show()
@@ -344,7 +348,10 @@ class _ViewerRegionMixin:
         if self._history_dialog is None or not self._history_dialog.isVisible():
             return
         self._history_dialog.set_rows(
-            self._history_rows(), self.edit_history.cursor, self.edit_history.saved_at_cursor
+            self._history_rows(),
+            self.edit_history.cursor,
+            self.edit_history.saved_at_cursor,
+            "A macro is running" if self._replaying else "",
         )
 
     def _on_history_jump(self, target: int) -> None:
@@ -372,6 +379,7 @@ class _ViewerRegionMixin:
         start = self.edit_history.cursor
         collapse = self.trigger_panel.collapse_snapshot()
         try:
+            span = self.edit_history.span_records(target)
             kinds = self.edit_history.span_kinds(target)
             dirty = self.edit_history.jump_to(
                 target,
@@ -395,6 +403,8 @@ class _ViewerRegionMixin:
             return
         if "trigger" in kinds:
             self.trigger_panel.follow_collapse(collapse)
+        # As a noted undo or redo: a jump landing on a paste step re-arms it (TASK-748).
+        self._last_history_move = span[-1]
         self._refresh_after_history_move(kinds, dirty)
         steps = abs(target - start)
         direction = "back" if target < start else "forward"
@@ -405,7 +415,7 @@ class _ViewerRegionMixin:
     def _on_clipboard_activate(self, entry_id: int) -> None:
         if not self._clipboard_history.set_active(entry_id):
             return
-        self._set_paste_move(None)
+        self._lapse_paste()
         self._update_tool_enabled()
         self._refresh_clipboard_dialog()
         entry = self._clipboard_history.active
@@ -414,7 +424,7 @@ class _ViewerRegionMixin:
     def _on_clipboard_delete(self, entry_id: int) -> None:
         if not self._clipboard_history.remove(entry_id):
             return
-        self._set_paste_move(None)
+        self._lapse_paste()
         self._update_tool_enabled()
         self._refresh_clipboard_dialog()
         self._log_status("Deleted clipboard entry")
@@ -423,7 +433,7 @@ class _ViewerRegionMixin:
         if not self._clipboard_history.entries:
             return
         self._clipboard_history.clear()
-        self._set_paste_move(None)
+        self._lapse_paste()
         self._update_tool_enabled()
         self._refresh_clipboard_dialog()
         self._log_status("Cleared the clipboard history")
@@ -431,7 +441,7 @@ class _ViewerRegionMixin:
     def _on_clipboard_rename(self, entry_id: int, label: str) -> None:
         if not self._clipboard_history.rename(entry_id, label):
             return
-        self._set_paste_move(None)
+        self._lapse_paste()
         self._refresh_clipboard_dialog()
         self._log_status(f"Renamed clipboard entry to {label}")
 
@@ -486,9 +496,10 @@ class _ViewerRegionMixin:
         # checked, or a destination already identical) arms nothing: there is
         # no record to replace and so nothing to move.
         if record is not None:
-            self._set_paste_move(
+            # A new step chain (TASK-748): on_region_selected() above dropped the old one.
+            self._arm_paste(
                 region_clipboard.PasteMove(
-                    block, (tx0, ty0), do_terrain, do_elevation, do_units, record
+                    block, (tx0, ty0), do_terrain, do_elevation, do_units, record, whole=record
                 )
             )
 
@@ -545,156 +556,6 @@ class _ViewerRegionMixin:
             status += f" (a Filters toggle is hiding {what} won't be visible)"
         self._log_status(status)
 
-    def _set_paste_move(self, state) -> None:
-        """The ONE assignment path for _paste_move, so MapView's movable flag
-        is pushed from the same place and can never disagree with it. Rotate
-        and Flip re-gate here too: a paste arms after on_region_selected()'s
-        own _update_tool_enabled(), so nothing else would see it (GH #197)."""
-        self._paste_move = state
-        self.map_view.set_region_movable(state is not None)
-        self._update_rotate_enabled()
-
-    def _refresh_paste_move_validity(self) -> None:
-        """One identity check, not a list of event hooks: the state is valid
-        only while the paste's own record is still the next thing undo would
-        take. That single condition already covers every way it should lapse --
-        any other edit pushes a record on top, an undo or redo moves the cursor
-        off it, and loading or closing a file resets the history entirely.
-
-        Called from _update_edit_actions(), which is already the
-        post-mutation and post-undo/redo sweep point. The two things this
-        cannot see (a new selection, and a clipboard change) clear the state
-        explicitly at their own call sites."""
-        if self._paste_move is None:
-            return
-        if self.edit_history.peek_undo() is not self._paste_move.record:
-            self._set_paste_move(None)
-
-    def _repaste_armed(self, state, block, tx0: int, ty0: int):
-        """_paste_block_at() with `state`'s flags, for a move or turn that has
-        already undone the armed paste: a raise puts that paste back (TASK-503)."""
-        try:
-            return self._paste_block_at(block, tx0, ty0, state.do_terrain, state.do_elevation, state.do_units)
-        except Exception:
-            self._restore_armed_paste(state)
-            raise
-
-    def _restore_armed_paste(self, state) -> None:
-        """Redoes the paste a move or turn undid, quietly, and re-arms it. Only
-        while it is still the next redo: a raise in the tile half pushed a record."""
-        if self.edit_history.peek_redo() is state.record:
-            self._move_history(state.record, self.edit_history.redo, "Redo", quiet=True)
-            self._set_paste_move(state)
-
-    def on_region_move(self, dx: int, dy: int) -> None:
-        """Commit a region drag: undo the paste that armed this, then re-paste
-        the same snapshot at the new anchor.
-
-        Because the undo rewinds the cursor and the re-paste truncates at it
-        (EditHistory._push opens with del records[cursor:]), the history ends
-        with ONE record covering the paste and every move of it -- no pop, no
-        in-place record mutation, no new coalescing API."""
-        if self.scenario is None:
-            return
-        self._refresh_paste_move_validity()
-        if self._paste_move is None:
-            self._log_status("Move Region: the pasted region is no longer movable")
-            return
-        # Captured here, as this step's last act: _update_edit_actions() below
-        # runs the validity sweep, which clears self._paste_move the instant
-        # the undo moves peek_undo() off the paste record. Everything after
-        # this line must read the local.
-        state = self._paste_move
-
-        self._move_history(self.edit_history.peek_undo(), self.edit_history.undo, "Undo", quiet=True)
-
-        # The old location is restored BEFORE the new paste is written, so a
-        # short drag (where the two footprints overlap heavily) reads restored
-        # terrain when set_tiles_elevation propagates its skirt.
-        tx0, ty0 = state.anchor[0] + dx, state.anchor[1] + dy
-        block = state.block
-        record, _parts, _units_skipped, _added, reshaped = self._repaste_armed(state, block, tx0, ty0)
-        if record is None:
-            # The destination already matched the block byte for byte. Leave
-            # it un-armed rather than re-arming on nothing to move to. This
-            # strands a redo entry: records[cursor - 1] still holds the old
-            # paste, so Ctrl+Z here undoes whatever preceded that paste and
-            # Ctrl+Y brings it back. Coherent, and accepted as-is.
-            self._log_status(f"Moved pasted region to ({tx0}, {ty0}) (no change)")
-            return
-        self.on_region_selected(self._pasted_region(block, tx0, ty0))
-        # A turned block carries its turn state along; the pivot moves with it.
-        pivot2 = None if state.pivot2 is None else (state.pivot2[0] + 2 * dx, state.pivot2[1] + 2 * dy)
-        self._set_paste_move(
-            region_clipboard.PasteMove(
-                block, (tx0, ty0), state.do_terrain, state.do_elevation, state.do_units, record,
-                source=state.source, element=state.element, pivot2=pivot2,
-            )
-        )
-        self._log_status(f"Moved pasted region to ({tx0}, {ty0}){_reshaping_clause(reshaped)}")
-
-    def on_region_transform(self, step: str) -> None:
-        """Turn or flip the just-pasted region as a block (GH #197): undo the
-        paste that armed this, then re-paste the block transformed, which
-        leaves one undo record for the paste and every turn and move of it, as
-        on_region_move() does. `step` is a region_transform direction.
-
-        Every turn re-derives from the block as first pasted and the element
-        accumulated since, about a pivot fixed at the first turn, so four
-        quarter turns give back the very first paste. The paste's own category
-        flags are replayed, not the checkboxes. The clipboard is untouched.
-        The Rotate and Flip actions call this, and so does the wheel's rotate
-        binding (GH #245, MapView.set_wheel_paste_hooks), one call per notch.
-        A handle (TASK-255) would call this too."""
-        verb = "Rotate" if step in (region_transform.ROTATE_CW, region_transform.ROTATE_CCW) else "Flip"
-        if self.scenario is None or self._stroke_in_progress() or self.map_view.region_drag_live():
-            return
-        self._refresh_paste_move_validity()
-        if self._paste_move is None:
-            self._log_status(f"{verb}: paste a region first, then turn it")
-            return
-        # A local, as in on_region_move(): the undo below lapses self._paste_move.
-        state = self._paste_move
-        element = compose(step, state.element)
-        source = state.source or state.block
-        pivot2 = state.pivot2 or region_transform.pivot2_of(state.anchor, state.block)
-        units = [unit for player_units in self.scenario.unit_manager.units for unit in player_units]
-        file_radian = walls_are_radian([*units, *source.units])
-        result = region_transform.transform_block(source, element, file_radian)
-        block = result.block
-        tx0, ty0 = region_transform.anchor_for(pivot2, block)
-        mm = self.scenario.map_manager
-        # Checked before any undo, so a refusal leaves the paste as it was and still armed.
-        if not region_transform.lands_on_map(block, (tx0, ty0), mm.map_width, mm.map_height):
-            self._log_status(f"{verb}: the turned block would land off the map, move it inward first")
-            return
-
-        self._move_history(self.edit_history.peek_undo(), self.edit_history.undo, "Undo", quiet=True)
-        record, _parts, _units_skipped, _added, reshaped = self._repaste_armed(state, block, tx0, ty0)
-        if record is None:
-            # Nothing landed (say a units-only paste turned wholly off the map):
-            # bring the paste back rather than let a turn make it vanish.
-            self._restore_armed_paste(state)
-            self._log_status(f"{verb}: nothing would land there, left as it was")
-            return
-        self.on_region_selected(self._pasted_region(block, tx0, ty0))
-        self._set_paste_move(
-            region_clipboard.PasteMove(
-                block, (tx0, ty0), state.do_terrain, state.do_elevation, state.do_units, record,
-                source=source, element=element, pivot2=pivot2,
-            )
-        )
-        status = {
-            region_transform.ROTATE_CW: "Rotated pasted region ↻",
-            region_transform.ROTATE_CCW: "Rotated pasted region ↺",
-            region_transform.FLIP_WEST_NORTH: "Flipped pasted region West ↔ North",
-            region_transform.FLIP_WEST_SOUTH: "Flipped pasted region West ↔ South",
-        }[step]
-        status += _reshaping_clause(reshaped)
-        if result.kept_orientation:
-            status += f"; {result.kept_orientation} objects kept their orientation (cliffs, and objects with no turned form)"
-        self._log_status(status)
-
     # -- Flip and Rotate Group in place (TASK-256) ---------------------------
 
     def on_selection_transform(self, step: str) -> None:
@@ -717,6 +578,7 @@ class _ViewerRegionMixin:
         if target == "paste":
             self.on_region_transform(step)
         elif target == "units":
+            self._macro_begin()
             state = self._live_lift("units") or self._units_lift(verb)
             if state is not None:
                 self._lift_step(state, step, verb)
@@ -749,18 +611,44 @@ class _ViewerRegionMixin:
             return False
         return not (self.mode == "units" and (self._selection or self._place_rotate_armed()))
 
+    def _region_move_target(self) -> bool:
+        """Whether a Ctrl+drag inside the committed region moves its contents
+        (TASK-448): one is selected, no paste is armed (that drag is the
+        paste's), outside Triggers and Units mode, whose Select picks units.
+        The write gates are left to the release, which logs a refusal rather
+        than silently starting a new selection. A pure read."""
+        if self.scenario is None or self._region is None or self._paste_armed():
+            return False
+        return self.mode not in ("triggers", "units")
+
+    def _push_region_movable(self) -> None:
+        """MapView's two drag flags from one place: any press inside drags an
+        armed paste or a lifted region, a Ctrl+press any _region_move_target()."""
+        plain = self._paste_move is not None or self._live_lift("region") is not None
+        self.map_view.set_region_movable(plain, ctrl=self._region_move_target())
+
+    def _move_region(self, dx: int, dy: int) -> None:
+        """The committed region's contents dragged by (dx, dy) whole tiles
+        (TASK-448), composed into its lift, so a run of moves, flips and turns
+        is one undo record. The tiles it leaves keep their ground; its units
+        keep their identity, and walls reshape as on every move path."""
+        self._macro_begin()
+        state = self._live_lift("region") or self._region_lift("Move")
+        if state is not None:
+            self._lift_step(state, None, "Move", move=(dx, dy))
+
     def _region_write_refusal(self, verb: str) -> str | None:
-        """Why the committed region cannot be turned in place, or None. Its
-        terrain and elevation are written together, and elevation writes need
-        a square map, so a non-square one refuses the whole turn rather than
-        tear terrain from elevation. Paste has no callable gate of its own."""
+        """Why the committed region cannot be turned or moved in place, or
+        None. Its terrain and elevation are written together, and elevation
+        writes need a square map, so a non-square one refuses the whole step
+        rather than tear terrain from elevation. Paste has no callable gate of its own."""
         reason = self.game_data_lock_reason()
         if reason is not None:
             return f"{verb}: {reason}"
         if not self.scenario.terrain_write_supported:
-            return f"{verb}: this file's terrain cannot be edited, so its region cannot turn"
+            return f"{verb}: this file's terrain cannot be edited, so its region cannot turn or move"
         if not self.scenario.map_is_square:
-            return f"{verb}: a region turns with its elevation, which needs a square map"
+            return f"{verb}: a region turns and moves with its elevation, which needs a square map"
         return None
 
     def _transform_region(self, step: str, verb: str) -> None:
@@ -819,7 +707,7 @@ class _ViewerRegionMixin:
                 gates[id(piece.unit)] = index[gate_id]
         return rows, gates
 
-    def _write_lift_region(self, model, state, plan, label: str):
+    def _write_lift_region(self, model, state, plan, label: str, moved: bool = False):
         """The region half of _lift_step(): the turned tiles at the image
         rectangle through the paste's own tile writer, and the units through
         the same setters as a unit group, as one record. Not through
@@ -827,18 +715,22 @@ class _ViewerRegionMixin:
         push=False instead, then one CompositeDiffRecord, as paste does), and
         refreshed in paste's order: unit sources, then the tile patch.
         The units are written before the tiles, so a setter raising leaves
-        no tile written (TASK-490). Returns the pushed record, or the lift's
-        base when nothing changed."""
+        no tile written (TASK-490). A `moved` step's walls then take their
+        new neighbours' shapes and the walls beside reshape, as on every move
+        path (TASK-448, _lift_walls()). Returns (the pushed record, or the
+        lift's base when nothing changed; the wall plan or None)."""
         unit_record = None
+        walls = self._lift_walls(model, state, plan) if moved and plan.images else None
         if plan.images:
+            # fields_only captures each unit on its first write, so a reshaped wall of another owner is in the record.
             model.begin_unit_edit(sorted({player_id for player_id, _unit in state.members}), fields_only=True)
-            self._write_lift_units_or_restore(model, state, plan, label)
+            self._write_lift_units_or_restore(model, state, plan, label, walls)
             unit_record = model.commit_unit_edit(label, self.edit_history, push=False)
         tile_record, _parts = self._write_block_tiles(plan.block, plan.rect[0], plan.rect[1], True, True, label=label)
         # Tiles first in the record, as before: a composite undoes its children in reverse.
         children = [record for record in (tile_record, unit_record) if record is not None]
         if not children:
-            return state.base
+            return state.base, walls
         if len(children) == 1:
             pushed = children[0]
             if tile_record is not None:
@@ -860,13 +752,29 @@ class _ViewerRegionMixin:
             self._after_unit_mutation(sources_refreshed=True)
         self._update_edit_actions()
         self._update_title()
-        return pushed
+        return pushed, walls
+
+    def _lift_walls(self, model, state, plan) -> wall_run.MovePlan | None:
+        """What a moved lift step changes in the walls (TASK-448): every
+        member to its image through _move_plan(), read off the first state
+        (the step's quiet undo has put it back). gate_walls=False, as Scatter's
+        move: a lift never adds or removes a unit. A gate the step turns lands
+        as its image const. None when nothing changes."""
+        moves, consts = [], {}
+        for image in plan.images:
+            _player_id, unit = state.members[image.key]
+            moves.append((SimpleNamespace(unit=unit), image.x, image.y))
+            if image.unit_const != unit.unit_const:
+                consts[id(unit)] = image.unit_const
+        walls = self._move_plan(model, moves, gate_walls=False, consts=consts or None)
+        return walls if walls else None
 
     def _set_lift(self, state) -> None:
         """The ONE assignment path for _lift. Rotate and Flip re-gate here, as
         in _set_paste_move()."""
         self._lift = state
         self._update_rotate_enabled()
+        self._push_region_movable()
 
     def _live_lift(self, kind: str | None = None):
         """The lift while it still holds, else None: its record is the next
@@ -901,9 +809,10 @@ class _ViewerRegionMixin:
             return False
         self.on_lift_finalize()
         if state.element == "id":
-            self._log_status("Applied (no change)")
+            self._log_status("Applied move" if state.offset != (0, 0) else "Applied (no change)")
         else:
-            self._log_status(f"Applied {'flip' if state.element in _REFLECTIONS else 'turn'}")
+            moved = " and move" if state.offset != (0, 0) else ""
+            self._log_status(f"Applied {'flip' if state.element in _REFLECTIONS else 'turn'}{moved}")
         return True
 
     def on_lift_revert(self) -> bool:
@@ -919,24 +828,27 @@ class _ViewerRegionMixin:
         if state.kind == "region" and self._region != state.rect:
             self.on_region_selected(state.rect)
         self._set_lift(None)
-        self._log_status("Reverted to before the first flip or turn")
+        self._log_status("Reverted to before the first flip, turn or move")
         return True
 
-    def _units_lift(self, verb: str):
+    def _units_lift(self, verb: str, preview: bool = False):
         """A new lift for the Units-mode selection, not stored yet, or None
         (logged). Its members are the selected units plus what they hold,
         which rides along as in a move (_garrison_occupant_entries()); its
         rect is the footprint box of the members no other member holds, so an
-        occupant stored away from its host cannot shift the pivot."""
+        occupant stored away from its host cannot shift the pivot. A `preview`
+        (the knob's outline) builds no edit model and, without one, leaves the
+        occupants out, which moves no top-level image."""
         index = self.map_view._unit_index
         entries = [] if index is None else [e for e in (index.entry_for_key(k) for k in self._selection) if e is not None]
         if not entries:
             self._log_status(f"{verb}: no selected unit is shown")
             return None
-        model = self._ensure_unit_edits()
-        if model is None:
+        model = self.unit_edits if preview else self._ensure_unit_edits()
+        if model is None and not preview:
             return None
-        rows, gates = self._with_gate_pieces(entries + self._garrison_occupant_entries(model, entries))
+        occupants = [] if model is None else self._garrison_occupant_entries(model, entries)
+        rows, gates = self._with_gate_pieces(entries + occupants)
         members = tuple((entry.player_id, entry.unit) for entry in rows)
         first_units = self._first_units(members, gates)
         mm = self.scenario.map_manager
@@ -975,9 +887,10 @@ class _ViewerRegionMixin:
     def _walls_radian(self) -> bool:
         return walls_are_radian([unit for units in self.scenario.unit_manager.units for unit in units])
 
-    def _lift_step(self, state, step: str, verb: str) -> None:
-        """One flip or turn of a lift (a live one, or a new one not stored
-        yet). The composed element is planned from the first state and every
+    def _lift_step(self, state, step: str | None, verb: str, move: tuple[int, int] = (0, 0)) -> None:
+        """One flip, turn (`step`) or whole-tile `move` (`step` None, a region
+        only, TASK-448) of a lift (a live one, or a new one not stored yet).
+        The composed element and offset are planned from the first state and every
         refusal runs before any history move, so a refused step changes
         nothing and a refused first step creates no lift. Accepted, the lift's
         record is undone quietly (the document is then back at its first
@@ -987,9 +900,10 @@ class _ViewerRegionMixin:
         once the step's unit writes are restored and the quietly undone record
         is redone: the document and history are as before the step (TASK-490)."""
         first_step = state is not self._lift
-        element = compose(step, state.element)
+        element = state.element if step is None else compose(step, state.element)
+        offset = (state.offset[0] + move[0], state.offset[1] + move[1])
         plan = region_transform.plan_in_place(
-            state.first_units, element, state.rect, state.file_radian, tiles=state.tiles
+            state.first_units, element, state.rect, state.file_radian, tiles=state.tiles, offset=offset
         )
         refusal = self._lift_refusal(state, plan, verb)
         if refusal is not None:
@@ -1001,9 +915,13 @@ class _ViewerRegionMixin:
         undone = state.record is not state.base
         if undone:
             self._move_history(self.edit_history.peek_undo(), self.edit_history.undo, "Undo", quiet=True)
-        label = f"{'Flip' if element in _REFLECTIONS else 'Turn'} {self._lift_noun(state)}"
+        moved = offset != (0, 0)
+        # Any moved step is "Move": the macro recorder lists it by this label as not recorded.
+        kind_word = "Move" if moved else "Flip" if element in _REFLECTIONS else "Turn"
+        label = f"{kind_word} {self._lift_noun(state)}"
+        walls = None
         try:
-            if element == "id":
+            if element == "id" and not moved:
                 record = state.base
             elif state.kind == "units":
                 players = sorted({player_id for player_id, _unit in state.members})
@@ -1012,7 +930,7 @@ class _ViewerRegionMixin:
                     self._write_lift_units(model, state, plan)
                 record = self.edit_history.peek_undo()
             else:
-                record = self._write_lift_region(model, state, plan, label)
+                record, walls = self._write_lift_region(model, state, plan, label, moved=moved)
         except Exception:
             # Nothing was pushed: put the lift's own record back on top, as before the step.
             if undone and self.edit_history.peek_redo() is state.record:
@@ -1024,11 +942,15 @@ class _ViewerRegionMixin:
         if state.kind == "region":
             region = plan.rect
             self.on_region_selected(region)
-        self._set_lift(dataclasses.replace(state, element=element, record=record, region=region))
-        self._log_status(self._lift_status(state, step, plan, first_step))
-        if state.kind == "region" and element != "id":
+        self._set_lift(dataclasses.replace(state, element=element, offset=offset, record=record, region=region))
+        self._log_status(self._lift_status(state, step, plan, first_step, walls))
+        if state.kind == "region" and element != "id" and not moved:
             # Every step: its quiet undo hides the last one's step, and this push replaces it (macro_recorder).
-            self._macro_note("transform", element=element)
+            # A moved lift notes nothing, as a paste's move: the recorder lists it as not recorded (TASK-448).
+            # Tagged with the lift's own rect: a non-square turn has already moved _region to the turned box.
+            self._macro_note("transform", tag_region=state.rect, element=element)
+        elif state.kind == "units" and record is not state.base:
+            self._macro_note_lift_units(state, element)
 
     def _lift_noun(self, state) -> str:
         if state.kind == "region":
@@ -1037,21 +959,30 @@ class _ViewerRegionMixin:
         selected = sum(1 for first in state.first_units if first.holder == -1 and first.gate == -1)
         return _units_text(selected, sum(1 for first in state.first_units if first.holder != -1))
 
-    def _lift_status(self, state, step: str, plan, first_step: bool) -> str:
-        """"Flipped 12 units West ↔ North" or "Turned region ↻", with the
-        objects that kept their orientation, and on a lift's first step how to
-        end it."""
-        status = {
-            region_transform.ROTATE_CW: f"Turned {self._lift_noun(state)} ↻",
-            region_transform.ROTATE_CCW: f"Turned {self._lift_noun(state)} ↺",
-            region_transform.FLIP_WEST_NORTH: f"Flipped {self._lift_noun(state)} West ↔ North",
-            region_transform.FLIP_WEST_SOUTH: f"Flipped {self._lift_noun(state)} West ↔ South",
-        }[step]
-        if plan.kept_orientation:
+    def _lift_status(self, state, step: str | None, plan, first_step: bool, walls=None) -> str:
+        """"Flipped 12 units West ↔ North", "Turned region ↻" or "Moved region
+        to (x, y)", with the objects that kept their orientation, the walls a
+        move reshaped, and on a lift's first step how to end it."""
+        if step is None:
+            status = f"Moved {self._lift_noun(state)} to ({plan.rect[0]}, {plan.rect[1]})"
+            status += self._gate_move_clauses(walls, [unit for _player_id, unit in state.members])
+        else:
+            status = self._lift_step_text(state, step)
+        if plan.kept_orientation and step is not None:
             status += f"; {plan.kept_orientation} objects kept their orientation (cliffs, and objects with no turned form)"
         if first_step:
             status += " (Enter to apply, Esc to undo)"
         return status
+
+    def _lift_step_text(self, state, step: str) -> str:
+        """"Flipped 12 units West ↔ North" or "Turned region ↻"."""
+        return {
+            region_transform.ROTATE_CW: f"Turned {self._lift_noun(state)} ↻",
+            region_transform.ROTATE_CCW: f"Turned {self._lift_noun(state)} ↺",
+            region_transform.ROTATE_HALF: f"Turned {self._lift_noun(state)} 180°",
+            region_transform.FLIP_WEST_NORTH: f"Flipped {self._lift_noun(state)} West ↔ North",
+            region_transform.FLIP_WEST_SOUTH: f"Flipped {self._lift_noun(state)} West ↔ South",
+        }[step]
 
     def _lift_refusal(self, state, plan, verb: str) -> str | None:
         """Why a planned step cannot be written, or None, read before any
@@ -1062,8 +993,9 @@ class _ViewerRegionMixin:
         new sibling's: the full rule for a unit group, overlap alone for a
         region, whose terrain turns with its units. Garrisoned units skip it,
         as move_refusal() does. A lift's own earlier step only ever moved the
-        members, which the grid leaves out, so reading the document now is
-        reading the first state. A region's turned rectangle must fit whole
+        members, which the grid leaves out, and reshaped walls beside them,
+        which stay where they were, so reading the document now is reading
+        the first state. A region's turned rectangle must fit whole
         too: a clipped one would lose tiles."""
         mm = self.scenario.map_manager
         x0, y0, x1, y1 = plan.rect
@@ -1125,12 +1057,16 @@ class _ViewerRegionMixin:
                 else:
                     raise ValueError(f"unknown rotation write {kind!r}")
 
-    def _write_lift_units_or_restore(self, model, state, plan, label: str) -> None:
-        """_write_lift_units() inside an open unit edit. On a raise the edit is
-        closed unrecorded and its before state restored, since
-        abort_unit_edit() keeps what the setters already wrote (TASK-490)."""
+    def _write_lift_units_or_restore(self, model, state, plan, label: str, walls=None) -> None:
+        """_write_lift_units() inside an open unit edit, then a moved step's
+        wall shapes (_lift_walls()), which so win over the images (TASK-448).
+        On a raise the edit is closed unrecorded and its before state
+        restored, since abort_unit_edit() keeps what the setters already
+        wrote (TASK-490)."""
         try:
             self._write_lift_units(model, state, plan)
+            if walls is not None:
+                wall_run.apply_move_plan(model, walls)
         except Exception:
             model.restore(model.commit_unit_edit(label, self.edit_history, push=False).before)
             raise
@@ -1476,6 +1412,8 @@ class _ViewerRegionMixin:
             self.pick_tile_value(x, y, modifiers)
         elif self._current_tool == "create_objects":
             self.stamp_create_objects(x, y)
+        elif self._current_tool == "text":
+            self.stamp_text(x, y)
         else:
             self.on_fill(x, y, modifiers)
 

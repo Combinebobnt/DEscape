@@ -27,8 +27,13 @@ any zoom and about 100 ms in the first paint after every rebuild.
 
 `RingPathItem` keeps `path()` as the exact union, returns precomputed bounds
 and an unstroked `shape()`, and times its paint as Perf Trace's `rings`
-repaint phase. A set lives exactly as long as its items: every rebuild makes
-new ones, so nothing here is invalidated.
+repaint phase. A set is immutable apart from its lazy levels and paint memo,
+so nothing here is invalidated: the view hands a rebuild's new items the same
+set while its bucket's geometries are the same objects (TASK-649), and builds
+a new set from per-ring `RingPart`s otherwise.
+
+Every reduction over (N, 2) points runs per column: numpy reducing along the
+short axis cost up to 28x as much on a large Sloped union (TASK-649).
 """
 
 from __future__ import annotations
@@ -71,12 +76,29 @@ def min_axis_scale(transform) -> float:
     return det / largest if largest > 0 else 0.0
 
 
+class RingPart(NamedTuple):
+    """One ring's exact-level parts, read-only: deduped points, exact path,
+    chunk boxes (C, 4) and ring box (4,). Built once per ring memo entry. Its
+    arrays are views of their prepare_parts() batch, so a kept entry keeps that
+    batch alive: bounded by one batch per surviving entry, and accepted (TASK-649)."""
+
+    points: np.ndarray
+    path: QPainterPath
+    boxes: np.ndarray
+    ring_box: np.ndarray
+
+
+def _reduce_columns(ufunc, points: np.ndarray, starts: np.ndarray) -> np.ndarray:
+    """`ufunc.reduceat(points, starts, axis=0)` for (N, 2) points, one column at a time."""
+    return np.stack([ufunc.reduceat(points[:, 0], starts), ufunc.reduceat(points[:, 1], starts)], axis=1)
+
+
 def _split_deduped(points: np.ndarray, owner: np.ndarray, count: int) -> list[np.ndarray]:
     """`points` (each row owned by ring `owner`, ascending) split into `count`
     rings, consecutive exact duplicates within a ring dropped, as
     qt_points.ring_path_from_points does."""
     keep = np.ones(len(points), dtype=bool)
-    keep[1:] = (owner[1:] != owner[:-1]) | np.any(points[1:] != points[:-1], axis=1)
+    keep[1:] = (owner[1:] != owner[:-1]) | (points[1:, 0] != points[:-1, 0]) | (points[1:, 1] != points[:-1, 1])
     points, owner = points[keep], owner[keep]
     return np.split(points, np.searchsorted(owner, np.arange(1, count)))
 
@@ -96,6 +118,50 @@ def _closed_path(points: np.ndarray) -> QPainterPath:
         path.addPolygon(polygon_from_points(points))
         path.closeSubpath()
     return path
+
+
+def _chunk_boxes(rings: Sequence[np.ndarray]) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """(chunk count per ring, chunk boxes (C, 4), ring boxes (R, 4)) for
+    deduped rings, every ring in one numpy pass: a per-ring loop cost 5 ms per
+    level on a large union. An empty ring has no chunk and an inverted
+    infinite box."""
+    k = RING_CHUNK_POINTS
+    sizes = np.array([len(r) for r in rings], dtype=np.int64)
+    counts = (sizes + k - 1) // k
+    ring_boxes = np.tile([np.inf, np.inf, -np.inf, -np.inf], (len(rings), 1))
+    boxes = np.zeros((0, 4))
+    if counts.sum():
+        ends = np.cumsum(counts)
+        points = np.vstack([r for r in rings if len(r)])
+        offsets = np.cumsum(sizes) - sizes
+        owner = np.repeat(np.arange(len(rings)), counts)
+        local = (np.arange(len(owner)) - (ends - counts)[owner]) * k
+        starts = offsets[owner] + local
+        # Each chunk runs through the next chunk's first point (the last back to point 0).
+        after = points[offsets[owner] + np.where(local + k < sizes[owner], local + k, 0)]
+        lo = np.minimum(_reduce_columns(np.minimum, points, starts), after)
+        hi = np.maximum(_reduce_columns(np.maximum, points, starts), after)
+        boxes = np.hstack([lo, hi])
+        filled = np.flatnonzero(sizes)
+        ring_boxes[filled, :2] = _reduce_columns(np.minimum, points, offsets[filled])
+        ring_boxes[filled, 2:] = _reduce_columns(np.maximum, points, offsets[filled])
+    return counts, boxes, ring_boxes
+
+
+def prepare_parts(
+    geometries: Sequence[RingGeometry], paths: Sequence[QPainterPath] | None = None
+) -> list[RingPart]:
+    """Each geometry's RingPart, all rings in one numpy pass; `paths` are their
+    exact paths when the caller already has them."""
+    exact = _dedupe_rings([g.points for g in geometries])
+    paths = list(paths) if paths is not None else [ring_path_from_points(r) for r in exact]
+    counts, boxes, ring_boxes = _chunk_boxes(exact)
+    boxes.setflags(write=False)
+    ring_boxes.setflags(write=False)
+    split = np.split(boxes, np.cumsum(counts)[:-1]) if len(exact) else []
+    for points in exact:
+        points.setflags(write=False)
+    return [RingPart(*part) for part in zip(exact, paths, split, ring_boxes, strict=True)]
 
 
 def simplify_rings(rings: Sequence[np.ndarray], tolerance: float) -> list[np.ndarray]:
@@ -149,34 +215,30 @@ class _Level:
     __slots__ = ("boxes", "path", "ring_boxes", "ring_paths", "rings", "spans")
 
     def __init__(self, rings: list[np.ndarray], ring_paths: list[QPainterPath] | None = None) -> None:
+        paths = ring_paths if ring_paths is not None else [_closed_path(r) for r in rings]
+        self._fill(rings, paths, *_chunk_boxes(rings))
+
+    @classmethod
+    def from_parts(cls, parts: Sequence[RingPart]) -> _Level:
+        """The exact level of `parts`' rings, in order, as _Level(rings, paths) builds it."""
+        level = cls.__new__(cls)
+        counts = np.array([len(p.boxes) for p in parts], dtype=np.int64)
+        boxes = np.vstack([p.boxes for p in parts]) if parts else np.zeros((0, 4))
+        ring_boxes = np.vstack([p.ring_box for p in parts]) if parts else np.zeros((0, 4))
+        level._fill([p.points for p in parts], [p.path for p in parts], counts, boxes, ring_boxes)
+        return level
+
+    def _fill(self, rings, ring_paths, counts: np.ndarray, boxes: np.ndarray, ring_boxes: np.ndarray) -> None:
         self.rings = rings
-        self.ring_paths = ring_paths if ring_paths is not None else [_closed_path(r) for r in rings]
+        self.ring_paths = ring_paths
         self.path = QPainterPath()
-        for ring_path in self.ring_paths:
+        for ring_path in ring_paths:
             self.path.addPath(ring_path)
         self.path.setFillRule(Qt.WindingFill)
-        # Every ring's chunks in one numpy pass: a per-ring loop cost 5 ms per level on a large union.
-        k = RING_CHUNK_POINTS
-        sizes = np.array([len(r) for r in rings], dtype=np.int64)
-        counts = (sizes + k - 1) // k
         ends = np.cumsum(counts)
         self.spans = list(zip((ends - counts).tolist(), ends.tolist(), strict=True))
-        self.ring_boxes = np.tile([np.inf, np.inf, -np.inf, -np.inf], (len(rings), 1))
-        self.boxes = np.zeros((0, 4))
-        if counts.sum():
-            points = np.vstack([r for r in rings if len(r)])
-            offsets = np.cumsum(sizes) - sizes
-            owner = np.repeat(np.arange(len(rings)), counts)
-            local = (np.arange(len(owner)) - (ends - counts)[owner]) * k
-            starts = offsets[owner] + local
-            # Each chunk runs through the next chunk's first point (the last back to point 0).
-            after = points[offsets[owner] + np.where(local + k < sizes[owner], local + k, 0)]
-            lo = np.minimum(np.minimum.reduceat(points, starts, axis=0), after)
-            hi = np.maximum(np.maximum.reduceat(points, starts, axis=0), after)
-            self.boxes = np.hstack([lo, hi])
-            filled = np.flatnonzero(sizes)
-            self.ring_boxes[filled, :2] = np.minimum.reduceat(points, offsets[filled], axis=0)
-            self.ring_boxes[filled, 2:] = np.maximum.reduceat(points, offsets[filled], axis=0)
+        self.boxes = boxes
+        self.ring_boxes = ring_boxes
 
     def clamped(self, x0: float, y0: float, x1: float, y1: float) -> QPainterPath:
         b = self.boxes
@@ -211,13 +273,12 @@ class RingSet:
     """One overlay bucket's rings (module docstring), shared by its fill and outline items."""
 
     def __init__(
-        self, geometries: Sequence[RingGeometry], margin_px: float, exact_paths: Sequence[QPainterPath] | None = None
+        self, geometries: Sequence[RingGeometry], margin_px: float, *, parts: Sequence[RingPart] | None = None
     ) -> None:
         self._geometries = list(geometries)
         self.margin_px = margin_px
-        exact = _dedupe_rings([g.points for g in self._geometries])
-        paths = list(exact_paths) if exact_paths is not None else [ring_path_from_points(r) for r in exact]
-        self._levels: dict[int, _Level] = {0: _Level(exact, paths)}
+        exact = _Level.from_parts(prepare_parts(self._geometries) if parts is None else parts)
+        self._levels: dict[int, _Level] = {0: exact}
         self.deviation = max((g.deviation for g in self._geometries), default=0.0)
         # (level index, error in scene px); the chord level only where it differs from exact.
         errors = [(0, 0.0)]
@@ -225,10 +286,10 @@ class RingSet:
             errors.append((1, self.deviation))
         errors += [(2 + i, self.deviation + t) for i, t in enumerate(RING_DP_TOLERANCES)]
         self.errors = errors
-        points = [r for r in exact if len(r)]
-        if points:
-            stacked = np.vstack(points)
-            (x0, y0), (x1, y1) = stacked.min(axis=0), stacked.max(axis=0)
+        # An empty ring's box is inverted, so it never wins a min or max.
+        rb = exact.ring_boxes
+        if len(exact.boxes):
+            x0, y0, x1, y1 = rb[:, 0].min(), rb[:, 1].min(), rb[:, 2].max(), rb[:, 3].max()
             self.bounds = QRectF(x0, y0, x1 - x0, y1 - y0)
         else:
             self.bounds = QRectF()
@@ -236,6 +297,12 @@ class RingSet:
         self._memo: tuple[tuple, QPainterPath] | None = None
         self.memo_hits = 0
         self.memo_misses = 0
+
+    def holds(self, geometries: Sequence[RingGeometry]) -> bool:
+        """Whether this set was built from these very geometry objects, in order."""
+        return len(geometries) == len(self._geometries) and all(
+            a is b for a, b in zip(geometries, self._geometries, strict=True)
+        )
 
     @property
     def exact_path(self) -> QPainterPath:

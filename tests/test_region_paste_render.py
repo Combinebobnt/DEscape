@@ -34,6 +34,7 @@ pytestmark = [
 
 MARK_CONST = 83  # a villager: a coloured mark with sprites off
 MILL_CONST = 68  # a 2x2 building
+FORAGE_CONST = 59  # a 1x1 resource: its own mark colour, not the owner's
 RUN_WALL_CONST = 72  # a 1x1 rotation-variant wall: adding one refuses the splice (const:add)
 SRC = (10, 10, 14, 14)
 DST = (40, 40)
@@ -65,7 +66,8 @@ def _seeded_window(const: int, sprites: bool = False, block: str = "plain"):
     block (a populated area), a raised source block copied with all three
     categories checked, and the whole mip-0 canvas resident. `block` adds to
     the source block: `wall` a rotation-variant wall (the paste refuses
-    `const:add`), `garrison` a GAIA mill holding a player-2 villager on its own
+    `const:add`), `wall_reshape` that wall plus one standing beside its
+    landing tile, which the paste reshapes (TASK-031.97), `garrison` a GAIA mill holding a player-2 villager on its own
     tile (two pasted units on one tile: a component splice)."""
     window = conftest.terrain_edit_window()
     window.show_sprites_action.setChecked(sprites)
@@ -76,8 +78,11 @@ def _seeded_window(const: int, sprites: bool = False, block: str = "plain"):
     for i in range(3):
         model.add(player=1, unit_const=const, x=SRC[0] + 0.5 + i, y=SRC[1] + 1.5, z=0.0, rotation=0.0)
         model.add(player=2, unit_const=const, x=DST[0] + 0.5 + i, y=DST[1] + 1.5, z=0.0, rotation=0.0)
-    if block == "wall":
+    if block in ("wall", "wall_reshape"):
         model.add(player=1, unit_const=RUN_WALL_CONST, x=SRC[0] + 0.5, y=SRC[1] + 3.5, z=0.0, rotation=0.0)
+    if block == "wall_reshape":
+        # West of the pasted wall's landing tile (DST + (0, 3)), outside the pasted block.
+        model.add(player=2, unit_const=RUN_WALL_CONST, x=DST[0] - 0.5, y=DST[1] + 3.5, z=0.0, rotation=0.0)
     elif block == "garrison":
         mill = model.add(player=0, unit_const=MILL_CONST, x=SRC[0] + 3.0, y=SRC[1] + 3.0, z=0.0, rotation=0.0)
         model.add(
@@ -206,7 +211,12 @@ def _block_window(block: str, monkeypatch):
 
 
 # block -> whether the paste's own unit update takes the in-place path (else it splices the levels).
-BLOCKS = {"wall": True, "over_cap": True, "garrison": False, "no_elevation": False}
+BLOCKS = {"wall": True, "wall_reshape": True, "over_cap": True, "garrison": False, "no_elevation": False}
+
+
+def _reshaped_wall(window):
+    """wall_reshape's wall standing beside the landing tile."""
+    return next(u for u in window.scenario.unit_manager.units[2] if u.unit_const == RUN_WALL_CONST)
 
 
 def _paste_undo_redo(window, before_step=None, after_step=None) -> None:
@@ -227,9 +237,12 @@ def _paste_undo_redo(window, before_step=None, after_step=None) -> None:
 @pytest.mark.parametrize("block", sorted(BLOCKS))
 @pytest.mark.quick_keep(block="garrison")
 @pytest.mark.quick_keep(block="wall")
+@pytest.mark.quick_keep(block="wall_reshape")
 def test_a_paste_its_undo_and_redo_take_the_blocks_units_path_and_match_a_fresh_render(block, monkeypatch) -> None:
-    """A wall (const:add/remove) or an over-cap block updates units_by_tile in
-    place and bumps the gen, on the paste and on its undo and redo; a
+    """A wall (const:add/remove), one that reshapes a wall beside it (the
+    undo/redo diff carries that wall as a same-tile splice) or an over-cap
+    block updates units_by_tile in place and bumps the gen, on the paste and
+    on its undo and redo; a
     garrisoned occupant (two pasted units on one tile) splices its component;
     an elevation-free block splices (its undo and redo take the tiles-first
     scoped path). Every step matches a fresh render and builds the visible
@@ -255,6 +268,8 @@ def test_a_paste_its_undo_and_redo_take_the_blocks_units_path_and_match_a_fresh_
             assert builds.count(mip) == expected, f"{step}: mip {mip} built {builds.count(mip)} times, not {expected}"
             if step == "paste":
                 assert not np.array_equal(_canvas(window), before), "the paste changed nothing on screen"
+            if block == "wall_reshape":
+                assert (_reshaped_wall(window).rotation != 0.0) is (step != "undo"), f"{step}: no reshape to carry"
 
         _paste_undo_redo(window, before_step, after_step)
     finally:
@@ -282,6 +297,173 @@ def test_the_sequence_check_names_the_one_step_whose_update_went_stale(broken, m
         monkeypatch.setattr(cache, "_update_units_by_tile_in_place", update)
         with pytest.raises(AssertionError, match=f"{broken}: differs from a fresh render"):
             _paste_undo_redo(window, before_step=lambda step: current.update(step=step))
+    finally:
+        window.edit_history.mark_saved()
+        window.close()
+
+
+def test_without_the_stay_refresh_a_reshaping_pastes_undo_goes_wholesale(monkeypatch) -> None:
+    """Control for wall_reshape (TASK-031.97): with the in-place update refusing
+    any splice that is neither an add nor a removal, as before, the undo's
+    in-place update answers False, so the block above sees the change."""
+    window = _block_window("wall_reshape", monkeypatch)
+    try:
+        cache = window._cache
+        real = cache._update_units_by_tile_in_place
+
+        def old_rule(changed):
+            if any(s.old_own_tile is not None and s.new_own_tile is not None for s in changed):
+                return False
+            return real(changed)
+
+        monkeypatch.setattr(cache, "_update_units_by_tile_in_place", old_rule)
+        _paste(window)
+        answers = _spy_in_place(window, monkeypatch)
+        window.undo()
+        assert answers and True not in answers, f"in-place answers {answers}"
+        assert np.array_equal(_canvas(window), _fresh(window))
+    finally:
+        window.edit_history.mark_saved()
+        window.close()
+
+
+def _wall_window():
+    """_seeded_window()'s wall block: player 1 holds three villagers and, last, the wall."""
+    window = _seeded_window(MARK_CONST, block="wall")
+    units = window.scenario.unit_manager.units[1]
+    assert [u.unit_const for u in units] == [MARK_CONST] * 3 + [RUN_WALL_CONST]
+    return window, units
+
+
+def _snap(units, states=None):
+    from types import SimpleNamespace
+
+    from descape.unit_model import unit_state
+
+    return SimpleNamespace(units=list(units), states=states or [unit_state(u) for u in units])
+
+
+@pytest.mark.parametrize("change", ["wall_rotation", "villager_rotation", "wall_position"])
+def test_the_tail_diff_carries_only_a_walls_rotation_as_a_same_tile_splice(change) -> None:
+    """A staying rotation-variant wall whose rotation alone differs becomes a
+    same-tile splice at its index, after the removals; any other change of a
+    staying unit refuses the diff (None)."""
+    window, units = _wall_window()
+    try:
+        extra = window.scenario.unit_manager.units[2][0]
+        now = _snap([*units, extra])
+        then_states = list(now.states[: len(units)])
+        index = 3 if change.startswith("wall") else 0
+        field = 0 if change == "wall_position" else 3
+        then_states[index] = (*then_states[index][:field], 2.0, *then_states[index][field + 1 :])
+        diff = window._tail_membership_diff({1: now}, {1: _snap(units, then_states)})
+        if change != "wall_rotation":
+            assert diff is None
+            return
+        splices, arriving = diff
+        assert arriving == []
+        assert [s.unit for s in splices] == [extra, units[3]]
+        stay = splices[1]
+        assert (stay.player_id, stay.index) == (1, 3)
+        assert stay.old_own_tile == stay.new_own_tile and stay.old_tiles == stay.new_tiles != ()
+    finally:
+        window.edit_history.mark_saved()
+        window.close()
+
+
+def _stay(window, player_id: int, index: int, unit, old_player_id=None):
+    from descape.render_cache_splice import UnitSplice
+
+    own, tiles = window._unit_footprint(unit)
+    return UnitSplice(player_id, index, unit, own, own, tiles, tiles, old_player_id)
+
+
+def _by_ids(units_by_tile: dict) -> dict:
+    return {tile: [(id(u), c) for u, c in bucket] for tile, bucket in units_by_tile.items()}
+
+
+def _assert_in_place_matches_fresh(window, changed) -> None:
+    from descape import render_units
+
+    cache = window._cache
+    version = cache._units_version
+    assert cache._update_units_by_tile_in_place(changed)
+    assert cache._units_version == version + 1
+    fresh = render_units._units_by_tile(window.scenario, cache.unit_filter)
+    assert _by_ids(cache.units_by_tile) == _by_ids(fresh)
+
+
+def test_the_in_place_update_takes_adds_plus_a_reshaped_wall() -> None:
+    from descape.render_cache_splice import UnitSplice
+
+    window, units = _wall_window()
+    try:
+        model = window.unit_edits
+        model.begin_unit_edit([1])
+        added = model.add(player=1, unit_const=MARK_CONST, x=60.5, y=60.5, z=0.0, rotation=0.0)
+        model.commit_unit_edit("add", window.edit_history)
+        units[3].rotation = 2.0
+        own, tiles = window._unit_footprint(added)
+        add = UnitSplice(1, len(units) - 1, added, None, own, (), tiles)
+        _assert_in_place_matches_fresh(window, [_stay(window, 1, 3, units[3]), add])
+    finally:
+        window.edit_history.mark_saved()
+        window.close()
+
+
+@pytest.mark.parametrize("kind", ["const", "ghosted_shown", "ghosted_hidden", "mill_ghosted", "shared_hidden"])
+def test_the_in_place_update_recomputes_or_drops_a_stay_entry(kind) -> None:
+    """One splice per field the entry reads: a const that keeps the footprint
+    and changes the mark colour, and a Unit State that ghosts the colour
+    (show_inactive on) or hides the unit (off). `mill_ghosted` is a 2x2
+    unit; `shared_hidden` hides a unit sharing its tile with another."""
+    window, units = _wall_window()
+    try:
+        model = window.unit_edits
+        if kind in ("mill_ghosted", "shared_hidden"):
+            model.begin_unit_edit([1])
+            if kind == "mill_ghosted":
+                model.add(player=1, unit_const=MILL_CONST, x=70.0, y=70.0, z=0.0, rotation=0.0)
+            else:
+                model.add(player=1, unit_const=MARK_CONST, x=units[0].x, y=units[0].y, z=0.0, rotation=0.0)
+            model.commit_unit_edit("seed", window.edit_history)
+            window._after_unit_mutation()
+        if kind.endswith("hidden"):
+            window.show_inactive_action.setChecked(False)
+        index = len(units) - 1 if kind == "mill_ghosted" else 0
+        unit = units[index]
+        own, tiles = window._unit_footprint(unit)
+        assert len(tiles) == (4 if kind == "mill_ghosted" else 1)
+        if kind == "shared_hidden":
+            assert len(window._cache.units_by_tile[own]) == 2, "the tile is not shared"
+        colour = window._cache.units_by_tile[own][0][1]
+        if kind == "const":
+            unit.unit_const = FORAGE_CONST
+        else:
+            unit.status = 0
+        assert window._unit_footprint(unit) == (own, tiles), "the change moved the footprint"
+        _assert_in_place_matches_fresh(window, [_stay(window, 1, index, unit)])
+        if kind in ("const", "ghosted_shown", "mill_ghosted"):
+            assert window._cache.units_by_tile[own][0][1] != colour, "the entry's colour never changed"
+    finally:
+        window.edit_history.mark_saved()
+        window.close()
+
+
+@pytest.mark.parametrize("kind", ["now_shown", "reassign"])
+def test_the_in_place_update_refuses_a_newly_shown_unit_or_a_reassign_untouched(kind) -> None:
+    window, units = _wall_window()
+    try:
+        villager = units[0]
+        if kind == "now_shown":
+            villager.status = 0
+            window.show_inactive_action.setChecked(False)  # the rebuild drops it
+            villager.status = 2
+        cache = window._cache
+        before, version = _by_ids(cache.units_by_tile), cache._units_version
+        splice = _stay(window, 1, 0, villager, old_player_id=2 if kind == "reassign" else None)
+        assert not cache._update_units_by_tile_in_place([splice])
+        assert _by_ids(cache.units_by_tile) == before and cache._units_version == version
     finally:
         window.edit_history.mark_saved()
         window.close()

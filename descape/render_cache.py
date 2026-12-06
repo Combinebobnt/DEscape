@@ -70,7 +70,7 @@ from descape.render_cache_leveled import _IsoLevel, _LeveledChunkCache, _SlopedL
 from descape.render_cache_splice import (
     _SLOPED_ELEV_SPLICE_MAX_UNITS,
     UnitSplice,
-    _const_splice_eligible,
+    _connector_neighbours,
     _corner_changed_tiles,
     _fold_changed_tiles,
     _splice_overrides,
@@ -490,10 +490,34 @@ class FlatChunkCache(_ChunkCacheBase):
         offsets = self._row_offsets
         rows = np.flatnonzero((offsets[:, 0] != 0) | (offsets[:, 1] != 0))
         uids = np.fromiter((id(s.unit) for s in changed), dtype=np.int64, count=len(changed))
-        rows = rows[np.isin(self._row_uid[rows], uids)]
+        return self._spill_of_rows(rows[np.isin(self._row_uid[rows], uids)].tolist())
+
+    def drawn_spill_tiles_near(self, tiles: set[tuple[int, int]]) -> set[tuple[int, int]]:
+        """drawn_spill_tiles() for every off-centre row whose footprint meets
+        `tiles`, whatever unit it is: a wall edit's widened ring, where a
+        neighbour reshaped in place still draws past its own tile (TASK-735)."""
+        if self._row_uid is None or not tiles or not len(self._row_uid):
+            return set()
+        offsets, bounds = self._row_offsets, self._row_tiles
+        xs, ys = [x for x, _y in tiles], [y for _x, y in tiles]
+        # The tiles' bbox prefilter in numpy, the exact per-tile test on the survivors.
+        rows = np.flatnonzero(
+            ((offsets[:, 0] != 0) | (offsets[:, 1] != 0))
+            & (bounds[:, 0] <= max(xs)) & (bounds[:, 1] > min(xs))
+            & (bounds[:, 2] <= max(ys)) & (bounds[:, 3] > min(ys))
+        )
+        near = []
+        for row in rows.tolist():
+            x0, x1, y0, y1 = (int(v) for v in bounds[row])
+            if any((x, y) in tiles for y in range(y0, y1) for x in range(x0, x1)):
+                near.append(row)
+        return self._spill_of_rows(near)
+
+    def _spill_of_rows(self, rows: list[int]) -> set[tuple[int, int]]:
+        """The painted_tile_bounds() tiles of each row in `rows`."""
         mm = self.scenario.map_manager
         tiles: set[tuple[int, int]] = set()
-        for row in rows.tolist():
+        for row in rows:
             bounds = tuple(int(v) for v in self._row_tiles[row])
             dx, dy = (float(v) for v in self._row_offsets[row])
             x0, x1, y0, y1 = render_flat.painted_tile_bounds(bounds, (dx, dy), mm.map_width, mm.map_height)
@@ -512,9 +536,10 @@ class FlatChunkCache(_ChunkCacheBase):
         `changed` (a list of UnitSplice, in mutation order) takes the row
         splice when _flat_splice_eligible() allows it: Move/Nudge/Rotate/Set
         field rewrite their row in place, Delete and a reassign's source side
-        drop their row, Add and a reassign's destination side insert one at
-        the end of the owner's block (add() and reassign() both append). Only
-        resident levels hold rows, and a non-resident level builds fresh from
+        drop their row, Add, undo's restore and a reassign's destination side
+        insert one before its next row in the owner's list order. A wall or
+        gate among them also re-resolves the icons of the walls it reshapes.
+        Only resident levels hold rows, and a non-resident level builds fresh from
         live scenario state in the same order. None, an empty list, or an
         ineligible batch takes the wholesale path below, which drops
         everything and rebuilds level 0's draws now and the rest lazily.
@@ -590,50 +615,151 @@ class FlatChunkCache(_ChunkCacheBase):
     def _flat_splice_eligible(self, changed: list[UnitSplice]) -> bool:
         """Whether _splice_rows() reproduces a fresh walk for `changed`. No
         tile-sharing test, unlike _splice_eligible(): Flat paints overlapping
-        rects in row order and the splice keeps that order exactly. What it
-        can't do is a moved or added neighbour-dependent const (a pure
-        reassign of one moves nothing, so no neighbour's icon changes), a unit
-        edited twice in one
-        batch (its row would be looked up against the wrong state), or a Move
-        that enters or leaves the map (its row would have to appear or vanish
-        mid-block, not at the block's end). Nor an insertion that isn't at its
-        owner's list tail: undo's restore() puts a removed unit back mid-list,
-        so each player's inserted units must be exactly the last ones in
-        units[p], in `changed` order."""
+        rects in row order and the splice keeps that order exactly, and no
+        const test: a wall or gate edit's reshaped neighbours are re-resolved
+        in place (_splice_rows() step 4). What it can't do is a unit edited
+        twice in one batch (its row would be looked up against the wrong
+        state), a Move that enters or leaves the map (its row would have to
+        appear or vanish mid-block), or a unit whose list index it cannot
+        verify (_verified_indices())."""
         seen: set[int] = set()
-        inserted: dict[int, list] = {}
         for s in changed:
-            if (not s.is_reassign and not _const_splice_eligible(s.unit)) or id(s.unit) in seen:
+            if id(s.unit) in seen:
                 return False
             seen.add(id(s.unit))
-            if self._is_row_move(s):
-                if (self._row_of(s.unit) is not None) != self._wants_row(s.player_id, s.unit):
-                    return False
-            elif s.new_own_tile is not None:
-                inserted.setdefault(s.player_id, []).append(s.unit)
-        units = self.scenario.unit_manager.units
-        for player_id, added in inserted.items():
-            tail = units[player_id][-len(added):]
-            if len(tail) != len(added) or any(a is not b for a, b in zip(added, tail, strict=True)):
+            if self._is_row_move(s) and (self._row_of(s.unit) is not None) != self._wants_row(s.player_id, s.unit):
                 return False
-        return True
+        return self._verified_indices(changed) is not None
+
+    def _verified_indices(self, changed: list[UnitSplice]) -> dict[int, int] | None:
+        """{id(unit): list index} for every insertion and rotation-variant
+        move in `changed`, the index its icon resolves with (a wall's index
+        is its override key), or None if one can't be verified. An index is
+        current when units[player_id][index] is the unit; an insertion whose
+        index isn't falls back to the tail rule (its player's inserted units
+        are exactly the last ones in units[p], in `changed` order) and takes
+        its tail slot. Undo's restore() puts a unit back mid-list at a
+        current index; add() and reassign() append."""
+        units = self.scenario.unit_manager.units
+
+        def current(s: UnitSplice) -> bool:
+            lst = units[s.player_id]
+            return 0 <= s.index < len(lst) and lst[s.index] is s.unit
+
+        out: dict[int, int] = {}
+        inserted: dict[int, list[UnitSplice]] = {}
+        for s in changed:
+            if self._is_row_move(s):
+                if unit_sprites.rotation_variant_eligible(s.unit.unit_const):
+                    if not current(s):
+                        return None
+                    out[id(s.unit)] = s.index
+            elif s.new_own_tile is not None:
+                inserted.setdefault(s.player_id, []).append(s)
+        for player_id, added in inserted.items():
+            lst = units[player_id]
+            tail = lst[-len(added):]
+            tail_ok = len(tail) == len(added) and all(s.unit is u for s, u in zip(added, tail, strict=True))
+            for k, s in enumerate(added):
+                if current(s):
+                    out[id(s.unit)] = s.index
+                elif tail_ok:
+                    out[id(s.unit)] = len(lst) - len(added) + k
+                else:
+                    return None
+        return out
+
+    def _insertion_positions(self, insertions: list[UnitSplice], indices: dict[int, int]) -> list[int]:
+        """Each insertion's row in the post-removal table: before the row of
+        the first unit after it in its owner's list that is neither inserted
+        in this batch nor rowless, else at the owner's block end. A {uid: row}
+        map of the block is built only for a player with a mid-list insertion.
+        Linear in the list positions walked: an insertion inside its list's
+        trailing run of insertions goes to the block end without a walk, and
+        each walked position memoizes its answer for the insertions before it."""
+        units = self.scenario.unit_manager.units
+        inserted_ids = {id(s.unit) for s in insertions}
+        # player -> (block end, trailing-run start, {uid: row} or None, {position: row})
+        state: dict[int, list] = {}
+        out = []
+        for s in insertions:
+            lst = units[s.player_id]
+            st = state.get(s.player_id)
+            if st is None:
+                end = int(np.searchsorted(self._row_player, s.player_id, side="right"))
+                tail = len(lst)
+                while tail and id(lst[tail - 1]) in inserted_ids:
+                    tail -= 1
+                st = state[s.player_id] = [end, tail, None, {}]
+            end, tail, rows, memo = st
+            j = indices[id(s.unit)] + 1
+            if j > tail:
+                out.append(end)
+                continue
+            if rows is None:
+                start = int(np.searchsorted(self._row_player, s.player_id, side="left"))
+                rows = st[2] = {uid: start + k for k, uid in enumerate(self._row_uid[start:end].tolist())}
+            path = []
+            row = end
+            while j < len(lst):
+                if j in memo:
+                    row = memo[j]
+                    break
+                uid = id(lst[j])
+                if uid not in inserted_ids and uid in rows:
+                    row = rows[uid]
+                    break
+                path.append(j)
+                j += 1
+            for p in path:
+                memo[p] = row
+            out.append(row)
+        return out
 
     def _splice_rows(self, changed: list[UnitSplice]) -> None:
         """The row splice itself, applied to the row columns (tiles, offsets,
         colours, row_uid, row_player) and every resident level's icon layer;
         then unit_draws and every cached level's draws are re-derived from the
         columns (_derive_bboxes()), all sharing the one colours array.
-        Overrides are _splice_overrides()': the real dict when a reassigned
-        wall's icon reads it, else {} (_flat_splice_eligible() refuses a
-        moved one)."""
+
+        A batch holding a moved, added or removed wall or gate seeds
+        _connector_neighbours(): the walls whose drawn shape it can change.
+        Their rows, tiles and colours stay; step 4 re-resolves their icons.
+        Overrides are then the real wall_variant_rotation_overrides() dict
+        (a gate reads none itself, so _splice_overrides() would give {}),
+        else _splice_overrides()', read once for every resolve. The own-tile
+        index is read only for such a batch: restore() leaves it to rebuild."""
         scenario = self.scenario
         mm = scenario.map_manager
         w, h = mm.map_width, mm.map_height
-        overrides = _splice_overrides(scenario, changed)
+        connectors = unit_sprites.wall_connector_consts()
+        seeds = [s for s in changed if not s.is_reassign and s.unit.unit_const in connectors]
+        neighbours = (
+            _connector_neighbours(
+                scenario, self.unit_filter, render_units.unit_own_tile_index(scenario), seeds,
+                {id(s.unit) for s in changed},
+            )
+            if seeds else []
+        )
+        overrides = (
+            render_units.wall_variant_rotation_overrides(scenario) if neighbours else _splice_overrides(scenario, changed)
+        )
+        indices = self._verified_indices(changed)
+        assert indices is not None, "_splice_rows() needs a batch _flat_splice_eligible() admitted"
         icon_layers = {mip: icons for mip, icons in self._level_icon_layers.items() if icons is not None}
         moves = [s for s in changed if self._is_row_move(s)]
         removals = [s for s in changed if not self._is_row_move(s) and s.old_own_tile is not None]
         insertions = [s for s in changed if not self._is_row_move(s) and s.new_own_tile is not None]
+
+        def resolve(icons: dict, row: int, unit, player_id: int, index: int, bounds, mip: int) -> None:
+            icon = render_flat._flat_unit_icon(
+                unit, player_id, index, overrides, scenario.team_indices[player_id], bounds, self._mip_tile_px[mip],
+                render_units.player_art_for(scenario, player_id), self.layers.farm_overlay,
+            )
+            if icon is None:
+                icons.pop(row, None)
+            else:
+                icons[row] = icon
 
         # 1. Moves rewrite their own row in place; indices don't shift.
         for s in moves:
@@ -644,16 +770,9 @@ class FlatChunkCache(_ChunkCacheBase):
             self._row_tiles[row] = bounds
             self._row_offsets[row] = render_units.unit_paint_offset(s.unit)
             self._row_colors[row] = render_units._unit_color(s.unit, scenario.player_colors[s.player_id])
-            team_index = scenario.team_indices[s.player_id]
+            index = indices.get(id(s.unit), s.index)
             for mip, icons in icon_layers.items():
-                icon = render_flat._flat_unit_icon(
-                    s.unit, s.player_id, s.index, overrides, team_index, bounds, self._mip_tile_px[mip],
-                    render_units.player_art_for(scenario, s.player_id), self.layers.farm_overlay,
-                )
-                if icon is None:
-                    icons.pop(row, None)
-                else:
-                    icons[row] = icon
+                resolve(icons, row, s.unit, s.player_id, index, bounds, mip)
 
         # 2. Removals, looked up before anything shifts.
         removed = np.array(sorted({r for s in removals if (r := self._row_of(s.unit)) is not None}), dtype=np.int64)
@@ -671,15 +790,20 @@ class FlatChunkCache(_ChunkCacheBase):
                 values = [v for v, alive in zip(icons.values(), survivors.tolist(), strict=True) if alive]
                 icon_layers[mip] = dict(zip(new_keys.tolist(), values, strict=True))
 
-        # 3. Insertions at the end of the owner's block, in `changed` order.
+        # 3. Insertions before their next row (_insertion_positions()); a shared
+        # position keeps player then list order.
+        kept = [s for s in insertions if self._wants_row(s.player_id, s.unit)]
         added = [
-            (int(np.searchsorted(self._row_player, s.player_id, side="right")), s, render_units.unit_tile_bounds(s.unit, w, h))
-            for s in insertions
-            if self._wants_row(s.player_id, s.unit)
+            (pos, s, render_units.unit_tile_bounds(s.unit, w, h))
+            for pos, s in zip(self._insertion_positions(kept, indices), kept, strict=True)
         ]
         if added:
             positions = np.array([pos for pos, _s, _b in added], dtype=np.int64)
-            order = np.argsort(positions, kind="stable")
+            order = np.lexsort((
+                np.array([indices[id(s.unit)] for _p, s, _b in added], dtype=np.int64),
+                np.array([s.player_id for _p, s, _b in added], dtype=np.int64),
+                positions,
+            ))
             final = np.empty(len(added), dtype=np.int64)
             final[order] = positions[order] + np.arange(len(added))
             grown = len(self._row_uid) + len(added)
@@ -705,14 +829,16 @@ class FlatChunkCache(_ChunkCacheBase):
                 new_keys = keys + np.searchsorted(sorted_positions, keys, side="right")
                 rekeyed = dict(zip(new_keys.tolist(), icons.values(), strict=True))
                 for row, (_p, s, bounds) in zip(final.tolist(), added, strict=True):
-                    icon = render_flat._flat_unit_icon(
-                        s.unit, s.player_id, s.index, overrides, scenario.team_indices[s.player_id],
-                        bounds, self._mip_tile_px[mip], render_units.player_art_for(scenario, s.player_id),
-                        self.layers.farm_overlay,
-                    )
-                    if icon is not None:
-                        rekeyed[row] = icon
+                    resolve(rekeyed, row, s.unit, s.player_id, indices[id(s.unit)], bounds, mip)
                 icon_layers[mip] = rekeyed
+
+        # 4. The reshaped neighbours' icons, now that rows have stopped shifting.
+        for player_id, i, unit, _own, _occupied in neighbours:
+            row = self._row_of(unit)
+            assert row is not None, "a Flat row splice found a connector neighbour with no row"
+            bounds = tuple(int(v) for v in self._row_tiles[row])
+            for mip, icons in icon_layers.items():
+                resolve(icons, row, unit, player_id, i, bounds, mip)
 
         self.unit_draws = (self._derive_bboxes(0), self._row_colors)
         for mip in self._level_draws:

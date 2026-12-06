@@ -19,6 +19,7 @@ from descape import (
     brush,
     iso_geometry,
     shape_tools,
+    terrain_text,
     unit_pick,
     unit_shape,
 )
@@ -332,6 +333,14 @@ class _MapViewHighlightMixin:
             key = ("cliff", self._cliff_footprint)
             if key != self._highlight_key:
                 self._set_highlight_tiles(list(self._cliff_footprint), key)
+            return
+        if self._tool == "text":
+            key, tiles = self._text_tiles_query((tile_x, tile_y))
+            key = ("text", key)
+            if key != self._highlight_key:
+                # A big word draws its outline only, as a big shape preview does.
+                big = len(tiles) > self.SHAPE_PREVIEW_TILE_LIMIT
+                self._set_highlight_tiles(terrain_text.ink_border(tiles) if big else list(tiles), key)
             return
         key = (tile_x, tile_y, self._brush_size, self._brush_shape, self._brush_thickness)
         # TASK-086: a multi-tile Create Objects template highlights only its anchor tiles.

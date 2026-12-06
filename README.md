@@ -7,8 +7,14 @@ in-game editor.
 Older scenarios from before the Definitive Edition (Age of Kings and The
 Conquerors `.scn`/`.scx`, HD Edition `.scx` and UserPatch `.scx2`) open
 view-only, triggers included, and File > Convert to .aoe2scenario makes an
-editable AoE2:DE copy of one (triggers not carried yet). Age of Empires
-(1997) and Rise of Rome `.scn`/`.scx` files open view-only too, shown with
+editable AoE2:DE copy of one (triggers not carried yet). With your own Age
+of Kings / The Conquerors or HD Edition install set in Settings > Advanced >
+Game data, those games' scenarios show with that game's own units and art.
+Age of Empires (1997) and Rise of Rome `.scn`/`.scx` files open view-only
+too: with your own Age of Empires (Rise of Rome) install set there, with
+that game's units, art and terrain, and otherwise with Return of Rome's
+data, their objects matched to Return of Rome's by a table. Age of Empires:
+Definitive Edition `.aoescn` scenarios open view-only the same way, with
 Return of Rome's data.
 
 ![DEscape showing a campaign scenario in the Stepped elevation view](docs/images/editor.png)
@@ -283,6 +289,18 @@ Map > Resize Map… does (square maps only, not undoable).
 `convert_legacy("old.scx")` does what File > Convert to .aoe2scenario does
 and returns the new document and a report (`report.lines()`); save it with
 `batch_api.save()`. Its `seed=` fixes the random tree and building variants.
+The Text tool's lettering is `descape/terrain_text.py`, so a script can write
+it too (no trees are planted this way):
+
+```python
+from descape import batch_api, terrain_text
+scenario = batch_api.load("in.aoe2scenario")
+mm = scenario.map_manager
+tiles, _clipped = terrain_text.text_tiles(terrain_text.TextSpec("NORTH", scale=2), (60, 20), mm.map_width, mm.map_height)
+for x, y in tiles:
+    batch_api.set_terrain(mm.get_tile(x, y), 15)
+batch_api.save(scenario, "out.aoe2scenario")
+```
 
 **Unit edits persist only through a `UnitEditModel`.** `batch_api.save()`
 always writes Map terrain exactly like the viewer's Save As does. Units are
@@ -295,6 +313,13 @@ value)` set a unit's Unit State and Capture Flag by raw value (a bare
 `unit.status = ...` is not saved); `set_capture_flag` raises on a scenario saved
 before version 1.59, which has no such field. File > Convert to Version 1.59…
 in the window upgrades an open 1.58 scenario first.
+
+An Age of Empires (1997) or Rise of Rome file loaded with `batch_api.load()`
+while that game's install is not set shows with Return of Rome data, so its
+units' `unit_const` values are the Return of Rome objects a table matches
+them to, not the ids the file stores. Once that install is set and its
+data builds, they are the stored ids. Find's Export CSV in the window writes the shown ones the same
+way.
 
 To run the same kind of code against the map open in the window instead,
 put a `.py` file in your scripts folder and pick it from **Tools > Scripts**
@@ -445,7 +470,8 @@ folders: the install's AIs, plus any in your profile and enabled mods.
 Cosmetic mods draw too: the art your enabled mods ship (trees, buildings,
 units, walls, terrain textures, `.sld` or `.smx`) replaces the game's own on
 the map, in the game's mod order, the top mod winning where two ship the
-same file. **View > Layers > Mod Art** turns it off, and the Mod art list in
+same file (never over a scenario shown with The Conquerors or HD Edition
+data: the mods are AoE2:DE's). **View > Layers > Mod Art** turns it off, and the Mod art list in
 Settings > Mods leaves single mods out. That list also shows the mods the
 game's own mod list disables, off until ticked: a ticked one draws in DEscape
 only, at its place in the game's mod order, and the game's list is not
@@ -503,7 +529,8 @@ generators extract from the game's own `empires2_x2_p1.dat`, parsed with
 install is not needed for them; genieutils-py runs at runtime only for
 **File > Data Mod**, which derives a data mod's tables with these same
 generators. The tables only need regenerating when the game updates its data.
-Each game DEscape reads (AoE2, Return of Rome) is a descriptor with its own
+Each game DEscape reads (AoE2, Return of Rome, Age of Kings / The
+Conquerors, HD Edition) is a descriptor with its own
 tables folder; `docs/GAME_DATA.md` covers the games, data mods and adding a game.
 
 They regenerate together with `tools/regen_game_data.py`. It runs every
@@ -546,8 +573,9 @@ each terrain's blend priority, blend type and layer mask file name, which
 terrain blending reads to decide which neighbour bleeds into which and through
 which of the install's masks.
 
-A related SLP-icon decoder (`descape/slp_decoder.py`) exists from investigating
-whether UI graphics could enhance the viewer too, parked rather than wired in.
+`descape/slp_decoder.py` holds two SLP readers: an icon decoder from
+investigating whether UI graphics could enhance the viewer, not wired in, and
+`SLPArt`, the unit-art walker for the 1999 game and HD Edition.
 
 `descape/sld_decoder.py` reads AoE2:DE's own in-world sprite format (`.sld`)
 from your install, groundwork for drawing real unit and building graphics

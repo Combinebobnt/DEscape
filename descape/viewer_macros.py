@@ -14,11 +14,19 @@ every step (`EditHistory.fold_since()`), so a long macro never evicts the
 user's older records or its own early ones, and a refusal undoes the one
 folded entry and drops the redo. No `_busy` is held: each handler keeps its
 own pair, and `_replaying` gates a second run, recording and autosave.
+
+**A long run can be cancelled** (TASK-730). Past MACRO_PROGRESS_DELAY_S a
+modal progress dialog shows (macro_progress.py), and the run enters the
+event pump guards (`_event_pump_guards()`) until it ends. `_busy` is held only
+inside the dialog's own pump, never across a step: the replayed handlers
+return early on it. Cancel is read between steps and takes the run back as a
+refusal does; a Cancel during the last step is too late, and the run applies.
 """
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+import contextlib
+from dataclasses import dataclass, replace
 
 from PyQt5.QtCore import Qt
 from PyQt5.QtWidgets import QApplication, QMessageBox
@@ -34,6 +42,9 @@ from descape import (
     macro,
     macro_dialogs,
     macro_steps,
+    macro_store,
+    macro_transform,
+    macro_unit_steps,
     mirror_dialog,
     mirror_tools,
     option_fields,
@@ -49,6 +60,9 @@ from descape import (
     tool_options,
 )
 from descape.edit_history import HistoryMoveFailed
+from descape.macro_progress import MacroProgress
+from descape.macro_provenance import StepProvenance, extract, records_since, tag
+from descape.macro_recorder import Recording
 from descape.messages_fields import MESSAGE_FIELDS
 from descape.players_panel import STORED_PERSONALITY
 from descape.render_units import NON_BUILDING_SPAN
@@ -63,11 +77,13 @@ _ELEVATION_TOOLS = ("elevation", "set_level")
 
 @dataclass(frozen=True)
 class MacroOutcome:
-    """A run's result: whether it changed the document, its status line, and whether it was refused."""
+    """A run's result: whether it changed the document, its status line, and whether it was refused or
+    cancelled. A cancel whose take-back undo failed is both, as a refusal's would be refused."""
 
     applied: bool
     message: str
     refused: bool = False
+    cancelled: bool = False
 
 
 @dataclass(frozen=True)
@@ -106,6 +122,13 @@ def _transform_paths(element: str) -> list[tuple[str, ...]]:
         seen |= reached.keys()
         layer = reached
     return layer[element]
+
+
+def _span_inside(shape: str, data: dict, map_size) -> bool:
+    """Whether a shape step's snapped span is on its recorded map, so nothing was clipped there."""
+    ax, ay, ex, ey = shape_tools.snapped_span(shape, tuple(data["span"]), "shift" in data.get("mods", ()))
+    width, height = map_size
+    return all(0 <= x < width for x in (ax, ex)) and all(0 <= y < height for y in (ay, ey))
 
 
 def _mod_names(modifiers) -> list[str]:
@@ -172,6 +195,8 @@ class _ViewerMacrosMixin:
 
     def _macro_history_changed(self) -> None:
         """EditHistory.on_change, through _on_history_changed(): the recording follows undo and redo."""
+        with self._macro_capture("history"):
+            self._macro_tagger.on_history_change(self.edit_history)
         if self._macro_recorder.is_recording:
             self._macro_recorder.on_history_change()
             self._macro_changed()
@@ -180,20 +205,52 @@ class _ViewerMacrosMixin:
         """A hooked handler's entry: what was pushed since the last gesture and not claimed is unrecorded."""
         if not self._replaying:
             self._macro_recorder.begin_gesture()
+            with self._macro_capture("begin"):
+                self._macro_tagger.begin_gesture(self.edit_history, self._region)
 
-    def _macro_note(self, kind: str, **fields) -> None:
-        """A hooked handler reached its commit point. A tool step takes the tool's state as it is now."""
+    def _macro_note(self, kind: str, tag_region=None, **fields) -> None:
+        """A hooked handler reached its commit point. A tool step takes the tool's state as it is now.
+        `tag_region` stands in for the region the gesture began with, in its History tag."""
         if self._replaying:
             self._macro_hit = True
             return
         if not self._macro_recorder.is_recording:
+            with self._macro_capture("tag"):
+                if macro_steps.STEP_KINDS[kind].tool_step:
+                    fields = {**self._macro_tool_fields(), **fields}
+                self._macro_tag(kind, fields, tag_region)
             return
         if macro_steps.STEP_KINDS[kind].tool_step:
             fields = {**self._macro_tool_fields(), **fields}
-        self._macro_record(kind, fields)
+        self._macro_record(kind, fields, tag_region)
 
-    def _macro_record(self, kind: str, fields: dict) -> None:
+    @contextlib.contextmanager
+    def _macro_capture(self, what: str):
+        """Capture with no recording running never disturbs the edit: a raise leaves its record untagged."""
+        try:
+            yield
+        except Exception as e:  # noqa: BLE001 - an untagged record is the whole cost
+            debug_log.log(f"Macro capture ({what}) skipped: {type(e).__name__}: {e}")
+
+    def _macro_tag(self, kind: str, fields: dict, region=None) -> None:
+        """Tags the records this gesture pushed with its steps so far (macro_provenance.py)."""
+        mm = self.scenario.map_manager
+        self._macro_tagger.note(
+            kind,
+            fields,
+            self._file_game_dataset(),
+            self._file_is_legacy(),
+            self._macro_data_epoch,
+            (mm.map_width, mm.map_height),
+            region,
+        )
+        # The push already refreshed the History window, before this tag existed.
+        self._refresh_history_dialog()
+
+    def _macro_record(self, kind: str, fields: dict, tag_region=None) -> None:
         """A handler has already pushed its edit, so a step the format refuses is logged, never raised."""
+        with self._macro_capture("tag"):
+            self._macro_tag(kind, fields, tag_region)
         try:
             self._macro_recorder.note(kind, fields)
         except macro.MacroError as e:
@@ -231,27 +288,51 @@ class _ViewerMacrosMixin:
         if tool in macro_steps.OWNER_PICK_TOOLS:
             picks["owner"] = self.units_panel.owner_id()
         if tool in macro_steps.FILTER_PICK_TOOLS:
-            view = self._unit_filter
-            players = None if view.players is None else sorted(view.players)
-            picks["unit_filter"] = {**{name: getattr(view, name) for name in macro_steps.FILTER_FIELDS}, "players": players}
+            picks["unit_filter"] = self._macro_filter_pick()
         return fields
+
+    def _macro_filter_pick(self) -> dict:
+        """The Filters menu's view as a step's `unit_filter` pick."""
+        view = self._unit_filter
+        players = None if view.players is None else sorted(view.players)
+        return {**{name: getattr(view, name) for name in macro_steps.FILTER_FIELDS}, "players": players}
 
     def _macro_stroke_start(self, button) -> None:
         self._macro_begin()
         tool = self._current_tool
-        if self._macro_recorder.is_recording and tool in macro_steps.STROKE_TOOLS:
-            fields = self._macro_tool_fields()
-            if tool in macro_steps.BUTTON_TOOLS:
-                fields["button"] = "right" if button == Qt.RightButton else "left"
-            self._macro_recorder.open_stroke(fields)
+        if self._replaying or tool not in macro_steps.STROKE_TOOLS:
+            return
+        if not self._macro_recorder.is_recording:
+            with self._macro_capture("stroke"):
+                self._macro_open_stroke(tool, button)
+            return
+        self._macro_open_stroke(tool, button)
+
+    def _macro_open_stroke(self, tool: str, button) -> None:
+        fields = self._macro_tool_fields()
+        if tool in macro_steps.BUTTON_TOOLS:
+            fields["button"] = "right" if button == Qt.RightButton else "left"
+        self._macro_recorder.open_stroke(fields)
 
     def _macro_stroke_event(self, tiles, modifiers) -> None:
         recorder = self._macro_recorder
-        if recorder.stroke_open:
-            values = self.tool_option_values()
-            reads = macro_steps.option_names_for(self._current_tool) or ()
-            brush = {name: values[name] for name in macro_steps.BRUSH if name in reads}
-            recorder.stroke_event(tiles, _mod_names(modifiers), brush)
+        if not recorder.stroke_open:
+            return
+        if recorder.is_recording:
+            self._macro_add_stroke_event(tiles, modifiers)
+            return
+        try:
+            self._macro_add_stroke_event(tiles, modifiers)
+        except Exception as e:  # noqa: BLE001 - the stroke goes untagged, the edit goes on
+            recorder.take_stroke()
+            debug_log.log(f"Macro capture (stroke event) skipped: {type(e).__name__}: {e}")
+
+    def _macro_add_stroke_event(self, tiles, modifiers) -> None:
+        # The brush trio's bindings only, not every row: this runs on every event of every stroke.
+        reads = macro_steps.option_names_for(self._current_tool) or ()
+        bindings = self.tool_option_bindings
+        brush = {name: bindings[name].read() for name in macro_steps.BRUSH if name in reads}
+        self._macro_recorder.stroke_event(tiles, _mod_names(modifiers), brush)
 
     def _macro_drop_stroke(self) -> None:
         """A stroke that raised is not a step, though its own end still commits what it did."""
@@ -269,6 +350,10 @@ class _ViewerMacrosMixin:
             # The offset the first touch fixed, and the effective pair, not the boxes.
             terrain, elevation = self._stroke_clone
             data["clone"] = {"offset": list(self._clone.offset), "terrain": terrain, "elevation": elevation}
+        if not self._macro_recorder.is_recording:
+            with self._macro_capture("tag"):
+                self._macro_tag("stroke", data)
+            return
         self._macro_record("stroke", data)
 
     def _macro_field_note(self, domain: str, field_id: str, value, label: str) -> None:
@@ -281,8 +366,12 @@ class _ViewerMacrosMixin:
             self._macro_field_note("options", record.field_id, record.after, record.label)
 
     def _macro_shape_press_fields(self) -> dict | None:
-        """A latched shape's press: the tool's fields as the latch reads them, while recording."""
-        if self._replaying or not self._macro_recorder.is_recording:
+        """A latched shape's press: the tool's fields as the latch reads them (not while replaying)."""
+        if self._replaying:
+            return None
+        if not self._macro_recorder.is_recording:
+            with self._macro_capture("shape press"):
+                return self._macro_tool_fields()
             return None
         return self._macro_tool_fields()
 
@@ -291,6 +380,20 @@ class _ViewerMacrosMixin:
         `press_fields`, a latched shape's, stand in for the fields read now."""
         if span is not None:
             self._macro_note("shape", **(press_fields or {}), span=list(span), mods=["shift"] if shift else [])
+
+    def _save_history_macro(self, targets) -> bool:
+        """The History window's Save as Macro: the selected rows' steps, oldest first,
+        through the recording's own save prompt. Leaves the history and any recording alone."""
+        if self._replaying:
+            self._log_status("Save as Macro: a macro is running", level=debug_log.WARNING)
+            return False
+        history = self.edit_history
+        got = extract(history.records, targets, history.cursor)
+        if got.refusal:
+            self._log_status(f"Save as Macro: {got.refusal}", level=debug_log.WARNING)
+            return False
+        recording = Recording(got.steps, got.unsaveable, got.game, got.legacy, got.map_size)
+        return macro_dialogs.prompt_save(self, recording, source=macro_dialogs.HISTORY)
 
     def _confirm_large(self, title: str, text: str) -> bool:
         """The Large edit / Large fill confirm. Yes while a replay runs: the step
@@ -302,42 +405,87 @@ class _ViewerMacrosMixin:
 
     # -- Replay -------------------------------------------------------------
 
-    def run_macro(self, mac: macro.Macro, anchor_tile: tuple[int, int] | None = None) -> MacroOutcome:
+    def run_macro(
+        self, mac: macro.Macro, anchor_tile: tuple[int, int] | None = None, resolve=None, element: str | None = None
+    ) -> MacroOutcome:
         """Runs `mac` on the open map as one undo entry, landing a `cursor`
         macro on `anchor_tile`, else the hovered tile, else the region's low
-        corner. Refuses before any step on a document, game or position it
-        cannot run on; a step refused mid-run undoes the whole run."""
+        corner, else the last tile hovered. Refuses before any step on a document, game or position it
+        cannot run on; a step refused mid-run undoes the whole run. Its call
+        steps run the macros `resolve` (`macro_store.resolver()`) finds, by
+        default the macros folder's. `element` turns the run (macro_transform.py),
+        by default Tools > Macro Orientation's."""
+        element = self._macro_element if element is None else element
+        title = self._macro_run_title(mac, element)
         if self.scenario is not None:
             self.map_view.flush_pending_move()
-        refusal, prepared, offset = self._macro_prepare(mac, anchor_tile)
+        remembered = None
+        # A menu pick moves the pointer off the map: a cursor macro lands where it last was (TASK-726).
+        if anchor_tile is None and self._hover_tile is None and self._region is None and mac.anchor == macro.ANCHOR_CURSOR:
+            anchor_tile = remembered = self._hover_memory.last
+        refusal, prepared, expanded, turned = self._macro_prepare(mac, anchor_tile, resolve, element)
         if not refusal and self._macro_plants(prepared) and self._ensure_unit_edits() is None:
             refusal = "a step changes units or plants Trees or Eye candy, and units are read-only for this file"
         if refusal:
-            return self._macro_outcome(MacroOutcome(False, f'Macro "{mac.title}" refused: {refusal}', refused=True))
+            return self._macro_outcome(MacroOutcome(False, f"{title} refused: {refusal}", refused=True), remembered)
         self.on_lift_finalize()
         # A typed value is the user's own edit, not the run's: committed before the run's mark.
         self._commit_focused_field()
         session = self._macro_session()
-        # A shape step builds its tiles on the recorded map, then moves them (_macro_run_shape()).
-        self._macro_frame = (*offset, *mac.map_size)
         self._replaying = True
         # No dialog mid-run: a step's warning (a delete a garrison blocks) goes to the Status Log.
         warn, self._warn = self._warn, self._macro_warn
         QApplication.setOverrideCursor(Qt.WaitCursor)
         outcome = None
+        guards = contextlib.ExitStack()
+
+        def first_show() -> None:
+            guards.enter_context(self._event_pump_guards())
+            # The arrow with an hourglass, so Cancel reads as clickable.
+            QApplication.changeOverrideCursor(Qt.BusyCursor)
+
+        progress = MacroProgress(self, title, len(prepared), on_first_show=first_show, pump_guard=self._macro_pump_guard)
+        self._macro_progress = progress
+        self._macro_turned = turned
         try:
-            outcome = self._macro_replay(mac, prepared)
+            with guards:
+                try:
+                    outcome = self._macro_replay(expanded, prepared, progress, title)
+                finally:
+                    progress.close()
+                    self._macro_progress = None
+                    self._macro_turned = self._macro_shape_image = self._macro_fit = None
         finally:
             self._warn = warn
             QApplication.restoreOverrideCursor()
             try:
                 # Still replaying, so the mode switch back leaves the user's panels as they were.
-                self._macro_restore(session, refused=outcome is None or outcome.refused)
+                refused = outcome is None or outcome.refused or outcome.cancelled
+                self._macro_restore(session, refused=refused)
             finally:
                 self._replaying = False
             # A selection step re-gated the menu while _replaying held, and the restore may change nothing.
             self._update_tool_enabled()
-        return self._macro_outcome(outcome)
+            # The History window's Save as Macro was off for the run.
+            self._refresh_history_dialog()
+        return self._macro_outcome(outcome, remembered)
+
+    @contextlib.contextmanager
+    def _macro_pump_guard(self):
+        """Busy inside the progress dialog's pump only, for the timers that defer on `_busy`."""
+        was, self._busy = self._busy, True
+        try:
+            yield
+        finally:
+            self._busy = was
+
+    def macro_close_refused(self) -> bool:
+        """The window's close while a run is under way: refused, and it asks the run to cancel."""
+        if not self._replaying:
+            return False
+        if self._macro_progress is not None:
+            self._macro_progress.request_cancel()
+        return True
 
     def _macro_warn(self, title: str, text: str) -> None:
         self._log_status(f"{title}: {text}", level=debug_log.WARNING)
@@ -352,7 +500,7 @@ class _ViewerMacrosMixin:
     def _macro_step_plants(ready: macro_steps.PreparedStep) -> bool:
         """A unit tool, bar an Eraser ticked for Terrain Overlay alone; else planting, which
         reads a base-terrain edit only (the Target Terrain), or a Clone Stamp copying terrain."""
-        if ready.kind.name in ("scatter", "transform", "find"):
+        if ready.kind.name in ("scatter", "transform", "find", macro_steps.UNITS):
             # A turned region's units are only known when it runs, so a turn counts as changing them.
             return True
         if ready.kind.name == "mirror":
@@ -372,57 +520,135 @@ class _ViewerMacrosMixin:
             return bool(clone["terrain"] if clone is not None else ready.options.get("clone_terrain"))
         return data.get("picks", {}).get("target") == terrain_target.TERRAIN
 
-    def _macro_replay(self, mac: macro.Macro, prepared) -> MacroOutcome:
+    def _macro_replay(self, expanded: macro.Expanded, prepared, progress: MacroProgress, label: str) -> MacroOutcome:
         mark = self.edit_history.top_serial
         had_redo = self.edit_history.can_redo
-        label = f'Macro "{mac.title}"'
         folded = selected = False
+        total = len(prepared)
+        turned = self._macro_turned
         for index, ready in enumerate(prepared):
-            where = macro.step_label(index, mac.steps[index], _TOOL_LABELS.get)
+            flat = expanded.steps[index]
+            where = flat.label
+            # A shape step builds its tiles on its own macro's recorded map, then moves them (_macro_run_shape()).
+            self._macro_frame = (*flat.offset, *flat.map_size)
+            if turned is not None:
+                self._macro_shape_image, self._macro_fit = turned.shapes.get(index), turned.fits.get(index)
+            step_mark, region = self.edit_history.top_serial, self._region
             reason = self._macro_run_step(ready, where)
+            if not reason:
+                with self._macro_capture("replay tag"):
+                    self._macro_tag_replayed(ready, step_mark, region, flat.map_size)
             folded = self.edit_history.fold_since(mark, label) or folded
             if reason:
                 # The tool checks share the dry pass's wording, which leads with the step.
                 if reason.startswith(where):
                     reason = reason[len(where) :].lstrip(":").strip()
                 where = where[0].lower() + where[1:]
-                refused = f"{label}: refused at {where}: {reason}"
-                if not folded:
-                    return MacroOutcome(False, f"{refused}, nothing changed", refused=True)
-                try:
-                    self._move_history(self.edit_history.peek_undo(), self.edit_history.undo, "Undo", quiet=True)
-                except HistoryMoveFailed as e:
-                    return MacroOutcome(True, f"{refused}, and undoing the run stopped part way ({e})", refused=True)
-                self.edit_history.drop_redo()
-                cleared = " (the redo history was cleared)" if had_redo else ""
-                return MacroOutcome(False, f"{refused}, nothing changed{cleared}", refused=True)
+                return self._macro_take_back(f"{label}: refused at {where}: {reason}", folded, had_redo)
             selected = selected or ready.kind.name in macro_steps.SELECTION_KINDS
+            if index + 1 < total:
+                step = expanded.steps[index + 1].step
+                if progress.after_step(index + 1, macro_steps.tool_label(step.kind, step.data, _TOOL_LABELS.get)):
+                    # The last step that ran: a click is only read once the step the dialog showed has ended.
+                    stopped = f"{label}: cancelled after step {index + 1} of {total}"
+                    return self._macro_take_back(stopped, folded, had_redo, cancelled=True)
         if folded:
             count = len(prepared)
             return MacroOutcome(True, f"{label}: {count} step{'' if count == 1 else 's'} applied")
         # No undo row, so never "N steps applied".
         return MacroOutcome(False, f"{label}: changed only the selection" if selected else f"{label}: ran, but changed nothing")
 
-    def _macro_outcome(self, outcome: MacroOutcome) -> MacroOutcome:
-        """Logged last, after the session's own restore lines, so it is the line the user reads."""
+    def _macro_take_back(self, stopped: str, folded: bool, had_redo: bool, cancelled: bool = False) -> MacroOutcome:
+        """A refused or cancelled run: undo its one folded entry quietly, then drop the redo."""
+        refused = not cancelled
+        if not folded:
+            return MacroOutcome(False, f"{stopped}, nothing changed", refused=refused, cancelled=cancelled)
+        try:
+            self._move_history(self.edit_history.peek_undo(), self.edit_history.undo, "Undo", quiet=True)
+        except HistoryMoveFailed as e:
+            message = f"{stopped}, and undoing the run stopped part way ({e})"
+            return MacroOutcome(True, message, refused=True, cancelled=cancelled)
+        self.edit_history.drop_redo()
+        cleared = " (the redo history was cleared)" if had_redo else ""
+        return MacroOutcome(False, f"{stopped}, nothing changed{cleared}", refused=refused, cancelled=cancelled)
+
+    def _macro_tag_replayed(self, ready: macro_steps.PreparedStep, step_mark: int, region, map_size) -> None:
+        """A replayed step tags what it pushed with itself, as it ran here (a shape moved by the
+        run's and its call's offset too, since _macro_prepare() kept it unshifted), on its own macro's map size.
+        A step whose clipping measured another frame than this map's stays untagged (unsaveable)."""
+        mm = self.scenario.map_manager
+        if tuple(map_size) != (mm.map_width, mm.map_height) or self._macro_turned_untagged(ready):
+            return
+        data = ready.data
+        if ready.kind.name == "shape":
+            dx, dy = self._macro_frame[:2]
+            shape = macro_steps.SHAPE_OF[data["tool"]]
+            if (dx or dy) and (shape in shape_tools.LATCHED_SHAPES or not _span_inside(shape, data, map_size)):
+                return
+            data = ready.kind.shift(data, dx, dy)
+        provenance = StepProvenance(
+            (macro.MacroStep(ready.kind.name, data),),
+            self._file_game_dataset(),
+            self._file_is_legacy(),
+            self._macro_data_epoch,
+            tuple(map_size),
+            region,
+        )
+        tag(records_since(self.edit_history, step_mark), provenance)
+
+    def _macro_outcome(self, outcome: MacroOutcome, remembered: tuple[int, int] | None = None) -> MacroOutcome:
+        """Logged last, after the session's own restore lines, so it is the line the user reads.
+        A run landed on the remembered hover tile names it, since that tile may be stale."""
+        if remembered is not None:
+            outcome = replace(outcome, message=f"{outcome.message} (at the last hovered tile {remembered[0]}, {remembered[1]})")
         self._log_status(outcome.message, level=debug_log.WARNING if outcome.refused else debug_log.INFO)
         return outcome
 
-    def macro_refusal(self, mac: macro.Macro) -> str:
+    def macro_refusal(self, mac: macro.Macro, resolve=None) -> str:
         """Why `mac` cannot run on this document whatever tile it lands on, or "":
         the run's checks short of the anchor and extent. Read-only, for a menu row."""
-        reason = self._macro_document_refusal(mac)
+        reason, expanded = self._macro_expand(mac, resolve)
         if not reason:
-            reason, _prepared = self._macro_dry_pass(mac)
+            reason, _prepared = self._macro_dry_pass(expanded)
         return reason
 
-    def _macro_document_refusal(self, mac: macro.Macro) -> str:
+    @staticmethod
+    def macro_expansion(mac: macro.Macro, resolve=None) -> tuple[macro.Expanded | None, str]:
+        """`mac` with its calls expanded (`macro.expand()`), resolved from the
+        macros folder unless `resolve` is given; read only when `mac` calls."""
+        if resolve is None:
+            if any(step.kind == macro_steps.CALL for step in mac.steps):
+                resolve = macro_store.resolver(*macro_store.load_all())
+            else:
+                resolve = lambda _stem: None  # noqa: E731 - never asked: there is no call
+        return macro.expand(mac, resolve, _TOOL_LABELS.get)
+
+    def _macro_expand(self, mac: macro.Macro, resolve) -> tuple[str, macro.Expanded | None]:
+        """`("", expansion)` once the document can take a run and every call
+        resolves, or `(refusal, None)`."""
+        reason = self._macro_busy_refusal()
+        if reason:
+            return reason, None
+        expanded, reason = self.macro_expansion(mac, resolve)
+        if expanded is None:
+            return reason, None
+        for owner in expanded.macros():
+            reason = self._macro_game_refusal(owner)
+            if reason:
+                return (reason if owner is mac else f'called macro "{owner.title}": {reason}'), None
+        return "", expanded
+
+    def _macro_busy_refusal(self) -> str:
         if self.scenario is None:
             return "no map is open"
         if self._macro_recorder.is_recording:
             return "stop recording before running a macro"
         if self._replaying or self._busy or self._stroke_in_progress():
             return "another edit is still running"
+        return ""
+
+    def _macro_game_refusal(self, mac: macro.Macro) -> str:
+        """Why `mac`'s own steps' ids cannot run on this document's game data, or ""."""
         if macro_steps.holds_data_id(mac.steps):
             if mac.game not in games.ids():
                 return f"it was recorded on a game this version does not know ({mac.game!r}), and it names terrain or object ids"
@@ -430,39 +656,67 @@ class _ViewerMacrosMixin:
             return game_dataset.cross_game_refusal(mac.game, mac.legacy, here, here_legacy, "Recorded", "run") or ""
         return ""
 
-    def _macro_dry_pass(self, mac: macro.Macro):
+    def _macro_dry_pass(self, expanded: macro.Expanded):
         """`("", prepared steps)` or `(refusal, None)`: every step prepared and checked against this map."""
-        prepared, _index, reason = macro.prepare(mac, macro_steps.option_names_for, _TOOL_LABELS.get)
+        prepared, _index, reason = macro.prepare(expanded, macro_steps.option_names_for)
         if prepared is None:
             return reason, None
-        for index, ready in enumerate(prepared):
-            reason = self._macro_step_refusal(ready, macro.step_label(index, mac.steps[index], _TOOL_LABELS.get))
+        for flat, ready in zip(expanded.steps, prepared, strict=True):
+            reason = self._macro_step_refusal(ready, flat.label)
             if reason:
                 return reason, None
         return "", prepared
 
-    def _macro_prepare(self, mac: macro.Macro, anchor_tile):
-        """`("", prepared steps, offset)`, shifted to the anchor except shape steps (their
-        runner moves them), or `(refusal, None, None)`. Changes nothing."""
-        refusal = self._macro_document_refusal(mac)
+    def _macro_prepare(self, mac: macro.Macro, anchor_tile, resolve=None, element: str = "id"):
+        """`("", prepared steps, expansion, turned)`, the expansion moved to the anchor (a
+        shape step's offset grows instead: its runner moves it), or `(refusal,
+        None, None, None)`. `turned` is a turned run's macro_transform.Landed, else None.
+        Changes nothing."""
+        refusal, expanded = self._macro_expand(mac, resolve)
         if refusal:
-            return refusal, None, None
+            return refusal, None, None, None
         if anchor_tile is None:
             anchor_tile = self._hover_tile or (self._region[:2] if self._region is not None else None)
-        offset = macro.offset_for(mac, anchor_tile)
+        if element != macro_transform.ID:
+            return self._macro_prepare_turned(mac, expanded, anchor_tile, element)
+        box = expanded.extent()
+        offset = macro.offset_for(box, mac.anchor, anchor_tile)
         if offset is None:
-            return "no target tile, hover the map or select a region first", None, None
+            return "no target tile, hover the map or select a region first", None, None, None
         mm = self.scenario.map_manager
-        box = macro.extent(mac)
         if box is not None:
             dx, dy = offset
             box = (box[0] + dx, box[1] + dy, box[2] + dx, box[3] + dy)
         overhang = macro.overhang(box, mm.map_width, mm.map_height)
         if overhang:
-            return overhang, None, None
+            return overhang, None, None, None
         # A shape keeps its recorded span: its raw end can lie past the extent its snap clipped to.
-        reason, prepared = self._macro_dry_pass(macro.shifted(mac, *offset, keep_kinds=frozenset({"shape"})))
-        return reason, prepared, offset if prepared is not None else None
+        expanded = expanded.moved(*offset)
+        reason, prepared = self._macro_dry_pass(expanded)
+        return reason, prepared, expanded if prepared is not None else None, None
+
+    def _macro_prepare_turned(self, mac: macro.Macro, expanded: macro.Expanded, anchor_tile, element: str):
+        """_macro_prepare()'s turned run (macro_transform.py): prepared unturned, so an unknown
+        step refuses as it always does, then turned, landed, checked for overhang and prepared again."""
+        prepared, _index, reason = macro.prepare(expanded, macro_steps.option_names_for)
+        if prepared is None:
+            return reason, None, None, None
+        run = macro_transform.turn_expansion(expanded, prepared, element)
+        offset = macro_transform.land(run, mac.anchor, anchor_tile)
+        if offset is None:
+            return "no target tile, hover the map or select a region first", None, None, None
+        mm = self.scenario.map_manager
+        overhang = macro.overhang(macro_transform.landed_box(run, offset), mm.map_width, mm.map_height)
+        if overhang:
+            return overhang, None, None, None
+        expanded, landed = macro_transform.build(run, offset)
+        reason, prepared = self._macro_dry_pass(expanded)
+        if prepared is None:
+            return reason, None, None, None
+        return "", prepared, expanded, landed
+
+    def _macro_run_call(self, _ready: macro_steps.PreparedStep) -> None:
+        raise ValueError("a call step runs only expanded (macro.expand())")
 
     def _macro_step_refusal(self, ready: macro_steps.PreparedStep, where: str) -> str:
         """The dry pass over one step: its tool's gate on this map as it stands
@@ -481,6 +735,12 @@ class _ViewerMacrosMixin:
             return f"{where}: {reason}" if reason else ""
         if ready.kind.name == "field":
             reason = self._macro_field_refusal(ready.data)
+            return f"{where}: {reason}" if reason else ""
+        if ready.kind.name == macro_steps.UNITS:
+            if ready.data["op"] not in macro_unit_steps.RUNNABLE:
+                return f"{where}: this version cannot run a selected-units {ready.data['op']} step"
+            # Its units are found when it runs, since earlier steps change the map.
+            reason = self.game_data_lock_reason()
             return f"{where}: {reason}" if reason else ""
         if not ready.kind.tool_step:
             return ""
@@ -637,7 +897,8 @@ class _ViewerMacrosMixin:
         """Runs one prepared step through its handler; the refusal, or ""."""
         self._macro_hit = False
         try:
-            if ready.kind.tool_step:
+            # A units step enters its own mode, tool, Filters view and options as a tool step does.
+            if ready.kind.tool_step or ready.kind.name == macro_steps.UNITS:
                 reason = self._macro_enter_tool(ready, where)
                 if reason:
                     return reason
@@ -730,7 +991,8 @@ class _ViewerMacrosMixin:
     def _macro_run_place(self, ready: macro_steps.PreparedStep) -> None:
         """A Place Unit click at its recorded map point, moved by the run's offset; never into a host.
         A footprint the recorded map held whole must fit this map whole; an off-grid one that hung
-        past the recorded edge is placed as the click placed it."""
+        past the recorded edge is placed as the click placed it. A turned run read the recorded
+        map's answer before the turn (`_macro_fit`)."""
         x, y = ready.data["point"]
         object_id = self.units_panel.selected_object_const()
         if object_id is None:
@@ -742,7 +1004,8 @@ class _ViewerMacrosMixin:
         def fits(px, py, w, h):
             return px - sx / 2 >= 0 and py - sy / 2 >= 0 and px + sx / 2 <= w and py + sy / 2 <= h
 
-        if fits(x - dx, y - dy, width, height) and not fits(x, y, mm.map_width, mm.map_height):
+        whole = fits(x - dx, y - dy, width, height) if self._macro_fit is None else self._macro_fit
+        if whole and not fits(x, y, mm.map_width, mm.map_height):
             raise ValueError(f"the object at ({x:g}, {y:g}) would reach past the map's edge")
         self._place_unit_at(x, y, object_id)
 
@@ -756,6 +1019,9 @@ class _ViewerMacrosMixin:
         moved by the run's offset, kept on this map, then brushed on this map,
         as a stroke's tiles are. A latched shape's latch is read by the press
         query a drag asks, from the step's picks and options."""
+        if self._macro_shape_image is not None:
+            self._macro_run_shape_turned(ready, self._macro_shape_image)
+            return
         data = ready.data
         mm = self.scenario.map_manager
         dx, dy, width, height = self._macro_frame
@@ -858,14 +1124,22 @@ class _ViewerMacrosMixin:
         the step unapplied, whatever earlier move took."""
         if self._region is None:
             raise ValueError("it turns the selected region, and none is selected")
-        element = ready.data["element"]
+
+        def move(step: str) -> None:
+            flip = step in (region_transform.FLIP_WEST_NORTH, region_transform.FLIP_WEST_SOUTH)
+            self._transform_region(step, "Flip" if flip else "Rotate Group")
+
+        self._macro_lift_to(ready.data["element"], move, "region")
+
+    def _macro_lift_to(self, element: str, move, kind: str) -> None:
+        """Drives `move(step)` (one Flip or Rotate Group step) along the shortest paths to
+        `element` on the `kind` lift; `_macro_hit` stays False unless one reaches it."""
         for path in _transform_paths(element):
             for step in path:
-                flip = step in (region_transform.FLIP_WEST_NORTH, region_transform.FLIP_WEST_SOUTH)
-                self._transform_region(step, "Flip" if flip else "Rotate Group")
-                if self._live_lift("region") is None:
+                move(step)
+                if self._live_lift(kind) is None:
                     break
-            lift = self._live_lift("region")
+            lift = self._live_lift(kind)
             if lift is None:
                 continue
             if lift.element != element:
@@ -881,16 +1155,23 @@ class _ViewerMacrosMixin:
         self._macro_begin()
         serial = self.edit_history.top_serial
         dialog = self._find_dialog
-        if self._replaying or not self._macro_recorder.is_recording or dialog is None:
+        if self._replaying or dialog is None:
             return None, serial
+        if not self._macro_recorder.is_recording:
+            with self._macro_capture("find"):
+                return self._find_macro_fields(dialog, keys), serial
+            return None, serial
+        return self._find_macro_fields(dialog, keys), serial
+
+    def _find_macro_fields(self, dialog, keys):
         criteria = dialog.objects_tab.last_criteria
         if criteria is None:
-            return None, serial
+            return None
         mm = self.scenario.map_manager
         rows = find_objects.find(self.scenario, criteria, mm.map_width, mm.map_height)
         if {row.key for row in rows if not row.duplicate_ref} != set(keys):
-            return None, serial
-        return macro_steps.find_fields(criteria), serial
+            return None
+        return macro_steps.find_fields(criteria)
 
     def _find_macro_note(self, query, action: str, blocked: bool, **pick) -> None:
         """A Find op returned: a step when it pushed an edit. While replaying, a hit unless it

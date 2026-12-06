@@ -7,9 +7,11 @@ import numpy as np
 from descape import (
     composite_backend,
     debug_log,
+    mask_queue,
     perf_trace,
     render_paint,
 )
+from descape.mask_queue import MaskPending
 from descape.render_cache_common import (
     RectJob,
     join_chunk_jobs,
@@ -165,14 +167,35 @@ class _ChunkCachePatchMixin:
     def _composite_patch_targets(self, targets: list) -> None:
         """Composites each _patch_targets() slice into its chunk: pooled when
         _pools_patch() says so (a zero-length `patch_pool=<jobs>/<targets>`
-        Perf Trace phase marks it), else one _composite_rect() per slice in order."""
-        if self._pools_patch(targets):
-            jobs = self._pooled_patch(targets)
-            with perf_trace.phase(f"patch_pool={jobs}/{len(targets)}"):
-                pass
+        Perf Trace phase marks it), else one _composite_rect() per slice in order.
+
+        Inside mask_queue.live() (TASK-031.94; a no-op without the viewer's
+        queue): a slice whose layer mask is still loading evicts its chunk
+        instead, so the old pixels never stay valid, and the next paint
+        composites it from the current sources. Other slices still finish."""
+        with mask_queue.live():
+            if self._pools_patch(targets):
+                jobs = self._pooled_patch(targets)
+                with perf_trace.phase(f"patch_pool={jobs}/{len(targets)}"):
+                    pass
+                return
+            for mip, cx, cy, chunk, ix0, iy0, ix1, iy1 in targets:
+                self._composite_slice(chunk, mip, cx, cy, ix0, iy0, ix1, iy1)
+
+    def _composite_slice(self, chunk, mip: int, cx: int, cy: int, ix0: int, iy0: int, ix1: int, iy1: int) -> None:
+        if self._cache.get((mip, cx, cy)) is not chunk:
+            return  # an earlier slice's cold mask evicted it
+        try:
+            pixels = self._composite_rect(mip, ix0, iy0, ix1, iy1)
+        except MaskPending:
+            self._evict_patched((mip, cx, cy), chunk)
             return
-        for mip, cx, cy, chunk, ix0, iy0, ix1, iy1 in targets:
-            self._write_slice(chunk, mip, cx, cy, ix0, iy0, ix1, iy1, self._composite_rect(mip, ix0, iy0, ix1, iy1))
+        self._write_slice(chunk, mip, cx, cy, ix0, iy0, ix1, iy1, pixels)
+
+    def _evict_patched(self, key: tuple[int, int, int], chunk) -> None:
+        if self._cache.get(key) is chunk:
+            del self._cache[key]
+            self._cache_bytes -= chunk.nbytes
 
     def _pools_patch(self, targets: list) -> bool:
         """Whether a patch takes _pooled_patch(): render_rect()'s _pools()
@@ -205,7 +228,8 @@ class _ChunkCachePatchMixin:
         4. In walk order, a painted job goes through install_slice(); any
            other slice (a declined prepare, a declined or raising kernel, a
            refused install) composites synchronously into the walked chunk,
-           exactly as the serial loop does.
+           exactly as the serial loop does. A prepare that raised MaskPending
+           evicted its chunk (_composite_slice()), so its slices install nothing.
 
         Why that is the serial loop's result: nothing pumps the event loop
         between the first prepare and the last install, so no mutation
@@ -234,8 +258,14 @@ class _ChunkCachePatchMixin:
             painted: list[bool] = [False] * len(batch)
             submitted = []
             try:
-                for i, (mip, cx, cy, _chunk, ix0, iy0, ix1, iy1) in enumerate(batch):
-                    job = self.prepare_rect_job(mip, cx, cy, ix0, iy0, ix1, iy1, heights=snapshot)
+                for i, (mip, cx, cy, chunk, ix0, iy0, ix1, iy1) in enumerate(batch):
+                    if self._cache.get((mip, cx, cy)) is not chunk:
+                        continue
+                    try:
+                        job = self.prepare_rect_job(mip, cx, cy, ix0, iy0, ix1, iy1, heights=snapshot)
+                    except MaskPending:
+                        self._evict_patched((mip, cx, cy), chunk)
+                        continue
                     if job is None:
                         continue
                     try:
@@ -253,9 +283,7 @@ class _ChunkCachePatchMixin:
                 # Nothing from here on is patched, so evict it: the next paint composites it fresh.
                 for target in targets[start:]:
                     key, chunk = target[:3], target[3]
-                    if self._cache.get(key) is chunk:
-                        del self._cache[key]
-                        self._cache_bytes -= chunk.nbytes
+                    self._evict_patched(key, chunk)
                 raise
             del snapshot
             with perf_trace.repaint_phase("join"):
@@ -268,7 +296,7 @@ class _ChunkCachePatchMixin:
                 job, jobs[i] = jobs[i], None
                 if job is not None and self.install_slice(job, painted[i]):
                     continue
-                self._write_slice(chunk, mip, cx, cy, ix0, iy0, ix1, iy1, self._composite_rect(mip, ix0, iy0, ix1, iy1))
+                self._composite_slice(chunk, mip, cx, cy, ix0, iy0, ix1, iy1)
         return total
 
     def patch_area(self, bbox: tuple[int, int, int, int], levels=None) -> int:

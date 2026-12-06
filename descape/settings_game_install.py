@@ -1,8 +1,8 @@
 """Settings > Advanced > Game data's install rows (TASK-430 D5, TASK-431 H6): one per game with its own install.
 
 Each Game.derived_root game whose install kind has a recipe
-(legacy_content.recipe(): the 1999 game's, HD Edition's) gets one row. Set,
-the game's files show with its own data under Auto (its derived root is built
+(legacy_content.recipe(): Age of Empires', the 1999 game's, HD Edition's) gets one row. Set,
+the game's files show with its own data under Auto, or by a hand pick for a game that claims none (its derived root is built
 on the next activation, descape/viewer_game_root.py); unset, they show with
 its stand-in's data, as before. Like the AoE2:DE install path each is a
 machine-local key (config.yaml's recipe INSTALL_KEY), applied at once and

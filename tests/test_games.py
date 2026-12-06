@@ -5,6 +5,7 @@ replace, and that a game registered later shows everywhere."""
 from __future__ import annotations
 
 import ast
+import dataclasses
 import importlib.util
 import json
 import shutil
@@ -123,7 +124,9 @@ def test_the_registry_check_names_every_kind_of_problem(tmp_path):
 
 def test_the_persisted_ids_and_their_order():
     # config.yaml and the stamp file carry these ids, and the order is the Settings and New Map order.
-    assert games.ids() == (game_dataset.AOE2, game_dataset.ROR, game_dataset.AOC, game_dataset.HD) == ("aoe2", "ror", "aoc", "hd")
+    assert games.ids() == (
+        game_dataset.AOE2, game_dataset.ROR, game_dataset.AOE1, game_dataset.AOC, game_dataset.HD
+    ) == ("aoe2", "ror", "aoe1", "aoc", "hd")
     assert games.default() is games.AOE2 and game_dataset.game() is games.AOE2
 
 
@@ -132,7 +135,7 @@ def test_register_refuses_a_duplicate_and_unregister_an_unknown_game():
         games.register(games.ROR)
     with pytest.raises(ValueError, match="unknown game dataset"):
         games.unregister("aoe3")
-    assert games.GAMES == [games.AOE2, games.ROR, games.AOC, games.HD]
+    assert games.GAMES == [games.AOE2, games.ROR, games.AOE1, games.AOC, games.HD]
 
 
 def test_a_fallback_cycle_is_an_error_not_a_hang(tmp_path):
@@ -204,8 +207,9 @@ def test_a_1999_or_hd_file_without_its_install_is_its_stand_ins_file(own_id):
 
 def test_a_game_whose_art_has_no_walker_draws_marks(monkeypatch, fake_install):
     assert unit_sprites._graphics_dir() is not None, "with an install, a walked art has a folder"
-    monkeypatch.setattr(game_dataset, "game", lambda: games.AOC)
-    assert games.AOC.art not in unit_sprites.WALKED_ART and unit_sprites._graphics_dir() is None
+    unwalked = dataclasses.replace(games.AOC, art="smp")
+    monkeypatch.setattr(game_dataset, "game", lambda: unwalked)
+    assert unwalked.art not in unit_sprites.WALKED_ART and unit_sprites._graphics_dir() is None
 
 
 def test_the_generators_game_roots_match_the_registry(tmp_path):
@@ -367,6 +371,12 @@ _NOT_MEASURED = {
     ("object_catalog: unhidden ids the game's editor lists for no one, offered as editor-hidden", "hd"),
     ("object_catalog: unhidden ids the game's editor leaves out, left out of objects()", "hd"),
     ("object_catalog: editor-hidden objects shared with the fallback game, offered as hidden", "hd"),
+    ("unit_variant: the .dat types whose stored frame equals a variant's rotation", "aoe1"),
+    ("unit_kind: the objects a game's editor lists for GAIA only", "aoe1"),
+    ("object_catalog: dat-hidden ids the game's editor lists, by category", "aoe1"),
+    ("object_catalog: unhidden ids the game's editor lists for no one, offered as editor-hidden", "aoe1"),
+    ("object_catalog: unhidden ids the game's editor leaves out, left out of objects()", "aoe1"),
+    ("object_catalog: editor-hidden objects shared with the fallback game, offered as hidden", "aoe1"),
 }
 
 
@@ -429,7 +439,7 @@ def test_a_data_mod_switch_keeps_a_pick_of_a_const_the_mod_left_alone(tmp_path):
 # ----------------------------------------------------------------- no branching on which game
 
 # Names of a game id constant: game_dataset.AOE2/ROR, games.DEFAULT_ID, and the games.AOE2/ROR descriptors.
-_GAME_CONSTANT_NAMES = frozenset({"AOE2", "ROR", "AOC", "HD", "DEFAULT_ID"})
+_GAME_CONSTANT_NAMES = frozenset({"AOE2", "ROR", "AOE1", "AOC", "HD", "DEFAULT_ID"})
 _GAME_ACCESSORS = frozenset({"game", "for_scenario", "for_variant", "get"})
 
 

@@ -19,7 +19,7 @@ from types import SimpleNamespace
 import pytest
 from test_legacy_content import PALETTE, PALETTE_TEXT, _window, make_install
 
-from descape import asset_source, game_dataset, games, hd_content, legacy_content, scenario_format
+from descape import aoe1_content, asset_source, game_dataset, games, hd_content, legacy_content, scenario_format
 
 import conftest
 
@@ -80,7 +80,7 @@ def _header3():
 def test_recipe_gives_each_install_kind_its_builder():
     assert legacy_content.recipe(games.AOC_INSTALL) is legacy_content
     assert legacy_content.recipe(games.HD_INSTALL) is hd_content
-    assert {legacy_content.recipe(g.install) for g in games.GAMES if g.derived_root} == {legacy_content, hd_content}
+    assert {legacy_content.recipe(g.install) for g in games.GAMES if g.derived_root} == {legacy_content, hd_content, aoe1_content}
     with pytest.raises(ValueError, match="no derived root"):
         legacy_content.recipe(games.AOE2DE_INSTALL)
 
@@ -207,6 +207,29 @@ def test_auto_shows_a_header_2_hd_file_with_hd_data_and_builds_its_root_first(qa
     assert game_dataset.lock_reason("hd", "hd", legacy=True) is None, "a header-2 save is legacy_write's call"
 
 
+def test_the_icon_slps_are_portraits_gamedata_x2_first_and_a_changed_icon_keys_a_new_root(tmp_path, monkeypatch):
+    from test_slp_art import ROWS
+    from test_slp_art import pack_slp as pack_art
+
+    path = make_hd(tmp_path / "Age2HD")
+    _write(path / DRS / "interface/50730.slp", pack_art([(ROWS, (0, 0))]))
+    _write(path / DRS / "gamedata_x2/50730.slp", pack_art([(ROWS, (0, 0)), ([ROWS[3]], (0, 0))]))
+    _write(path / DRS / "interface/50705.slp", pack_art([([ROWS[3]], (0, 0))]))
+    monkeypatch.setenv(hd_content.INSTALL_ENV, str(path))
+    root = hd_content.ensure_root()
+    asset_source.clear_install_caches(None)
+    game_dataset.set_active(game_dataset.HD)
+    try:
+        assert asset_source.unit_icon_path(1) == root / asset_source.UNIT_ICON_DIR / "001_50730.png", "gamedata_x2's set wins"
+        assert asset_source.unit_icon_path(0, building=True) == root / asset_source.BUILDING_ICON_DIR / "000_50705.png"
+        assert asset_source.tech_icon_path(0) is None, "a missing set is skipped"
+        assert asset_source.get_unit_icon(0)[2, :4, 3].tolist() == [0] * 4, "player colour is transparent"
+        _write(path / DRS / "gamedata_x2/50730.slp", pack_art([(ROWS, (0, 0))]) + b"\0")
+        assert hd_content.built_root(path) is None, "a changed icon SLP is another key"
+    finally:
+        asset_source.clear_install_caches(None)
+
+
 def test_a_header_3_hd_file_under_auto_names_the_hand_pick_while_hd_is_configured(tmp_path, monkeypatch):
     from descape import viewer_game_root
 
@@ -229,7 +252,7 @@ def test_the_settings_rows_are_one_per_install_kind_and_the_hd_row_saves(qapp, t
 
     from descape import settings_game_install
 
-    assert settings_game_install.install_games() == [games.AOC, games.HD]
+    assert settings_game_install.install_games() == [games.AOE1, games.AOC, games.HD]
     calls = []
     window = SimpleNamespace(
         _log_status=lambda text, level=None: calls.append(text),

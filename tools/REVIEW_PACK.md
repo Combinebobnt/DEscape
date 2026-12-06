@@ -28,8 +28,14 @@ and renders off-engine.
 .venv/bin/python3 tools/gen_review_pack.py --check --pack native_tier   # needs examples/ + install
 .venv/bin/python3 tools/gen_review_pack.py --check --pack unit_state   # needs examples/ + install
 .venv/bin/python3 tools/gen_instruction_box_review_pack.py --check   # needs examples/ + install, drives Qt
+.venv/bin/python3 tools/gen_edge_ticks_review_pack.py --check   # needs install, drives Qt
+.venv/bin/python3 tools/gen_hover_outline_review_pack.py --check   # needs install, drives Qt
 .venv/bin/python3 tools/gen_ground_zoom_review_pack.py --check   # needs examples/ + install
 .venv/bin/python3 tools/gen_waterfall_review_pack.py --check   # needs examples/ + install
+.venv/bin/python3 tools/gen_classic_art_review_pack.py --check   # needs examples/ + the 1999 install
+.venv/bin/python3 tools/gen_classic_terrain_review_pack.py --check   # needs examples/ + the 1999 install
+.venv/bin/python3 tools/gen_hd_review_pack.py --check   # needs the HD Edition install
+.venv/bin/python3 tools/gen_aoe1_review_pack.py --check   # needs the Age of Empires install and two of its scenarios
 ```
 
 A pack whose subject is a widget over the map rather than scene content cannot
@@ -85,8 +91,8 @@ not vacuous.
 
 ## Checks logged untrusted
 
-A check whose matching inject has never flipped it in a blind pilot stays in
-its pack, but every verdict it returns is logged untrusted under rule 4. Its
+A check whose matching inject has never flipped it in a blind pilot, or whose
+clean runs never held, stays in its pack, but every verdict it returns is logged untrusted under rule 4. Its
 inject stays too, for `--check`'s reach and bound assertions only.
 
 - **native_tier's `ground_continuity`.** `column-shift` rolls one band of the
@@ -97,6 +103,35 @@ inject stays too, for `--check`'s reach and bound assertions only.
   level, 96 included, is pinned by `tests/test_texture_continuity.py` on a
   stand-in texture; the real 96 furrow texture's content has no trusted
   check.
+- **The 1999 art pack's woodland check (`q7`).** Its inject `tree-remap`
+  draws each tree with AoE2:DE's variant mapping, which over the 1999 game's
+  frames lands on other whole trees: there is no defect a reviewer can name.
+  Which mapping a game's trees draw with is pinned by
+  `tests/test_legacy_import.py`.
+- **The 1999 terrain pack's 6 x 6 farm check (`q3`).** Its no-break run
+  (`even-span`, the texture rebuilt at a span 6 divides) answered `SEAM` as
+  the clean and break runs did: the 1999 Farm tiles draw strong edge lines
+  inside their own 6-tile period, which reviewers read as seams. The 3 x 3
+  check (`q4`) beside it answered as pre-registered on all three runs.
+  Whether a 6 x 6 terrain's break at the 10-tile span shows has no trusted
+  check.
+- **The HD Edition pack's seam check (`q13`).** Its inject `break` rolls half
+  the field's Road, Broken texture by half a tile; irregular cobbles under
+  dirt blobs leave no line to follow, and two blind rounds answered
+  `NO-SEAM` on it. The sampling is pinned by
+  `tests/test_texture_continuity.py`.
+- **The HD Edition pack's cliff check (`q9`).** bohemia's cliff runs meet
+  their neighbours one tile out, and those raised corners (the same under
+  AoE2:DE's art) were read as steps on clean frames in both rounds, on both
+  framings tried (a stepped river bank, then a straight run). The SLP cliff
+  path itself (both games' `art` is `slp`) is the 1999 art pack's `q8`,
+  trusted in one round.
+- **The Age of Empires pack's building size check (`q6`).** Frame c's
+  government centre is drawn narrower than its 3 x 3 cells by the art itself
+  (0.88 of their width, the temple 0.99), so two of three clean runs
+  answered `SMALL` as the unscaled runs did. Size against a footprint is
+  countable: `tests/test_aoe1_corpus.py` holds the widest 3 x 3 building to
+  its footprint at the art's scale.
 
 ## What a verdict may not close
 

@@ -306,6 +306,50 @@ def test_a_single_click_next_to_a_wall_joins_and_reshapes_it():
         _close(window)
 
 
+def test_a_run_reshaping_a_run_end_undoes_and_redoes_through_the_membership_diff(monkeypatch):
+    """TASK-031.97: the reshaped end rides the tail diff as a same-tile splice, on
+    Stepped. The fixture's canvas differs from a fresh render on load (one 32x62
+    patch, measured), so each step must differ in exactly those pixels."""
+    import numpy as np
+
+    from descape import render_iso
+
+    def mismatch():
+        canvas_w, canvas_h = cache.canvas_dims(0)
+        fresh = render_iso.render_terrain_iso_with_proj(
+            window.scenario, with_units=True, with_sprites=cache.sprites_enabled
+        )[0][:canvas_h, :canvas_w]
+        return (cache.render_rect(0, 0, canvas_w, canvas_h, mip=0) != fresh).any(axis=2)
+
+    window = _window()
+    try:
+        window.terrain_style_combo.setCurrentText("Stepped")
+        cache = window._cache
+        baseline = mismatch()
+        before = cache.render_rect(0, 0, *cache.canvas_dims(0), mip=0).copy()
+        _drag(window.map_view, (50, 50), (52, 50))
+        end = window.scenario.unit_manager.units[PLAYER][-1]
+        _drag(window.map_view, (53, 50), (55, 50))
+        assert end.rotation == 0.0, "the second run did not reshape the first one's end"
+        runs = (cache.render_rect(0, 0, *cache.canvas_dims(0), mip=0) != before).any(axis=2)
+        assert runs.any() and not (runs & baseline).any(), "the load-time patch overlaps the runs"
+        diffs, in_place = [], []
+        real = window._tail_membership_diff
+        monkeypatch.setattr(window, "_tail_membership_diff", lambda *a: diffs.append(real(*a)) or diffs[-1])
+        real_update = cache._update_units_by_tile_in_place
+        monkeypatch.setattr(
+            cache, "_update_units_by_tile_in_place", lambda c: in_place.append(real_update(c)) or in_place[-1]
+        )
+        for act in (window.undo, window.redo):
+            assert np.array_equal(mismatch(), baseline), f"before {act.__name__}"  # every chunk resident
+            act()
+            assert np.array_equal(mismatch(), baseline), act.__name__
+        assert len(diffs) == 2 and None not in diffs
+        assert in_place == [True, True], in_place
+    finally:
+        _close(window)
+
+
 def test_a_wall_beside_an_aqueduct_joins_it():
     """GH #110: Aqueduct (231) is a full wall. The wall between the Aqueduct
     and a second wall becomes a mid-run (0), and the Aqueduct's own index is
@@ -1753,16 +1797,17 @@ def test_box_on_a_shift_arrow_nudge_swaps_one_wall_and_a_plain_one_touches_none(
         indices = _row_indices(window)
         records = len(window.edit_history.records)
 
-        # 0.1 tile keeps the footprint, so this is a field edit and no wall is re-derived.
-        _arrow(window, Qt.Key_Right)
-        assert gate.x == pytest.approx(27.1)
+        # 0.1 tile along the gate's 1-wide axis keeps the footprint, so this is a field edit and no
+        # wall is re-derived (its 4-long axis steps a whole tile, GH #163).
+        _arrow(window, Qt.Key_Down)
+        assert gate.y == pytest.approx(_ROW + 0.6)
         assert _row_indices(window) == indices
         assert len(window.edit_history.records) == records + 1
         assert _is_field_delta(window)
         assert "filling" not in _last_status(window) and "replacing" not in _last_status(window)
 
         window.undo()
-        assert gate.x == 27.0
+        assert (gate.x, gate.y) == (27.0, _ROW + 0.5)
         _arrow(window, Qt.Key_Right, Qt.ShiftModifier)
 
         assert gate.x == 28.0
@@ -1776,6 +1821,40 @@ def test_box_on_a_shift_arrow_nudge_swaps_one_wall_and_a_plain_one_touches_none(
         window.undo()
         assert gate.x == 27.0
         assert len(_walls_on(window, {(29, _ROW)})) == 1 and _walls_on(window, {(25, _ROW)}) == []
+    finally:
+        _close(window)
+
+
+def test_a_plain_arrow_along_a_gates_long_axis_steps_a_whole_tile():
+    """GH #163: the game draws a gate's 4-long axis on the grid, so a 0.1 step there would move nothing visible."""
+    from PyQt5.QtCore import Qt
+
+    from descape.viewer_common import BUILDINGS_ON_GRID_REASON
+
+    window, gate = _gate_window()
+    try:
+        _select_units(window, [gate])
+        _arrow(window, Qt.Key_Right)
+        assert gate.x == 28.0
+        assert _walls_on(window, {(29, _ROW)}) == []
+        assert _moved_gate_status(window).startswith(f"to (28, {_ROW + 0.5:g}), replacing 1 wall, filling 1")
+        assert _last_status(window).endswith(BUILDINGS_ON_GRID_REASON)
+    finally:
+        _close(window)
+
+
+def test_an_off_grid_gate_snaps_its_long_axis_and_keeps_the_cursor_across_it():
+    window = _window()
+    try:
+        window.on_shape_commit(_RUN)
+        window.off_grid_check.setChecked(True)
+        _pick(window, GATE)
+        _click_point(window, 26.75, _ROW + 0.3)
+        gate = window.scenario.unit_manager.units[PLAYER][-1]
+        assert gate.unit_const == GATE
+        assert gate.x == 27.0
+        # Off the 0.5 snap, to within the zoomed-out viewport's pixel quantization.
+        assert gate.y != _ROW + 0.5 and gate.y == pytest.approx(_ROW + 0.3, abs=0.1)
     finally:
         _close(window)
 

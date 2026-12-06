@@ -51,9 +51,10 @@ from descape.viewer_common import (
     _DEFAULT_WALL_CONST,
     _TOOL_LABELS,
     _WALL_TOOLS,
-    OFF_GRID_FALLBACK_MESSAGE,
     _ghost_entry,
     _unit_name,
+    grid_bound_axes,
+    off_grid_status,
 )
 
 # GH #195: the tools a Favorite Objects pick keeps; any other switches to Place Unit.
@@ -109,10 +110,17 @@ class _ViewerUnitPlaceMixin:
         **The fallback says so.** Without a status line a tester who asked
         for off-grid placement and got a grid point cannot tell "the inverse
         refused this pixel" from "the checkbox didn't apply" from "the window
-        manager ate the Alt", and those want three different responses."""
+        manager ate the Alt", and those want three different responses.
+
+        **A building bigger than 1x1 stays on the grid** on its span>1 axes
+        under Off-grid and Alt (GH #163, `viewer_common.grid_bound_axes()`):
+        AoE2:DE keeps such a building's stored point but draws it snapped, so
+        an off-grid value would change nothing visible. That says so too."""
         point, fell_back = self._resolve_placement_point(pos, modifiers, unit_const=unit_const)
-        if fell_back:
-            self._log_status(OFF_GRID_FALLBACK_MESSAGE)
+        kept = point is not None and self._off_grid_requested(modifiers) and any(grid_bound_axes(unit_const))
+        message = off_grid_status(fell_back, kept)
+        if message is not None:
+            self._log_status(message)
         return point
 
     def _off_grid_requested(self, modifiers) -> bool:
@@ -145,9 +153,14 @@ class _ViewerUnitPlaceMixin:
         span = (1, 1) if unit_const is None else tile_span(unit_const, NON_BUILDING_SPAN)
         # The snapped anchor needs the cursor point only on an even-span axis.
         point = self.map_view._pick_map_point(pos) if off_grid or span[0] % 2 == 0 or span[1] % 2 == 0 else None
-        if off_grid and point is not None:
-            return point, False
         mm = self.scenario.map_manager
+        if off_grid and point is not None:
+            keep = grid_bound_axes(unit_const)
+            if not any(keep):
+                return point, False
+            # GH #163: a building's span>1 axis stays on the grid; a gate's 1-wide axis keeps the point.
+            snapped = snapped_anchor(tile, point, span, mm.map_width, mm.map_height)
+            return (snapped[0] if keep[0] else point[0], snapped[1] if keep[1] else point[1]), False
         return snapped_anchor(tile, point, span, mm.map_width, mm.map_height), off_grid
 
     def on_unit_place(self, pos, modifiers) -> None:
@@ -155,7 +168,8 @@ class _ViewerUnitPlaceMixin:
         Place Unit tool active (b1.4).
 
         Snapped by default, off-grid with the param toolbar's checkbox or a held
-        Alt -- see `_placement_point`, which is where that choice lives.
+        Alt (never on a building's span>1 axis, GH #163). `_placement_point`
+        is where that choice lives.
 
         Refused, with nothing added and no undo record, where
         placement_rules says the game would refuse it (GH #176), unless Free

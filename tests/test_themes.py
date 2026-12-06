@@ -390,7 +390,7 @@ def test_dark_is_unchanged_after_another_theme(qt_app) -> None:
 
 
 def test_an_unknown_preset_builds_the_default(qt_app) -> None:
-    assert _all_colors(_applied(qt_app, "no_such_preset")) == _all_colors(_applied(qt_app, themes.THEME_DEFAULT))
+    assert _all_colors(_applied(qt_app, "no_such_preset")) == _all_colors(_applied(qt_app, themes.FALLBACK_PRESET))
 
 
 @pytest.mark.parametrize("which", _PALETTES)
@@ -722,7 +722,8 @@ def test_theme_combo_lists_every_preset_in_order_and_opens_on_the_persisted_one(
     dialog, window = conftest.dialog_and_window()
     try:
         combo = dialog.theme_combo
-        assert [combo.itemData(i) for i in range(combo.count())] == list(themes.PRESETS)
+        assert [combo.itemData(i) for i in range(combo.count())] == list(themes.THEME_CHOICES)
+        assert (themes.SYSTEM_THEME, *themes.PRESETS) == themes.THEME_CHOICES
         assert combo.currentData() == "solarized_dark"
         assert set(dialog._theme_swatches) == set(themes.ROLE_IDS)
     finally:
@@ -766,6 +767,7 @@ def test_picking_a_role_colour_overrides_it_live(qt_app, dialog, monkeypatch) ->
     from PyQt5.QtWidgets import QColorDialog
 
     monkeypatch.setattr(QColorDialog, "getColor", staticmethod(lambda *_args, **_kw: QColor("#336699")))
+    _choose(dialog, "solarized_light")
     dialog._theme_swatches["highlight"].click()
     assert settings.get_theme_colors() == {"highlight": "#336699"}
     assert qt_app.palette().color(QPalette.Active, QPalette.Highlight).name() == "#336699"
@@ -776,20 +778,22 @@ def test_picking_a_role_colour_overrides_it_live(qt_app, dialog, monkeypatch) ->
 def test_switching_preset_with_overrides_asks_and_no_keeps_everything(qt_app, dialog, monkeypatch) -> None:
     from PyQt5.QtWidgets import QMessageBox
 
+    _choose(dialog, "solarized_light")
     settings.set_theme_color("window", "#101010")
     asked = []
     monkeypatch.setattr(QMessageBox, "question", staticmethod(lambda *a, **k: asked.append(a) or QMessageBox.No))
     _choose(dialog, "dim")
     assert len(asked) == 1
-    assert settings.get_theme() == themes.THEME_DEFAULT
+    assert settings.get_theme() == "solarized_light"
     assert settings.get_theme_colors() == {"window": "#101010"}
-    assert dialog.theme_combo.currentData() == themes.THEME_DEFAULT
+    assert dialog.theme_combo.currentData() == "solarized_light"
 
 
 @pytest.mark.gui
 def test_switching_preset_with_overrides_and_yes_clears_them(qt_app, dialog, monkeypatch) -> None:
     from PyQt5.QtWidgets import QMessageBox
 
+    _choose(dialog, "solarized_light")
     settings.set_theme_color("window", "#101010")
     monkeypatch.setattr(QMessageBox, "question", staticmethod(lambda *a, **k: QMessageBox.Yes))
     _choose(dialog, "dim")

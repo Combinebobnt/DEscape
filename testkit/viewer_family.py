@@ -40,6 +40,7 @@ VIEWER_MODULES: tuple[str, ...] = (
     "descape.viewer_tool_state",
     "descape.viewer_strokes",
     "descape.viewer_clone_stamp",
+    "descape.viewer_text_tool",
     "descape.viewer_region",
     "descape.viewer_render",
     "descape.viewer_triggers",
@@ -51,6 +52,11 @@ VIEWER_MODULES: tuple[str, ...] = (
     "descape.viewer_objectives",
     "descape.viewer_prefabs",
     "descape.viewer_macros",
+    "descape.viewer_handles",
+    "descape.viewer_macro_units",
+    "descape.viewer_macro_turn",
+    "descape.viewer_trigger_import",
+    "descape.viewer_paste_steps",
 )
 
 VIEWER = ModuleFamily("viewer", lambda: VIEWER_MODULES)

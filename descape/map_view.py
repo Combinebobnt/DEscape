@@ -4,7 +4,7 @@ Dumb the same way TriggerPanel is -- it reports what the user did
 through the callbacks ViewerWindow constructs it with and never
 reaches back up into the window.
 
-MapView is this module's class plus seven mixins, one module per area:
+MapView is this module's class plus eight mixins, one module per area:
 
 - map_view.py: the class constants (the Z-order ladder among them),
   __init__, tool and brush config, the mode and tool switches, cursors,
@@ -23,12 +23,13 @@ MapView is this module's class plus seven mixins, one module per area:
 - map_view_highlight.py: cliff and place ghosts, tile geometry, the brush
   highlight, shape preview and pan highlight.
 - map_view_stroke_tick.py: the Spray Can's timed dabs while its button is held.
+- map_view_handles.py: the selection handles' items, hit test and drags (TASK-255).
 
 Rules of the split (tests/test_map_view_split.py checks them):
 
 - A mixin defines no __init__ and no signal: all instance state is created
   in MapView.__init__.
-- No name is defined by two of the eight classes.
+- No name is defined by two of the nine classes.
 - The mixins precede QGraphicsView in MapView's bases, and no mixin module
   imports this one.
 
@@ -71,6 +72,7 @@ from descape import (
     zoom_preframe,
 )
 from descape.instruction_overlay import InstructionOverlay
+from descape.map_view_handles import _MapViewHandlesMixin
 from descape.map_view_highlight import _HOVER_GHOST_TOOLS, _MapViewHighlightMixin
 from descape.map_view_input import _MapViewInputMixin
 from descape.map_view_overlays import _MapViewOverlaysMixin
@@ -84,6 +86,7 @@ from descape.render_cache import (
     SlopedChunkCache,
 )
 from descape.render_paint import SMALL_MAP_TILE_PIXELS
+from descape.ring_path_item import RingSet
 
 # The two non-Flat terrain styles, which share a projected pick plane and a
 # diamond ground outline. Aliased to this module's existing private name so
@@ -112,7 +115,7 @@ from descape.viewer_common import (
 class MapView(
     _MapViewInputMixin, _MapViewUnitsMixin, _MapViewOverlaysMixin,
     _MapViewTriggersMixin, _MapViewViewportMixin, _MapViewHighlightMixin,
-    _MapViewStrokeTickMixin, QGraphicsView,
+    _MapViewStrokeTickMixin, _MapViewHandlesMixin, QGraphicsView,
 ):
     # How far past each map edge the view is allowed to scroll, as a fraction of
     # that edge's length -- e.g. 0.4 lets you pan 40% of the map's width past its
@@ -373,6 +376,8 @@ class MapView(
     # Below the ruler (11.7+), which is a transient tool that must read over
     # every ambient overlay.
     CAMERA_MARKER_Z = 11.65
+    # Selection handles and knob (TASK-255): above the region outline, stack badges and camera markers, below the ruler's glow.
+    SELECTION_HANDLE_Z = 11.68
 
     # The mid-drag move preview's ghost. Above REGION_SELECT_Z (a unit dragged
     # across a selected region must read on top of that region's outline, since
@@ -535,6 +540,8 @@ class MapView(
         self._trigger_emphasis: frozenset[tuple[str, int]] | None = None
         self._trigger_items: list[QGraphicsItem] = []
         self._trigger_ring_memo: dict[tuple[int, int, int, int], _RingEntry] = {}
+        # Each drawn ring bucket's set, reused while its geometries are unchanged (TASK-649).
+        self._trigger_ring_sets: dict[tuple[str, bool], RingSet] = {}
         # The view key paintEvent() last refreshed the cached map labels for (TASK-519).
         self._label_cache_key: tuple | None = None
         self._trigger_overlay_enabled = settings.get_trigger_overlay()
@@ -703,6 +710,8 @@ class MapView(
         self._place_shape_query: Callable[[], str] = lambda: ""
         # TASK-086: Create Objects' footprint step, from set_stamp_step_query().
         self._stamp_step_query: Callable[[], tuple[int, int]] = lambda: (1, 1)
+        # GH #297: the Text tool's ghost, (key, tiles) for a hover tile, from set_text_tiles_query().
+        self._text_tiles_query: Callable[[tuple[int, int]], tuple] = lambda tile: ((), ())
         # GH #124: tiles a wall drag must leave empty, from set_place_blocked_query().
         # Latched at press for a "wall" drag or a wall-branch latch below; empty otherwise.
         # Membership and truth only: since TASK-328 a wall_run.RunGaps, which has no __iter__.
@@ -740,6 +749,18 @@ class MapView(
         # TASK-256: Enter applies and Escape reverts a live flip or turn, set by set_lift_hooks().
         self._on_lift_apply: Callable[[], bool] | None = None
         self._on_lift_revert: Callable[[], bool] | None = None
+        # TASK-255: the pushed HandleSpec, its items and hit points, the knob's
+        # viewport point, a live _HandleDrag, the hovered zone, and the hooks.
+        self._handle_spec = None
+        self._handle_items: list[QGraphicsItem] = []
+        self._handle_points: dict[str, QPointF] = {}
+        self._handle_knob: tuple[float, float] | None = None
+        self._handle_drag = None
+        self._handle_hover: str | None = None
+        self._on_handle_rotate: Callable[[int], None] = lambda quarter: None
+        self._handle_turned_rect: Callable[[int], tuple | None] = lambda quarter: None
+        self._on_spread_preview: Callable[[tuple], None] = lambda rect: None
+        self._on_spread: Callable[[tuple], None] = lambda rect: None
         # Draw Rectangle's Fill/Outline state, pushed down from the toolbar
         # combo by ViewerWindow.set_rect_filled() the same way set_brush()
         # pushes brush size/shape.
@@ -813,6 +834,9 @@ class MapView(
         # about what a paste is: the window sets _region_movable, and this
         # class decides only press-inside vs press-outside.
         self._region_movable = False
+        # A Ctrl+press inside drags too: a committed region whose contents can move (TASK-448).
+        self._region_ctrl_movable = False
+        self._move_by_ctrl = False  # the live move drag was armed by Ctrl alone
         self._move_anchor: tuple[int, int] | None = None
         self._move_current: tuple[int, int] | None = None
         # The committed region, half-open tile-space (tx0, ty0, tx1, ty1).
@@ -1113,6 +1137,10 @@ class MapView(
         """TASK-086: `fn()` returns Create Objects' footprint step; the highlight keeps its anchors."""
         self._stamp_step_query = fn
 
+    def set_text_tiles_query(self, fn: Callable[[tuple[int, int]], tuple]) -> None:
+        """GH #297: `fn(tile)` returns (key, tiles), the Text tool's ghost; the key changes with the tiles."""
+        self._text_tiles_query = fn
+
     def set_shape_press_query(self, fn: Callable[[], unit_shape.ShapeLatch | None]) -> None:
         """GH #365: `fn()` reads Unit Line / Unit Shape's pick and options at a
         press: a latch held for the drag, or None to start no drag."""
@@ -1181,6 +1209,7 @@ class MapView(
         # already), so this is a second belt on the same trousers.
         self._cancel_shape()
         self._cancel_area_drag()
+        self._cancel_handle_drag()
         self._sync_stack_badges_visible()
         # Units mode forces NoDrag for every tool but Pan. Without this a
         # Select or Move press would fall through to ScrollHandDrag and pan.
@@ -1260,6 +1289,7 @@ class MapView(
         self._brush_wheel_accum = 0  # a half-stepped brush notch belongs to the tool being left
         self._paste_wheel_accum = 0
         self._cancel_area_drag()
+        self._cancel_handle_drag()
         self._sync_pulse_timer()
         # Routed through _apply_drag_mode() rather than set here directly, so
         # Units mode's NoDrag can't be undone by a tool switch.
@@ -1278,6 +1308,10 @@ class MapView(
         zone = self._area_drag[0] if self._area_drag is not None else self._area_hover
         if zone is not None:
             self.setCursor(self._area_zone_cursor(zone))
+            return
+        handle_cursor = self._handle_cursor()
+        if handle_cursor is not None:
+            self.setCursor(handle_cursor)
             return
         # Above the mode check, unlike every other tool: Units mode's
         # pointing hand otherwise wins and the Ruler loses its aiming cursor
@@ -1315,6 +1349,11 @@ class MapView(
         self.scene().setBackgroundBrush(outside)
         self.viewport().update()
 
+    def _release_canvas_masks(self) -> None:
+        # Before scene().clear() destroys it: a layer mask published later must not reach the old item.
+        if self._canvas_item is not None:
+            self._canvas_item.release_masks()
+
     def clear_image(self) -> None:
         """Undoes set_source() -- back to the pre-load empty state (used by
         File > Close). Mirrors set_source()'s own scene().clear() + highlight
@@ -1322,9 +1361,12 @@ class MapView(
         the canvas item) too; leaving the Python-side reference pointing at
         it would dangle."""
         self._drop_pending_move()
+        self._release_canvas_masks()
         self.scene().clear()
+        self._forget_handle_items()
+        self._handle_drag = None
         self._canvas_item = None
-        self._trigger_ring_memo.clear()
+        self._clear_trigger_ring_caches()
         self._map_rect = None
         self._map_width = None
         self._map_height = None
@@ -1548,13 +1590,16 @@ class MapView(
         self._terrain_style = terrain_style
         self._iso_elevations = elevations
         self._iso_proj = proj
-        self._trigger_ring_memo.clear()
+        self._clear_trigger_ring_caches()
         # Tile-count dims (not cache.canvas_dims()'s pixel dims) for clipping
         # the hover-preview brush footprint the same way
         # ViewerWindow.on_edit_stroke_tile clips a stroke's own footprint.
         mm = cache.scenario.map_manager
         self._map_width, self._map_height = mm.map_width, mm.map_height
+        self._release_canvas_masks()
         self.scene().clear()
+        self._forget_handle_items()
+        self._handle_drag = None
         self._highlight_outline_item = None
         self._highlight_fill_item = None
         self._pan_highlight_item = None

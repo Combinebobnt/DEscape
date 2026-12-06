@@ -78,6 +78,7 @@ MEMOIZED_GLOBALS = (
     "_saved_views",
     "_new_map",
     "_keybinds",
+    "_dynamic_rows",
     "_wheel_bindings",
     "_autosave_enabled",
     "_autosave_interval_min",

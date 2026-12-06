@@ -38,6 +38,8 @@ Two entry points, for two callers:
 
 from __future__ import annotations
 
+import dataclasses
+import operator
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, ClassVar
@@ -97,6 +99,8 @@ class DiffRecord:
     kind: ClassVar[str] = "base"
     # True for a record that changes only the view, never the file; is_dirty skips it.
     view_only: ClassVar[bool] = False
+    # The macro steps that made this record (macro_provenance.py); set per instance, never read here.
+    provenance: ClassVar[object] = None
 
     def kinds(self) -> frozenset[str]:
         """Every domain this record touches -- a single-domain record just
@@ -547,6 +551,99 @@ def _flat_children(record: DiffRecord) -> list[DiffRecord]:
     return [record]
 
 
+def same_items(a: Sequence, b: Sequence) -> bool:
+    """Same length and the same object at every index, by identity: Unit's
+    value equality would let a distinct but equal unit answer for another."""
+    return len(a) == len(b) and all(map(operator.is_, a, b))
+
+
+def drop_unchanged_players(before: UnitSnapshot, after: UnitSnapshot) -> None:
+    """Removes from both sides every player the edit left as it was: the same
+    units in order, the same blob slots, equal states (TASK-031.18). Convert
+    and Erase capture all nine players because the touched set is unknown at
+    press. Restoring an unchanged player writes what is already there, so a
+    pruned record restores the same document. Duck-typed, so it lives here
+    beside compose_from_base() without naming a model type at runtime."""
+    for player in list(before.players):
+        then, now = before.players[player], after.players[player]
+        if same_items(then.units, now.units) and same_items(then.blobs, now.blobs) and then.states == now.states:
+            del before.players[player]
+            del after.players[player]
+
+
+def paste_leaves(record: DiffRecord | None) -> tuple[TileDiffRecord | None, UnitDiffRecord | None]:
+    """(tile leaf, unit leaf) of a paste-shaped record, either None: at most
+    one of each, and the unit leaf a whole-list snapshot. Anything else raises
+    ValueError, so a caller can refuse before writing (TASK-748)."""
+    if record is None:
+        return None, None
+    tile = unit = None
+    for leaf in _flat_children(record):
+        if isinstance(leaf, TileDiffRecord) and tile is None:
+            tile = leaf
+        elif isinstance(leaf, UnitDiffRecord) and unit is None:
+            if getattr(leaf.before, "entries", None) is not None:
+                raise ValueError(f"{record.label!r} holds a fields_only unit snapshot, which cannot compose")
+            unit = leaf
+        else:
+            raise ValueError(f"{record.label!r} is not paste-shaped: one tile and one unit leaf at most")
+    return tile, unit
+
+
+def _compose_tiles(a: TileDiffRecord | None, b: TileDiffRecord | None, label: str) -> TileDiffRecord | None:
+    a_map = {} if a is None else {i: (old, new) for i, old, new in a.changes}
+    b_map = {} if b is None else {i: (old, new) for i, old, new in b.changes}
+    changes = []
+    for i in sorted(a_map.keys() | b_map.keys()):
+        if i in a_map and i in b_map and a_map[i][0] != b_map[i][0]:
+            raise ValueError(f"tile {i} has two different base states: the records do not share a base")
+        old = a_map[i][1] if i in a_map else b_map[i][0]
+        new = b_map[i][1] if i in b_map else a_map[i][0]
+        if old != new:
+            changes.append((i, old, new))
+    return TileDiffRecord(label, changes) if changes else None
+
+
+def _compose_units(a: UnitDiffRecord | None, b: UnitDiffRecord | None, label: str) -> UnitDiffRecord | None:
+    if a is None and b is None:
+        return None
+    players = (set() if a is None else set(a.after.players)) | (set() if b is None else set(b.after.players))
+    before_players = {
+        p: a.after.players[p] if a is not None and p in a.after.players else b.before.players[p] for p in sorted(players)
+    }
+    after_players = {
+        p: b.after.players[p] if b is not None and p in b.after.players else a.before.players[p] for p in sorted(players)
+    }
+    # replace() keeps the snapshot type without naming it, and fresh dicts, since the prune below mutates them.
+    before = dataclasses.replace(a.after if a is not None else b.before, players=before_players)
+    after = dataclasses.replace(b.after if b is not None else a.before, players=after_players)
+    drop_unchanged_players(before, after)
+    if not before.players and (before.next_unit_id, before.dirty) == (after.next_unit_id, after.dirty):
+        return None
+    return UnitDiffRecord(label, before, after)
+
+
+def compose_from_base(a: DiffRecord | None, b: DiffRecord | None, label: str) -> DiffRecord | None:
+    """A record taking the document from after(`a`) to after(`b`), where `a`
+    and `b` were both recorded from the same starting state (a paste and its
+    re-paste, TASK-748), or None when the two land the same. Plain record
+    types, never an inverse wrapper: the viewer's refreshes branch on them.
+    Paste-shaped records only (paste_leaves()); tiles before units, as paste
+    builds them."""
+    a_tile, a_unit = paste_leaves(a)
+    b_tile, b_unit = paste_leaves(b)
+    leaves = [
+        leaf
+        for leaf in (_compose_tiles(a_tile, b_tile, label), _compose_units(a_unit, b_unit, label))
+        if leaf is not None
+    ]
+    if not leaves:
+        return None
+    if len(leaves) == 1:
+        return leaves[0]
+    return CompositeDiffRecord(label, leaves)
+
+
 class EditHistory:
     """A cursor into a list of DiffRecords, not a pop-stack -- undo/redo move
     the cursor rather than destroying data, which is what made "jump to
@@ -840,6 +937,18 @@ class EditHistory:
         self._serials[self.cursor - 1] = self._new_serial()
         self._notify()
         return True
+
+    def discard_top(self, record: DiffRecord) -> None:
+        """Removes `record`, the newest record, WITHOUT applying its undo: for a
+        caller whose push turned out to change nothing against the record below
+        it (a paste turn that clipping landed where it was, TASK-748). Raises
+        unless `record` is the top, nothing lies ahead and it isn't the saved state."""
+        if self.peek_undo() is not record or self.can_redo or self.saved_at_cursor == self.cursor:
+            raise RuntimeError("discard_top() refused: not the unsaved top record with nothing ahead")
+        self.cursor -= 1
+        del self.records[self.cursor :]
+        del self._serials[self.cursor :]
+        self._notify()
 
     @property
     def top_serial(self) -> int:

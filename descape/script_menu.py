@@ -18,6 +18,9 @@ not check the open stroke: no menu, key or click reaches the window while it
 pumps events. Output goes to Help > Debug Log, an error to a message box with
 the traceback behind Show Details.
 
+Each script also has a Settings > Keybinds row (`dynamic_keybinds.py`),
+whose key sits on a hidden window-level QAction (`sync_keybinds()`).
+
 Kept out of the viewer family: this module is Qt, but owns no window state.
 """
 
@@ -32,7 +35,7 @@ from PyQt5.QtCore import Qt, QUrl
 from PyQt5.QtGui import QDesktopServices
 from PyQt5.QtWidgets import QAction, QApplication, QMenu, QMessageBox, QProgressDialog
 
-from descape import debug_log, legacy_write, scripting, settings
+from descape import debug_log, dynamic_key_actions, dynamic_keybinds, legacy_write, scripting, settings
 
 # How much of a run's printed output Help > Debug Log keeps: the last this many characters.
 OUTPUT_LOG_LIMIT = 8000
@@ -56,7 +59,35 @@ def build(window, tools_menu: QMenu) -> QMenu:
     menu.aboutToShow.connect(lambda: refresh_rows(window))
     window.scripts_menu = menu
     window.open_scripts_folder_action = action
+    window._script_key_actions = {}
     return menu
+
+
+def sync_keybinds(window, entries: list[scripting.ScriptEntry] | None = None) -> None:
+    """One hidden QAction per script, carrying its Settings > Keybinds row's key
+    (`dynamic_keybinds.py`). Run at startup and on each reread of the folder."""
+    if entries is None:
+        entries = scripting.discover_scripts(scripting.script_root())
+    if disabled_reason():
+        entries = []  # parked like addon keys, so a script key takes no built-in's key this session
+    rows = dynamic_keybinds.script_rows(entries)
+    messages, cleared = dynamic_keybinds.sync(dynamic_keybinds.SCRIPT_PREFIX, rows, "Script")
+    live = {
+        row_id: (label, lambda name=entry.name: run_by_name(window, name))
+        for (row_id, label, _default), entry in zip(rows, entries, strict=True)
+    }
+    dynamic_key_actions.sync(window, window._script_key_actions, live, messages, cleared)
+
+
+def run_by_name(window, name: str) -> scripting.ScriptOutcome | None:
+    """A script's key: finds its file afresh, as the submenu does."""
+    entries = scripting.discover_scripts(scripting.script_root())
+    entry = next((e for e in entries if e.name == name), None)
+    if entry is None:
+        window._log_status(f'Script "{name}" is no longer in the scripts folder', level=debug_log.WARNING)
+        sync_keybinds(window, entries)
+        return None
+    return run_entry(window, entry)
 
 
 def disabled_reason() -> str:
@@ -75,6 +106,7 @@ def refresh_rows(window) -> None:
         if not action.isSeparator():
             action.deleteLater()
     entries = scripting.discover_scripts(scripting.script_root())
+    sync_keybinds(window, entries)  # a script dropped in gets its Keybinds row
     off = disabled_reason()
     rows: list[QAction] = []
     for entry in entries:
@@ -174,27 +206,32 @@ def run_entry(window, entry: scripting.ScriptEntry) -> scripting.ScriptOutcome |
     return window.run_code(entry.title, label, lambda run: scripting.run_script(entry, source, run))
 
 
-class _RunDialog(QProgressDialog):
+class RunDialog(QProgressDialog):
     """A progress dialog that stays shown when cancelled. Hiding it would end
     its modal block inside the same event pump, letting a queued key or click
     reach the window while the run still holds the stroke."""
 
-    def __init__(self, parent):
+    def __init__(self, parent, title: str):
         super().__init__("", "Cancel", 0, 1, parent)
         self.cancel_requested = False
         self.canceled.disconnect(self.cancel)
-        self.canceled.connect(self._request_cancel)
+        self.canceled.connect(self.request_cancel)
+        self.setWindowTitle(title)
+        self.setWindowModality(Qt.ApplicationModal)
+        self.setAutoReset(False)
+        self.setAutoClose(False)
+        self.setMinimumDuration(0)
 
-    def _request_cancel(self) -> None:
+    def request_cancel(self) -> None:
         self.cancel_requested = True
         self.setLabelText("Cancelling...")
 
     def reject(self) -> None:
-        self._request_cancel()
+        self.request_cancel()
 
     def closeEvent(self, event) -> None:
         event.ignore()
-        self._request_cancel()
+        self.request_cancel()
 
 
 class Progress:
@@ -205,19 +242,13 @@ class Progress:
     def __init__(self, window, title: str):
         self._window = window
         self._title = title
-        self.dialog: _RunDialog | None = None
+        self.dialog: RunDialog | None = None
         self._last = 0.0
 
     def __call__(self, done: int, total: int, note: str) -> None:
         now = time.perf_counter()
         if self.dialog is None:
-            dialog = _RunDialog(self._window)
-            dialog.setWindowTitle(self._title)
-            dialog.setWindowModality(Qt.ApplicationModal)
-            dialog.setAutoReset(False)
-            dialog.setAutoClose(False)
-            dialog.setMinimumDuration(0)
-            self.dialog = dialog
+            self.dialog = RunDialog(self._window, self._title)
             self._last = 0.0
         dialog = self.dialog
         if now - self._last >= PROGRESS_REFRESH_S or done >= total:
@@ -277,6 +308,7 @@ def show_error(window, title: str, text: str, details: str) -> None:
 __all__ = [
     "OUTPUT_LOG_LIMIT",
     "Progress",
+    "RunDialog",
     "build",
     "confirm_run",
     "disabled_reason",
@@ -285,6 +317,8 @@ __all__ = [
     "refresh_rows",
     "refusal",
     "report",
+    "run_by_name",
     "run_entry",
     "show_error",
+    "sync_keybinds",
 ]

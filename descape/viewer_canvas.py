@@ -10,6 +10,7 @@ from __future__ import annotations
 import math
 import time
 from collections.abc import Callable
+from contextlib import nullcontext
 from functools import cache
 from typing import ClassVar
 
@@ -37,10 +38,12 @@ from descape import (
     ghost_sprite,
     grid_overlay,
     iso_geometry,
+    mask_queue,
     perf_trace,
     thread_stats,
     zoom_preframe,
 )
+from descape.canvas_mask_owed import OwedCores, visible_scene_rect
 from descape.render_cache import (
     FlatChunkCache,
     IsoChunkCache,
@@ -195,7 +198,7 @@ def _rgb32_blit_ok(device: QTransform, scale: float) -> bool:
 # Most box_reduce2() halvings paint() applies past the coarsest level (8x: a fit residual down to ~0.13).
 MAX_REDUCTIONS = 3
 
-# Uncached chunks a placeholder level may have under the paint's rect and still rank first (TASK-031.25 D4).
+# Missing-chunk cap for a kept source or when no fully cached source is available.
 PLACEHOLDER_MAX_MISSING = 2
 
 
@@ -434,6 +437,8 @@ class MapCanvasItem(QGraphicsItem):
         self._last_preframe: str | None = None
         # The map's colour mood (MapView.set_colour_grade()), painted over every draw; None paints nothing.
         self.grade: colour_mood.MoodGrade | None = None
+        # Live cores a cold layer mask kept from drawing (TASK-031.94), until a paint draws them.
+        self._mask_owed = OwedCores()
         self.setFlag(QGraphicsItem.ItemUsesExtendedStyleOption, True)
 
     def _select_mip(self, painter: QPainter) -> int:
@@ -479,6 +484,9 @@ class MapCanvasItem(QGraphicsItem):
         # reports, and the finally below must see what this paint started with.
         on_paint_timed = self._on_paint_timed
         paint_t0 = time.perf_counter() if on_paint_timed is not None else 0.0
+        # DESCAPE_STALL_DUMP (bench): a paint over 150 ms writes its stack. Not the first, slow every load.
+        armed = not first_paint and perf_trace.is_enabled() and zoom_preframe.arm_stall_dump(
+            0.15, f"# paint {time.strftime('%H:%M:%S')} last mip {self._last_mip}")
         try:
             with perf_trace.phase("repaint"):
                 rect = option.exposedRect.intersected(self._bounding_rect)
@@ -490,15 +498,23 @@ class MapCanvasItem(QGraphicsItem):
                 # widget is None for QGraphicsScene.render() (captures): those never take a placeholder.
                 drawn = self._level_to_draw(mip, rect, widget is not None, _max_axis_scale(painter.deviceTransform()))
                 self._last_drawn_mip = drawn
-                blitted = widget is not None and drawn == mip and self._blit_preframe(painter, rect, widget, mip)
-                if not blitted:
-                    self._draw_level(painter, drawn, rect)
+                live = widget is not None
+                visible = visible_scene_rect(painter, widget) if live else None
+                blitted = live and drawn == mip and self._blit_preframe(painter, rect, widget, mip)
+                if blitted:
+                    self._mask_owed.prune(mip, self._last_reduction, visible)
+                    self._mask_owed.paid_within(mip, rect)  # a frame only renders over fully cached chunks
+                    self._settle_masks()
+                else:
+                    self._draw_level(painter, drawn, rect, live=live, visible=visible)
                 if self.grade is not None:
                     with perf_trace.repaint_phase("grade"):
                         paint_colour_grade(painter, rect, self.grade)
         finally:
             # Every paint, not just the first, and including the early
             # return above: whoever installed the callback is summing them.
+            if armed:
+                zoom_preframe.cancel_stall_dump()
             if on_paint_timed is not None:
                 on_paint_timed(time.perf_counter() - paint_t0, self._last_mip)
             if first_paint:
@@ -545,27 +561,80 @@ class MapCanvasItem(QGraphicsItem):
         self._preframes = []
         self._spent_preframes = []
 
-    def _draw_level(self, painter: QPainter, mip: int, rect: QRectF) -> None:
+    def _draw_level(self, painter: QPainter, mip: int, rect: QRectF, live: bool = False,
+                    visible: QRectF | None = None) -> None:
         """Blits level `mip` over the scene rect `rect` (already clipped to
         boundingRect()), whatever level the paint selected: the selected one,
         or a placeholder's source level (TASK-031.25). Its own reduction k,
         scale and RGB32 gate are `mip`'s, so a placeholder from level 0 keeps
-        the point overload and one from the coarsest level its k."""
+        the point overload and one from the coarsest level its k. `live`: a
+        viewport paint, whose cold layer masks load off the GUI thread;
+        `visible` its viewport's scene rect, past which owed cores are dropped."""
         device = painter.deviceTransform()
         k = self.reduction_at(mip, _max_axis_scale(device))
         self._last_reduction = k
-        for draw in self._level_blocks(device, mip, rect, k):
+        if k and self._cache.opening_pack_cold(mip) and self._covers_level(mip, rect, _max_axis_scale(device)):
+            self._cache.derive_opening_pack(mip)
+        if live:
+            self._mask_owed.prune(mip, k, visible)
+        for draw in self._level_blocks(device, mip, rect, k, live=live):
             with perf_trace.repaint_phase("blit"):
                 draw(painter)
                 self._last_blit_format = draw.format
+        if live:
+            self._settle_masks()
 
-    def _level_blocks(self, device: QTransform, mip: int, rect: QRectF, k: int):
+    def _mask_holder(self) -> tuple:
+        return ("paint", id(self))
+
+    def _settle_masks(self) -> None:
+        # Nothing owed: the paint's pins and waits go, so mask_queue can evict and owed() drops.
+        if not self._mask_owed:
+            self.release_masks()
+
+    def _on_mask_ready(self, key: tuple[str, int]) -> None:
+        """mask_queue waiter: repaints the cores waiting on `key`, settled view or not, without new input."""
+        for core in self._mask_owed.cores_for(key):
+            self.update(core)
+
+    def mask_owed(self) -> int:
+        """Visible live cores of the last drawn level still waiting on a layer mask: such a frame is not sharp."""
+        return len(self._mask_owed)
+
+    def release_masks(self) -> None:
+        """Drops this item's owed cores, mask pins and waits: it is leaving the scene, or owes nothing."""
+        self._mask_owed.clear()
+        queue = mask_queue.installed()
+        if queue is not None:
+            queue.release(self._mask_holder())
+            queue.detach(self._on_mask_ready)
+
+    def _core_fallback(self, device: QTransform, mip: int, core: QRectF):
+        """Draws for a block owed a mask: the nearest other resident level
+        whose chunks under `core` are all cached, clipped to it, or nothing
+        (the scene background). Never composes, so never builds a cold level."""
+        scale = _max_axis_scale(device)
+        levels = sorted(
+            (abs(level - mip), level > mip, level)
+            for level in self._cache.mip_levels()
+            if level != mip and level <= mip + 1 and self._cache.is_level_resident(level)
+        )
+        for _distance, _finer, level in levels:
+            if self._view_missing(level, core, scale) == 0:
+                for draw in self._level_blocks(device, level, core, self.reduction_at(level, scale), live=True, fallback=False):
+                    draw.clip = core if draw.clip is None else draw.clip.intersected(core)
+                    yield draw
+                return
+
+    def _level_blocks(self, device: QTransform, mip: int, rect: QRectF, k: int, live: bool = False, fallback: bool = True):
         """Yields one _BlockDraw per block _draw_level() blits for level `mip`
         reduced k times over `rect` under the painter device transform
         `device`: the block fetched (render_rect() or render_reduced_rect())
         and converted, with its destination. A generator, so a paint holds one
         block's scratch at a time; a pre-rendered frame (TASK-031.71) lists
-        them once and draws them strip by strip."""
+        them once and draws them strip by strip. `live` fetches inside
+        mask_queue.live(): a block owed a layer mask draws _core_fallback()
+        instead (with `fallback`) and is recorded until a paint completes it."""
         # Everything below tiles and pads in LEVEL pixels, deriving each
         # destination rect in scene units by multiplying back by `scale`.
         # Doing it the other way (tiling in scene units) would round block
@@ -605,14 +674,23 @@ class MapCanvasItem(QGraphicsItem):
                 px1 = min(canvas_w, cx1 + self.PAINT_PAD_PX)
                 py1 = min(canvas_h, cy1 + self.PAINT_PAD_PX)
                 render_start = time.perf_counter()
-                if k:
-                    block = self._cache.render_reduced_rect(px0, py0, px1, py1, mip, k)
-                else:
-                    block = self._cache.render_rect(px0, py0, px1, py1, mip=mip)
+                core = QRectF(cx0 * scale, cy0 * scale, (cx1 - cx0) * scale, (cy1 - cy0) * scale)
+                try:
+                    with mask_queue.live(self._mask_holder(), self._on_mask_ready) if live else nullcontext():
+                        if k:
+                            block = self._cache.render_reduced_rect(px0, py0, px1, py1, mip, k)
+                        else:
+                            block = self._cache.render_rect(px0, py0, px1, py1, mip=mip)
+                except mask_queue.MaskPending as pending:
+                    if fallback:
+                        self._mask_owed.owe((mip, k, bx, by), core, pending.key)
+                        yield from self._core_fallback(device, mip, core)
+                    continue
+                if live and fallback:
+                    self._mask_owed.paid((mip, k, bx, by), core)
                 convert_start = time.perf_counter()
                 if block.size == 0:
                     continue
-                core = QRectF(cx0 * scale, cy0 * scale, (cx1 - cx0) * scale, (cy1 - cy0) * scale)
                 with perf_trace.repaint_phase("blit"):
                     h, w = block.shape[:2]
                     contiguous = np.ascontiguousarray(block)
@@ -696,15 +774,20 @@ class MapCanvasItem(QGraphicsItem):
         cache = self._cache
         if cache.is_level_resident(mip) or cache.level_warmable(mip):
             source = self._kept_source(mip, rect, device_scale)
+            missing_counts = None
             if source is None:
-                source = self._placeholder_source(mip, rect, device_scale)
+                if perf_trace.is_enabled():
+                    missing_counts = {}
+                    source = self._placeholder_source(mip, rect, device_scale, missing_counts=missing_counts)
+                else:
+                    source = self._placeholder_source(mip, rect, device_scale)
             if source is not None:  # 4
                 if mip != self._pending_mip:
                     self._pending_mip = mip
                     self._pending_source = source
                     if self.on_placeholder is not None:
                         self.on_placeholder(mip)
-                perf_trace.level_event(f"placeholder<{source}", mip, 0.0)
+                perf_trace.level_event(f"placeholder<{source}", mip, 0.0, split=missing_counts)
                 return source
         if mip != self._pending_mip:
             self._settle(mip)  # 5: builds here, as without placeholders
@@ -782,6 +865,15 @@ class MapCanvasItem(QGraphicsItem):
             cx1, cy1 = min(((cx1 + 1) << k) - 1, max_cx), min(((cy1 + 1) << k) - 1, max_cy)
         return cx0, cy0, cx1, cy1
 
+    def _covers_level(self, mip: int, scene_rect: QRectF, device_scale: float) -> bool:
+        """Whether a paint of `scene_rect` at `mip` reads every real chunk of the level."""
+        chunks = self.view_chunks(mip, scene_rect, device_scale)
+        if chunks is None:
+            return False
+        level_w, level_h = self._cache.canvas_dims(mip)
+        size = self._cache.chunk_px
+        return chunks == (0, 0, (level_w - 1) // size, (level_h - 1) // size)
+
     def _view_missing(self, mip: int, scene_rect: QRectF, device_scale: float) -> int:
         """Uncached chunks in view_chunks(mip, scene_rect)."""
         chunks = self.view_chunks(mip, scene_rect, device_scale)
@@ -796,12 +888,15 @@ class MapCanvasItem(QGraphicsItem):
         is resident and every chunk in view_chunks() is cached."""
         return self._cache.is_level_resident(mip) and self._view_missing(mip, scene_rect, device_scale) == 0
 
-    def _placeholder_source(self, mip: int, scene_rect: QRectF, device_scale: float) -> int | None:
+    def _placeholder_source(
+        self, mip: int, scene_rect: QRectF, device_scale: float, *, missing_counts: dict[str, float] | None = None,
+    ) -> int | None:
         """D4's fallback level for a paint of `scene_rect` at `mip`, or None.
         Candidates are the other resident levels, coarser ones at any
         distance and finer ones at distance 1 only; nearest first, coarser on
-        a tie. The first with at most PLACEHOLDER_MAX_MISSING uncached chunks
-        wins, else the coarser candidate with the fewest."""
+        a tie. Take the first fully cached level so this paint needn't compose
+        chunks. If none is fully cached, take the first within the cap, else
+        the coarser candidate with the fewest missing chunks."""
         cache = self._cache
         candidates = []
         for level in cache.mip_levels():
@@ -810,12 +905,23 @@ class MapCanvasItem(QGraphicsItem):
             candidates.append((abs(level - mip), level > mip, level))
         candidates.sort()
         fewest: tuple[int, int] | None = None
+        cached = within_cap = None
         for _distance, finer, level in candidates:
             missing = self._view_missing(level, scene_rect, device_scale)
-            if missing <= PLACEHOLDER_MAX_MISSING:
-                return level
+            if missing_counts is not None:
+                missing_counts[f"missing {level}"] = float(missing)
+            if missing == 0 and cached is None:
+                if missing_counts is None:
+                    return level
+                cached = level
+            if missing <= PLACEHOLDER_MAX_MISSING and within_cap is None:
+                within_cap = level
             if not finer and (fewest is None or missing < fewest[0]):
                 fewest = (missing, level)
+        if cached is not None:
+            return cached
+        if within_cap is not None:
+            return within_cap
         return None if fewest is None else fewest[1]
 
     def invalidate_region(self, bbox: tuple[int, int, int, int]) -> None:

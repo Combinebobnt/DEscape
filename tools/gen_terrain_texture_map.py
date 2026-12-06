@@ -16,9 +16,9 @@ regenerating this file if the game updates its terrain table.
 
 Under --dataset aoc (the 1999 game) or aoe1 (the 1997 one) a terrain's texture
 is its `slp` id in the install's terrain.drs, named `slp_<id>.png`: the file
-DEscape's derived root holds for it, built from that SLP's diamond tiles. Under
-aoe1 a terrain with no SLP of its own takes its `terrain_to_draw` terrain's:
-most 1997 terrains draw as one of four.
+DEscape's derived root holds for it, built from that SLP's diamond tiles. A
+terrain with no SLP of its own takes its `terrain_to_draw` terrain's, one step:
+most 1997 terrains draw as one of four, and the 1999 forests draw as Forest.
 
 Under --dataset hd (HD Edition) a terrain's texture is its `name_2` PNG,
 `resources/_common/terrain/textures/<name_2>_00_color.png` in the install (the
@@ -62,9 +62,9 @@ def _texture_mapping(terrains, available: set[str]) -> tuple[dict[str, str], lis
     return mapping, missing
 
 
-# Classic datasets whose terrain without an SLP draws as its terrain_to_draw. The 1999 game
-# would gain 14 textures by it too; that is TASK-430.04's terrain measurement, not adopted yet.
-_DRAWS_THROUGH = frozenset({_game_root.AOE1})
+# Classic datasets whose terrain without an SLP draws as its terrain_to_draw (both games' .dat
+# point every SLP-less terrain at one that has an SLP: the 1999 forests at Forest, Old Water at Water).
+_DRAWS_THROUGH = frozenset({_game_root.AOE1, _game_root.AOC})
 
 
 def _drawn_slp(terrains, terrain, through: bool) -> int:

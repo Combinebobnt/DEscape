@@ -9,7 +9,9 @@ ViewerWindow() here must call edit_history.mark_saved() before close().
 from __future__ import annotations
 
 import pytest
+from PyQt5.QtCore import Qt
 
+from descape import history_dialog
 from descape.history_dialog import OPENED_FILE_ID, EditHistoryDialog
 
 import conftest
@@ -707,8 +709,9 @@ def _move_cursor_over(window, tile):
 
 
 def _build_terrain_spans(window, snapshots: list) -> dict[str, int]:
-    """Paint, elevation, region paste, paste-then-drag and mirror records,
-    one each (plus a second paint). Appends the tile states at every cursor
+    """Paint, elevation, region paste, a second paste, its drag (its own
+    record, TASK-748) and mirror records, one each (plus a second paint).
+    Appends the tile states at every cursor
     to `snapshots` and returns each span's cursor."""
     from PyQt5.QtCore import Qt
     from test_region_move import _drag_region
@@ -739,6 +742,7 @@ def _build_terrain_spans(window, snapshots: list) -> dict[str, int]:
     record("paste")
     window.on_hover((50, 64))
     window.paste_region()
+    record("paste_b")
     _drag_region(window, (50, 64), _MOVED_REGION[:2])
     record("paste_drag")
     assert window._region == _MOVED_REGION, "the drag did not move the pasted block"
@@ -753,7 +757,7 @@ def _build_terrain_spans(window, snapshots: list) -> dict[str, int]:
 
 
 # A dozen jumps: back and forward, single and multi-step, over every span.
-_JUMPS = [0, 6, 3, 1, 5, 2, 4, 0, 5, 3, 6, 2]
+_JUMPS = [0, 7, 3, 1, 5, 2, 4, 0, 6, 3, 7, 2]
 
 
 @pytest.mark.parametrize("style", ["Stepped", "Sloped"])
@@ -804,7 +808,9 @@ def test_jumps_over_terrain_spans_repaint_like_a_fresh_render(style: str) -> Non
         log = window.status_log.toPlainText()
         # Neither full branch: a jump unions spans, so it could cross the threshold (A5 keeps the cache there).
         assert "re-rendered full map" not in log and "refreshed the full map in place" not in log
-        assert cursors == {"paint": 1, "elevation": 2, "paint_b": 3, "paste": 4, "paste_drag": 5, "mirror": 6}
+        assert cursors == {
+            "paint": 1, "elevation": 2, "paint_b": 3, "paste": 4, "paste_b": 5, "paste_drag": 6, "mirror": 7,
+        }
 
         # Step 11: back before the paste, a drag on the old block must not move it.
         last = _JUMPS[-1]
@@ -882,3 +888,118 @@ def test_a_jump_stopped_by_a_raising_record_repaints_what_it_restored(style: str
     finally:
         window.edit_history.mark_saved()
         window.close()
+
+
+# -- Save as Macro (TASK-733) -------------------------------------------------
+
+
+def _saveable_rows():
+    """edit 0 and edit 2 hold macro steps, edit 1 does not."""
+    return [(1000, "edit 0", "tile", True), (1001, "edit 1", "unit", False), (1002, "edit 2", "tile")]
+
+
+def _select(dialog, *row_ids) -> None:
+    dialog.tree.clearSelection()
+    for row in range(dialog.tree.topLevelItemCount()):
+        item = dialog.tree.topLevelItem(row)
+        if item.data(0, Qt.UserRole) in row_ids:
+            item.setSelected(True)
+
+
+def test_save_as_macro_gates_on_a_saveable_applied_selection() -> None:
+    saved = []
+    dialog = _dialog(on_save=saved.append)
+    try:
+        dialog.set_rows(_saveable_rows(), 2, 0)
+        assert dialog.tree.topLevelItem(2).toolTip(1) == history_dialog.UNSAVEABLE_TIP
+        assert not dialog.tree.topLevelItem(1).toolTip(1)
+        dialog.tree.clearSelection()
+        assert not dialog.save_button.isEnabled()
+        assert dialog.save_button.toolTip() == history_dialog.NO_SELECTION_TIP
+        _select(dialog, 1001)
+        assert dialog.save_button.toolTip() == history_dialog.NONE_SAVEABLE_TIP
+        _select(dialog, 1002)  # undone: above the cursor
+        assert not dialog.save_button.isEnabled()
+        _select(dialog, 1000, 1001, 1002)
+        assert dialog.save_button.isEnabled()
+        assert dialog.status.text() == "3 edits selected, 1 can be saved as macro steps"
+        assert not dialog.jump_button.isEnabled(), "Jump Here acts on one row only"
+        dialog.save_button.click()
+        assert saved == [[1, 2, 3]]
+        dialog.set_rows(_saveable_rows(), 3, 0, save_blocked="A macro is running")
+        assert not dialog.save_button.isEnabled() and dialog.save_button.toolTip() == "A macro is running"
+    finally:
+        dialog.close()
+
+
+def test_a_multi_selection_survives_a_refresh() -> None:
+    dialog = _dialog()
+    try:
+        dialog.set_rows(_saveable_rows(), 3, 0)
+        _select(dialog, 1000, 1002)
+        dialog.set_rows([*_saveable_rows(), (1003, "edit 3", "tile")], 4, 0)
+        assert dialog.selected_row_ids() == {1000, 1002}
+        assert dialog.selected_targets() == [1, 3]
+    finally:
+        dialog.close()
+
+
+def test_a_current_row_ctrl_clicked_off_stays_off_after_a_refresh() -> None:
+    dialog = _dialog()
+    try:
+        dialog.set_rows(_saveable_rows(), 3, 0)
+        from PyQt5.QtCore import QItemSelectionModel
+
+        _select(dialog, 1000, 1001, 1002)
+        dialog.tree.setCurrentItem(dialog.tree.topLevelItem(3), 0, QItemSelectionModel.NoUpdate)
+        dialog.tree.topLevelItem(3).setSelected(False)  # Ctrl-click off 1002: still the current row
+        assert dialog.selected_row_ids() == {1000, 1001} and dialog.selected_row_id() == 1002
+        dialog.set_rows(_saveable_rows(), 3, 0)
+        assert dialog.selected_row_ids() == {1000, 1001}
+    finally:
+        dialog.close()
+
+
+def test_a_new_edit_shows_as_saveable_in_an_open_history_window() -> None:
+    window = _window()
+    try:
+        window._show_history_dialog()
+        _paint(window, 3, 3, _TERRAIN_A)
+        dialog = window._history_dialog
+        assert dialog.tree.topLevelItem(1).data(2, Qt.UserRole), "tagged after the push's own refresh"
+    finally:
+        window.edit_history.mark_saved()
+        window.close()
+
+
+def test_a_double_click_on_a_multi_selection_does_not_jump() -> None:
+    seen = []
+    dialog = _dialog(on_jump=seen.append)
+    try:
+        dialog.set_rows(_saveable_rows(), 3, 0)
+        _select(dialog, 1000, 1002)
+        dialog.tree.itemDoubleClicked.emit(dialog.tree.topLevelItem(1), 0)
+        assert seen == []
+    finally:
+        dialog.close()
+
+
+def test_the_history_save_prompt_offers_cancel_not_discard() -> None:
+    from PyQt5.QtWidgets import QDialogButtonBox
+
+    from descape import macro, macro_dialogs
+    from descape.macro_recorder import Recording
+
+    conftest.ensure_qapp()
+    step = macro.MacroStep("deselect", {})
+    recording = Recording((step,), (("Move units", 2),), "aoe2", False, (8, 8))
+    dialog = macro_dialogs.SaveMacroDialog(None, recording, "Macro 1", False, source=macro_dialogs.HISTORY)
+    try:
+        box = dialog.findChild(QDialogButtonBox)
+        labels = [b.text().replace("&", "") for b in box.buttons()]
+        assert "Discard" not in labels and "Cancel" in labels
+        assert dialog.windowTitle() == "Save Steps as Macro"
+        assert dialog.unrecorded_label.text() == "Not saved: Move units (2)"
+        assert dialog.choice == dialog.CANCEL, "Escape cancels with no discard confirm"
+    finally:
+        dialog.close()

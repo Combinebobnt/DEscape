@@ -55,8 +55,8 @@ WALL_OPACITY_DEFAULT_PCT = 50
 @dataclass(frozen=True)
 class LayerState:
     """An immutable "render these layers" state, whose defaults are each row's
-    own LayerSpec.default (on for the two visibility rows, Hero Glow and Mod Art,
-    off for Small Trees, Translucent Walls, Fish Outlines and Colour Mood).
+    own LayerSpec.default (off for Small Trees, Translucent Walls and Fish
+    Outlines, on for all other rows, including Colour Mood).
 
     Frozen for exactly the reason UnitFilter is: it is stored on a chunk
     cache and compared BY VALUE to decide whether a change needs the cache
@@ -83,7 +83,7 @@ class LayerState:
     # A scene overlay (MapView's fish rings), never in chunk pixels: render_key() drops it.
     fish_outlines: bool = False
     # Draw-only: a grade MapCanvasItem paints over the canvas, never in chunk pixels.
-    colour_mood: bool = False
+    colour_mood: bool = True
     # Not a registry row: Settings > Appearance owns it, and the viewer fills it in.
     wall_opacity_pct: int = WALL_OPACITY_DEFAULT_PCT
 
@@ -284,8 +284,7 @@ LAYERS: tuple[LayerSpec, ...] = (
             "Tint the map with the scenario's colour mood, as the game does, "
             "approximately. DEscape's own overlays keep their colours."
         ),
-        # Off until TASK-557 brings its paint cost under budget.
-        default=False,
+        default=True,
         # A grade over whatever the canvas drew, in every style.
         styles=None,
         requires_sprites=False,
@@ -305,7 +304,7 @@ def render_key(state: LayerState) -> LayerState:
 
 def availability(
     spec: LayerSpec, *, style: str, sprites_enabled: bool, has_map: bool, terrain_textures: bool = True,
-    has_mod_art: bool = True,
+    has_mod_art: bool = True, mod_art_game: bool = True,
 ) -> tuple[bool, str]:
     """Whether `spec`'s toggle is usable right now, plus the tooltip to show.
 
@@ -332,6 +331,8 @@ def availability(
         return False, "Needs View > Show sprites, which is what builds this layer"
     if spec.requires_textures and not terrain_textures:
         return False, "Needs View > Layers > Terrain Textures, which is what this blends"
+    if spec.requires_mod_art and not mod_art_game:
+        return False, "Mods are AoE2:DE's: their art draws only on a scenario shown with AoE2:DE or Return of Rome data"
     if spec.requires_mod_art and not has_mod_art:
         return False, "No mod in the profile ships art (Settings > Mods shows the profile folder scanned)"
     return True, spec.tooltip

@@ -60,6 +60,30 @@ def test_rows_columns_and_newest_first():
         dialog.close()
 
 
+def test_long_mod_title_does_not_squeeze_name_column():
+    long_mod = ContentRoot(KIND_MOD_LOCAL, "m", Path("/p/7656/mods/local/L"), mod_id="L", title="Long " * 40)
+    entries = [*_entries(), ScenarioEntry(Path("/p/l/LongSource.aoe2scenario"), long_mod, 1024, 100.0)]
+    dialog = _dialog(entries)
+    try:
+        dialog.show()
+        from PyQt5.QtWidgets import QApplication
+
+        QApplication.processEvents()
+        from descape.scenario_browser import COL_NAME, COL_SOURCE, SOURCE_MAX_SHARE
+
+        header = dialog.tree.header()
+        assert header.sectionSize(COL_SOURCE) <= dialog.width() * SOURCE_MAX_SHARE
+        assert header.sectionSize(COL_NAME) > header.sectionSize(COL_SOURCE)
+        assert header.length() <= dialog.tree.viewport().width()
+        long_row = next(item for item in dialog.visible_items() if item.text(COL_NAME) == "LongSource")
+        assert long_row.toolTip(COL_SOURCE).startswith(long_mod.title)
+        header.resizeSection(COL_SOURCE, 400)  # as a drag would
+        dialog.refresh()
+        assert header.sectionSize(COL_SOURCE) == 400
+    finally:
+        dialog.close()
+
+
 def test_size_sorts_numerically():
     from PyQt5.QtCore import Qt
 

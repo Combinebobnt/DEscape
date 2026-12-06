@@ -139,6 +139,11 @@ class _TriggerPanelStructureMixin:
         paste.setToolTip(self._clipboard_reason or "Paste the copied triggers below this one, or below a collapsed section's end")
         paste.setEnabled(can_edit and self._clipboard_ready and index is not None)
         paste.triggered.connect(lambda _=False, i=index: self._on_trigger_structural("paste", [self._paste_anchor_index(i)]))
+        # GH #318: lands where Paste would; the window checks this document and asks for the file.
+        import_action = menu.addAction("Import Triggers from Scenario…")
+        import_action.setToolTip("Pick triggers from another scenario file and add them below this one")
+        import_action.setEnabled(can_edit and index is not None)
+        import_action.triggered.connect(lambda _=False, i=index: self._on_import_triggers(self._paste_anchor_index(i)))
         alone = index is not None and self.selected_trigger_indices() == [index]
         rename = menu.addAction("Rename")
         rename.setToolTip(

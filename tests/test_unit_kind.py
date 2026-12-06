@@ -96,9 +96,9 @@ def test_wall_consts_matches_unit_sprites_rotation_variant_consts() -> None:
     assert unit_kind.wall_consts() - gates == set(unit_sprites._ROTATION_VARIANT_CONSTS)
 
 
-@pytest.mark.parametrize("game", ["aoc", "hd"])
+@pytest.mark.parametrize("game", ["aoe1", "aoc", "hd"])
 def test_a_slp_games_hand_kept_walls_and_cliffs_are_its_tables_classes(game) -> None:
-    """The 1999 and HD sets are measured from their own tables: class 27 at 5 angles, class 34."""
+    """The Age of Empires, 1999 and HD sets are measured from their own tables: class 27 at 5 angles, class 34."""
     from descape import game_dataset, object_catalog, unit_sprites
 
     with game_dataset.activated(game):

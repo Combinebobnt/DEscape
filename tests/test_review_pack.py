@@ -252,6 +252,57 @@ def test_gbg_objects_text_leaks_nothing_and_lands_in_a_neutral_directory() -> No
     assert set(gen.EXPECTED_REACH) == set(gen.INJECTS), "every inject registers its reach"
 
 
+def test_classic_art_text_leaks_nothing_and_every_part_runs_once() -> None:
+    """Spec only: its renders need the 1999 install and examples/, so --check stays local."""
+    gen = conftest.load_verify_module("gen_classic_art_review_pack")
+    spec = gen._spec()
+    rp.validate_spec(spec)
+    assert rp.leaks(spec, (*rp.LEAK_WORDS, "mirror", "flip", "1999", "classic")) == []
+    assert not {"aoc", "slp", "classic"} & set(gen.PACK_ID.lower().split("_")), "REVIEW.md prints this directory"
+    assert set(gen.EXPECTED_REACH) == set(gen.INJECTS), "every run registers its reach"
+    parts = [part for bundle in gen.BUNDLES.values() for part in bundle]
+    assert sorted(parts) == sorted(gen.PARTS), "each part belongs to exactly one run"
+    assert set(gen.PART_REACH) == set(gen.PARTS), "every part registers the frames it changes alone"
+    for run, bundle in gen.BUNDLES.items():
+        assert gen.EXPECTED_REACH[run] <= set().union(*(gen.PART_REACH[part] for part in bundle)), run
+    assert {run for run, _frame in gen.EXPECTED_SUBJECTS} <= set(gen.INJECTS)
+    assert gen.GROUND not in set().union(*gen.PART_REACH.values()), "no part may draw on the bare ground frame"
+
+
+def test_aoe1_text_leaks_nothing_and_every_part_runs_once() -> None:
+    """Spec only: its renders need the Age of Empires install and two of its scenarios, so --check stays local."""
+    gen = conftest.load_verify_module("gen_aoe1_review_pack")
+    spec = gen._spec()
+    rp.validate_spec(spec)
+    assert rp.leaks(spec, (*rp.LEAK_WORDS, "mirror", "flip", "1997", "aoe1", "scale")) == []
+    assert not {"aoe1", "slp", "classic"} & set(gen.PACK_ID.lower().split("_")), "REVIEW.md prints this directory"
+    assert set(gen.EXPECTED_REACH) == set(gen.INJECTS), "every run registers its reach"
+    parts = [part for bundle in gen.BUNDLES.values() for part in bundle]
+    assert sorted(parts) == sorted(gen.PARTS), "each part belongs to exactly one run"
+    assert set(gen.PART_REACH) == set(gen.PARTS), "every part registers the frames it changes alone"
+    for run, bundle in gen.BUNDLES.items():
+        assert gen.EXPECTED_REACH[run] <= set().union(*(gen.PART_REACH[part] for part in bundle)), run
+    assert {run for run, _frame in gen.EXPECTED_SUBJECTS} <= set(gen.INJECTS)
+    assert gen.GROUND not in set().union(*gen.PART_REACH.values()), "no part may draw on the bare ground frame"
+
+
+def test_classic_terrain_text_leaks_nothing_and_every_part_runs_once() -> None:
+    """Spec only: its renders need the 1999 install and examples/, so --check stays local."""
+    gen = conftest.load_verify_module("gen_classic_terrain_review_pack")
+    spec = gen._spec()
+    rp.validate_spec(spec)
+    assert rp.leaks(spec, (*rp.LEAK_WORDS, "span", "wrap", "1999", "classic", "palette", "blend")) == []
+    assert not {"aoc", "slp", "classic", "terrain", "seam"} & set(gen.PACK_ID.lower().split("_")), "REVIEW.md prints this directory"
+    assert set(gen.EXPECTED_REACH) == set(gen.INJECTS), "every run registers its reach"
+    parts = [part for bundle in gen.BUNDLES.values() for part in bundle]
+    assert sorted(parts) == sorted(gen.PARTS), "each part belongs to exactly one run"
+    assert set(gen.PART_REACH) == set(gen.PARTS), "every part registers the frames it changes alone"
+    for run, bundle in gen.BUNDLES.items():
+        assert gen.EXPECTED_REACH[run] <= set().union(*(gen.PART_REACH[part] for part in bundle)), run
+    assert gen.GROUND not in set().union(*gen.PART_REACH.values()), "no part may draw on the bare field frame"
+    assert gen.FAITHFUL not in gen.PARTS, "the faithfulness stand-in is --check's, never a run's"
+
+
 # ------------------------------------------------------------ framing rules
 
 

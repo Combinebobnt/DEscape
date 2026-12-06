@@ -25,6 +25,7 @@ from PyQt5.QtWidgets import (
 
 from descape import (
     iso_geometry,
+    perf_trace,
     ruler,
     settings,
     trigger_geometry,
@@ -32,7 +33,7 @@ from descape import (
 )
 from descape.instruction_overlay import InstructionOverlay
 from descape.qt_points import points_from_polygon, polygon_from_points, ring_path_from_points
-from descape.ring_path_item import RingGeometry, RingPathItem, RingSet
+from descape.ring_path_item import RingGeometry, RingPart, RingPathItem, RingSet, prepare_parts
 
 # The two non-Flat terrain styles, which share a projected pick plane and a
 # diamond ground outline. Aliased to this module's existing private name so
@@ -57,6 +58,8 @@ class _RingEntry(NamedTuple):
     values: np.ndarray | None = None
     rise: np.ndarray | None = None
     geometry: RingGeometry | None = None
+    # Built after the rebuild loop, in one batch for every new entry (TASK-649).
+    part: RingPart | None = None
 
 
 @lru_cache(maxsize=1024)
@@ -531,6 +534,11 @@ class _MapViewTriggersMixin:
         points = self._rect_ring_points(rect)
         return QPainterPath() if points is None else ring_path_from_points(points)
 
+    def _clear_trigger_ring_caches(self) -> None:
+        """Forget every memoized ring and ring set: whatever writes the projection inputs calls this."""
+        self._trigger_ring_memo.clear()
+        self._trigger_ring_sets.clear()
+
     def _memo_ring_path(self, rect: tuple[int, int, int, int]) -> QPainterPath | None:
         entry = self._trigger_ring_memo.get(rect)
         return None if entry is None else entry.path
@@ -710,7 +718,8 @@ class _MapViewTriggersMixin:
         projection: on a push, after set_source(), on an elevation edit and on
         a colour change. Items never touch the chunk cache.
         Rings use a per-rect memo, cleared by set_source() and checked against border heights on every rebuild.
-        Rings are RingPathItems, not plain path items: its module docstring says why."""
+        Rings are RingPathItems, not plain path items: its module docstring says why. A bucket whose
+        geometries are the same memo objects keeps its RingSet, levels and paint memo included (TASK-649)."""
         scene = self.scene()
         if scene is None:
             return
@@ -729,8 +738,8 @@ class _MapViewTriggersMixin:
             valid = self._ring_fingerprint_matches(entries)
             # Only what this selection draws stays cached; deselecting keeps it warm.
             self._trigger_ring_memo = {rect: entries[rect] for rect in valid}
-        rings: dict[bool, list[_RingEntry]] = {True: [], False: []}
-        units: dict[bool, list[_RingEntry]] = {True: [], False: []}
+        rings: dict[bool, list[tuple[int, int, int, int]]] = {True: [], False: []}
+        units: dict[bool, list[tuple[int, int, int, int]]] = {True: [], False: []}
         marks = {True: QPainterPath(), False: QPainterPath()}
         runs: list[tuple[QPointF, str]] = []
         # Keyed on the trigger too: two triggers' ("effect", 1) must never pair into one run (GH #168).
@@ -751,9 +760,8 @@ class _MapViewTriggersMixin:
                     # Once per bucket: a repeat adds no fill, only a darker antialiased outline.
                     if rect is not None and (is_area, strong, rect) not in seen:
                         seen.add((is_area, strong, rect))
-                        entry = self._trigger_ring_entry(rect)
-                        if entry is not None:
-                            (rings if is_area else units)[strong].append(entry)
+                        if self._trigger_ring_entry(rect) is not None:
+                            (rings if is_area else units)[strong].append(rect)
                 elif self._on_map(shape.coords):
                     polygon = self._location_mark(shape.coords)
                     if polygon is not None:
@@ -771,10 +779,14 @@ class _MapViewTriggersMixin:
             # Labels only on full-strength runs: a dimmed sibling's number is clutter.
             if strong:
                 runs.append((b, ruler.format_measurement(run)))
+        self._prepare_ring_parts([*rings[False], *rings[True], *units[False], *units[True]])
+        drawn = {("area", strong) for strong in (False, True) if rings[strong]}
+        drawn |= {("unit", strong) for strong in (False, True) if units[strong]}
+        self._trigger_ring_sets = {key: s for key, s in self._trigger_ring_sets.items() if key in drawn}
         for strong in (False, True):
             suffix = "strong" if strong else "dim"
             if rings[strong]:
-                ring_set = self._trigger_ring_set(rings[strong])
+                ring_set = self._trigger_ring_set(("area", strong), rings[strong])
                 fill = RingPathItem(ring_set, QPen(Qt.NoPen), QBrush(self._trigger_fill_colors[strong]))
                 outline = RingPathItem(ring_set, self._trigger_outline_pens[strong], QBrush(Qt.NoBrush))
                 for role, item in ((f"fill_{suffix}", fill), (f"outline_{suffix}", outline)):
@@ -785,7 +797,8 @@ class _MapViewTriggersMixin:
                     item.setData(0, role)
                     self._trigger_items.append(item)
             if units[strong]:
-                item = RingPathItem(self._trigger_ring_set(units[strong]), self._trigger_unit_pens[strong], QBrush(Qt.NoBrush))
+                ring_set = self._trigger_ring_set(("unit", strong), units[strong])
+                item = RingPathItem(ring_set, self._trigger_unit_pens[strong], QBrush(Qt.NoBrush))
                 scene.addItem(item)
                 item.setZValue(self.TRIGGER_AREA_Z)
                 item.setData(0, f"units_{suffix}")
@@ -802,8 +815,27 @@ class _MapViewTriggersMixin:
         for item in self._trigger_items:
             item.setVisible(self._trigger_overlay_enabled)
 
-    def _trigger_ring_set(self, entries: list[_RingEntry]) -> RingSet:
-        return RingSet([e.geometry for e in entries], self.TRIGGER_PEN_WIDTH + 2, [e.path for e in entries])
+    def _prepare_ring_parts(self, rects: list[tuple[int, int, int, int]]) -> None:
+        """Gives every memo entry of `rects` lacking one its RingPart, in one batch."""
+        memo = self._trigger_ring_memo
+        need = [rect for rect in dict.fromkeys(rects) if memo[rect].part is None]
+        if not need:
+            return
+        entries = [memo[rect] for rect in need]
+        parts = prepare_parts([e.geometry for e in entries], [e.path for e in entries])
+        for rect, entry, part in zip(need, entries, parts, strict=True):
+            memo[rect] = entry._replace(part=part)
+
+    def _trigger_ring_set(self, key: tuple[str, bool], rects: list[tuple[int, int, int, int]]) -> RingSet:
+        """Bucket `key`'s RingSet: the stored one while it holds these same geometry objects, else a new one."""
+        entries = [self._trigger_ring_memo[rect] for rect in rects]
+        geometries = [e.geometry for e in entries]
+        margin = self.TRIGGER_PEN_WIDTH + 2
+        ring_set = self._trigger_ring_sets.get(key)
+        if ring_set is None or ring_set.margin_px != margin or not ring_set.holds(geometries):
+            ring_set = RingSet(geometries, margin, parts=[e.part for e in entries])
+            self._trigger_ring_sets[key] = ring_set
+        return ring_set
 
     def _add_run_label(self, anchor: QPointF, text: str, *, cacheable: bool) -> QGraphicsSimpleTextItem:
         label = self._outlined_label(text, self._trigger_run_pens[True].color(), self.TRIGGER_LABEL_Z, cacheable=cacheable)
@@ -849,15 +881,17 @@ class _MapViewTriggersMixin:
                 item.update()
 
     def paintEvent(self, event) -> None:
-        world = self.viewportTransform()
-        dx, dy = world.dx(), world.dy()
-        key = (
-            world.m11(), world.m12(), world.m21(), world.m22(),
-            dx - math.floor(dx), dy - math.floor(dy), self.viewport().devicePixelRatioF(),
-        )
-        if key != self._label_cache_key:
-            # After a zoom an ItemIgnoresTransformations label's device change is
-            # translate-only, so Qt would reuse its old pixmap at a rounded offset.
-            self._refresh_label_caches()
-            self._label_cache_key = key
-        super().paintEvent(event)
+        # The whole event, scene overlays included: Perf Trace's `viewport paint`.
+        with perf_trace.viewport_paint():
+            world = self.viewportTransform()
+            dx, dy = world.dx(), world.dy()
+            key = (
+                world.m11(), world.m12(), world.m21(), world.m22(),
+                dx - math.floor(dx), dy - math.floor(dy), self.viewport().devicePixelRatioF(),
+            )
+            if key != self._label_cache_key:
+                # After a zoom an ItemIgnoresTransformations label's device change is
+                # translate-only, so Qt would reuse its old pixmap at a rounded offset.
+                self._refresh_label_caches()
+                self._label_cache_key = key
+            super().paintEvent(event)

@@ -133,11 +133,22 @@ def test_settings_never_opens_wider_than_the_screen(_font_baseline) -> None:
         conftest.close_window(window)
 
 
-def test_tools_and_keybinds_labels_wrap_to_few_lines_at_the_opening_width() -> None:
+@pytest.mark.parametrize("macro_title", [None, "W" * 80, "WWWWWWW " * 10, "WWWWWWW-" * 10])
+def test_tools_and_keybinds_labels_wrap_to_few_lines_at_the_opening_width(macro_title) -> None:
     """Word-wrapped, and not squeezed below one line by their scroll area (the GOTCHAS trap).
     Tools takes two lines at most. Keybinds three: its key box and the Default and Clear
-    buttons leave the longest action labels too little room for two (user, 2026-10-28)."""
+    buttons leave the longest action labels too little room for two (user, 2026-10-28).
+    A macro row's title is 80 wide characters, with or without places to break (TASK-728)."""
+    from descape import macro_keybinds, settings
+    from descape.settings_dialog import SettingsDialog
+
     dialog, window = conftest.dialog_and_window()
+    if macro_title:
+        width = dialog.minimumSizeHint().width()
+        dialog.deleteLater()
+        settings.set_dynamic_rows(settings.MACRO_ROW_PREFIX, [("macro_run_long", macro_keybinds.label(macro_title.strip(" -")), "")])
+        dialog = SettingsDialog(window)
+        assert dialog.minimumSizeHint().width() <= width
     try:
         dialog.show()
         checked = 0

@@ -115,6 +115,10 @@ def _census(files: tuple[Path, ...]) -> dict:
                 if tile.terrain_id in SNOW_TERRAINS:
                     out["snow_tiles"][tile.terrain_id] += 1
             tiles = {(int(u.x), int(u.y)) for units in loaded.unit_manager.units for u in units if u.unit_const in connectors}
+            placed = [u for units in loaded.unit_manager.units for u in units]
+            walls = [u.rotation for u in placed if unit_sprites.rotation_variant_eligible(u.unit_const)]
+            if walls and not unit_sprites.file_is_radian(walls, 5):
+                out["integer_wall_files"][path.name] += len(walls)
             for units in loaded.unit_manager.units:
                 for unit in units:
                     _count_unit(out, unit, gates, cliffs, graphics, tiles, path.name)
@@ -183,6 +187,14 @@ def test_walls_store_both_encodings(census):
     total = walls["literal"] + walls["radians"] + walls["other"]
     assert walls["literal"] and walls["radians"], dict(walls)
     assert walls["other"] / total < WALL_OTHER_CEILING, dict(walls)
+
+
+def test_no_file_draws_a_stored_wall_index(census):
+    """A 1999 file's stored wall index is noise (docs/WRITE_RULES.md), and what draws its walls by their
+    neighbours is being radian-encoded (unit_sprites.wall_drawn_shape()). An integer-encoded file here
+    would draw the noise: it needs a rule of its own first."""
+    assert census["walls"]["radians"], "no wall placement"
+    assert not census["integer_wall_files"], dict(census["integer_wall_files"])
 
 
 def test_gates_store_zero_or_an_angle(census):

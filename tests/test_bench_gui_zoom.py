@@ -200,7 +200,7 @@ def test_runtime_metadata_preserves_sysctl_context_without_disabling_sample(monk
     expected = "unavailable" if isinstance(flag, OSError) else flag.strip()
     assert bz.runtime_metadata()["sched_schedstats"] == expected
     sampled = thread_stats.sample()
-    assert sampled.cpu_ns == 1000000 and sampled.runq_ns == 0
+    assert sampled.runq_ns == 0 and sampled.maj == 0
     assert reads == [Path("/proc/sys/kernel/sched_schedstats"), thread_stats.SCHEDSTAT]
 
 
@@ -448,6 +448,10 @@ def test_a_queue_held_by_a_level_warm_walk_step_over_budget_is_the_031_80_step_t
     assert cand == bz.LEVEL_WARM_STEP_TAIL
     assert phase == "queue: level-warm walk"
     assert ms == pytest.approx(58.0)
+    tick.max_step = "walk 3 p0 #886 const 2423"
+    assert bz.latency_signature(click, st, frames, [tick]) == (
+        cand, "queue: level-warm walk, step walk 3 p0 #886 const 2423", ms,
+    )
 
 
 def _walk_tick(ms: float, budget_ms: float | None) -> bz.Activity:
@@ -485,8 +489,22 @@ def test_level_warm_totals_count_a_pass_by_budget():
 
 
 def test_a_level_warm_tick_that_is_not_walk_dominant_stays_a_plain_tick():
-    tick = bz.Activity(0.0, 0.020, "level-warm", "", {"pack 1": 19.0}, budget_ms=3.0)
+    tick = bz.Activity(0.0, 0.0035, "level-warm", "", {"pack 1": 3.4}, budget_ms=3.0)
     assert bz.activity_signature(tick, "roll")[0] == bz.LEVEL_WARM_TICK
+
+
+def test_an_over_budget_tick_names_its_dominant_key_and_a_pack_one_its_own_class():
+    """TASK-031.98: a pack slice can't be cut by the tick budget, so it gets its own signature."""
+    pack = bz.Activity(0.0, 0.0069, "level-warm", "", {"pack 0": 5.4, "install": 1.0}, budget_ms=3.0, max_step="pack 0")
+    cand, phase, _ms = bz.activity_signature(pack, "roll")
+    assert cand == bz.LEVEL_WARM_PACK_TAIL
+    assert phase == "level-warm 6.9 (pack 0 5.4, step pack 0)"
+    native = bz.Activity(0.0, 0.0069, "level-warm", "", {"native 0": 5.4}, budget_ms=3.0)
+    cand, phase, _ms = bz.activity_signature(native, "roll")
+    assert cand == bz.LEVEL_WARM_TICK
+    assert "native 0 5.4" in phase
+    setup = bz.Activity(0.0, 0.0069, "level-warm", "", {"pack 0 setup": 5.4}, budget_ms=3.0)
+    assert bz.activity_signature(setup, "roll")[0] == bz.LEVEL_WARM_TICK
 
 
 def test_an_over_gate_clicks_queue_names_every_holder():
@@ -510,11 +528,27 @@ def test_an_over_gate_clicks_queue_names_every_holder():
     assert g3.met is False and g3.holders == [text]
 
 
+def test_no_input_pack_slice_parses_and_reaches_the_child():
+    args = bz.build_parser().parse_args(["--no-input-pack-slice"])
+    assert args.no_input_pack_slice and not args.no_input_budget
+    assert "--no-input-pack-slice" in bz.child_command(args, "Sloped", "on", ["roll"])
+    assert "--no-input-pack-slice" not in bz.child_command(bz.build_parser().parse_args([]), "Flat", "off", ["notch"])
+
+
 def test_no_input_budget_parses_and_reaches_the_child():
     args = bz.build_parser().parse_args(["--no-input-budget"])
     assert args.no_input_budget and not args.no_reach
     assert "--no-input-budget" in bz.child_command(args, "Stepped", "on", ["roll"])
     assert "--no-input-budget" not in bz.child_command(bz.build_parser().parse_args([]), "Flat", "off", ["notch"])
+
+
+def test_stall_dump_names_a_file_per_child_over_an_inherited_one(monkeypatch, tmp_path):
+    monkeypatch.setenv("DESCAPE_STALL_DUMP", "/elsewhere/stacks.txt")
+    env = bz.child_env(bz.build_parser().parse_args(["--stall-dump", str(tmp_path)]), "Flat", "off", ["roll"])
+    assert env["DESCAPE_STALL_DUMP"] == str(tmp_path / "Flat_off_roll.stacks.txt")
+    assert env["DESCAPE_REQUIRE_NATIVE"] == "1"
+    plain = bz.child_env(bz.build_parser().parse_args([]), "Flat", "off", ["roll"])
+    assert plain["DESCAPE_STALL_DUMP"] == "/elsewhere/stacks.txt"
 
 
 def test_no_margin_fix_parses_and_reaches_the_child():
@@ -523,6 +557,22 @@ def test_no_margin_fix_parses_and_reaches_the_child():
     assert args.no_margin_fix and not args.no_input_budget
     assert "--no-margin-fix" in bz.child_command(args, "Sloped", "off", ["notch"])
     assert "--no-margin-fix" not in bz.child_command(bz.build_parser().parse_args([]), "Stepped", "on", ["notch"])
+    args = bz.build_parser().parse_args(["--no-marker-prime"])
+    assert "--no-marker-prime" in bz.child_command(args, "Stepped", "on", ["roll"])
+
+
+def test_marker_prime_is_optional_for_older_roots():
+    assert bz._enable_marker_prime(object()) is False
+
+    class Window:
+        enabled = False
+
+        def enable_marker_prime(self):
+            self.enabled = True
+
+    window = Window()
+    assert bz._enable_marker_prime(window) is True
+    assert window.enabled
 
 
 def test_no_pending_cap_parses_and_reaches_the_child():
@@ -532,13 +582,25 @@ def test_no_pending_cap_parses_and_reaches_the_child():
     assert "--no-pending-cap" not in bz.child_command(bz.build_parser().parse_args([]), "Flat", "off", ["roll"])
 
 
-@pytest.mark.parametrize("flag", [None, "--no-margin-fix", "--no-input-budget", "--no-pending-cap"])
+def test_pending_pack_reaches_the_child_and_tagged_installs_parse():
+    """TASK-031.91: the A arm is forwarded, and level-warm installs carry their job kind in the log."""
+    assert "--pending-pack" in bz.child_command(bz.build_parser().parse_args(["--pending-pack"]), "Flat", "on", ["roll"])
+    assert "--pending-pack" not in bz.child_command(bz.build_parser().parse_args([]), "Flat", "on", ["roll"])
+    line = "perf view: levels: 3 install-walk 0.1ms (level-warm), 3 install-native 0.0ms x2 (level-warm), mip 2->3"
+    assert [(e.mip, e.kind, e.count) for e in bz.parse_levels(line)] == [(3, "install-walk", 1), (3, "install-native", 2)]
+
+
+@pytest.mark.parametrize(
+    "flag", [None, "--no-margin-fix", "--no-input-budget", "--no-pending-cap", "--pending-pack", "--no-input-pack-slice"],
+)
 def test_module_arms_set_each_switch_only_for_its_flag(monkeypatch, flag):
     """--no-margin-fix clears the native prime and its re-queue (WARM_NATIVE_INPUTS), the
     cold-first defer (DEFER_COLD_FIRST, TASK-031.82 D3) and so its cap; --no-pending-cap clears
-    only the cap (D7); --no-input-budget pins the budget."""
+    only the cap (D7); --no-input-budget pins the budget; --pending-pack keeps the pending chain's pack (TASK-031.91);
+    --no-input-pack-slice pins the input pack slice to the idle one (TASK-031.98)."""
     from descape import level_warm, margin_warm
     from testkit.render_family import render_cache_global
+    from testkit.viewer_family import viewer_global
 
     cap = margin_warm.PENDING_DEFER_MAX_MS
     assert cap is not None, "vacuous: the cap is already off"
@@ -547,6 +609,20 @@ def test_module_arms_set_each_switch_only_for_its_flag(monkeypatch, flag):
     assert render_cache_global("WARM_NATIVE_INPUTS") is fix_on and margin_warm.DEFER_COLD_FIRST is fix_on
     assert (None if flag in ("--no-margin-fix", "--no-pending-cap") else cap) == margin_warm.PENDING_DEFER_MAX_MS
     assert (level_warm.INPUT_BUDGET_MS == level_warm.BUDGET_MS) is (flag == "--no-input-budget")
+    assert viewer_global("PENDING_CHAIN_PACK") is (flag == "--pending-pack")
+    pinned = render_cache_global("PACK_WARM_TILES") == level_warm.INPUT_PACK_TILES
+    assert pinned is (flag == "--no-input-pack-slice")
+    idle = render_cache_global("PACK_WARM_TILES")
+    assert (bz._input_pack_slice() == idle) is (flag == "--no-input-pack-slice")
+    assert bz._input_pack_slice() <= idle
+
+
+def test_an_older_root_without_input_pack_slices_reports_none(monkeypatch):
+    from descape import level_warm
+
+    monkeypatch.delattr(level_warm, "INPUT_PACK_TILES")
+    bz.apply_module_arms(bz.build_parser().parse_args(["--no-input-pack-slice"]), monkeypatch)
+    assert bz._input_pack_slice() is None
 
 
 @pytest.mark.gui
@@ -822,19 +898,36 @@ def test_placeholder_lines_read_p1_p2_p4_p5():
     assert roll.crossing_cold is None and len(bz.placeholder_lines(roll)) == 3
 
 
-def test_placeholder_markers_leave_g1_s_population_alone_and_print_apart():
-    """A 0 ms `placeholder<F` or `refine` event is not a build: a revisit notch with one stays in G1."""
+def test_level_markers_leave_g1_s_population_alone_and_print_apart():
+    """A 0 ms level marker isn't a build, even when a drop lists the time spent on the discarded job."""
     click = _click("revisit", 0.0)
     frames = [bz.Frame(0.003, 0.006, {"blit": 2.0}, 0, 2.2, 0, -1, True)]
     marker = bz.Activity(0.004, 0.004, "level", "0 placeholder<-1 (repaint)", {}, "repaint")
     refine = bz.Activity(0.2, 0.2, "level", "0 refine (other)", {}, "other")
-    g1 = bz.gates([click], frames, [marker, refine])[0]
+    drop = bz.Activity(0.005, 0.005, "level", "0 drop-walk (repaint)", {"spent": 213.0}, "repaint")
+    g1 = bz.gates([click], frames, [marker, refine, drop])[0]
     assert g1.met is True and "over 1 built-and-warm notches" in g1.line
-    st = bz.click_stats(click, frames, [marker, refine])
-    assert st.levels == [] and len(st.markers) == 2
+    st = bz.click_stats(click, frames, [marker, refine, drop])
+    assert st.levels == [] and len(st.markers) == 3
     row = bz.format_row(click, st)
     assert " PLACEHOLDER from -1 " in row
-    assert row.endswith("markers 0 placeholder<-1 x1, 0 refine x1")
+    assert row.endswith("markers 0 placeholder<-1 x1, 0 refine x1, 0 drop-walk x1")
+    marker.split = {"missing -1": 0.0, "missing 1": 2.0}
+    assert " PLACEHOLDER from -1 (missing -1:0, 1:2) " in bz.format_row(click, st)
+    rec = bz._Recorder()
+    assert rec.diagnostics()["level_drops"] is None  # An uninstrumented --root is not a zero.
+    rec.level_drop_trace_version = 1
+    assert rec.diagnostics()["level_drops"] == []
+    rec.activities.extend([marker, refine, drop])
+    assert [(e["detail"], e["split"]) for e in rec.diagnostics()["level_drops"]] == [
+        ("0 drop-walk (repaint)", {"spent": 213.0}),
+    ]
+    # Timestamped install/refine marks and level-warm ticks (TASK-031.91 A4); placeholders and drops are not marks.
+    rec.activities.extend([bz.Activity(0.3, 0.3, "level", "-1 install-walk (level-warm)", {}, "level-warm"),
+                           bz.Activity(0.31, 0.314, "level-warm", "", {}, budget_ms=3)])
+    diag = rec.diagnostics()
+    assert diag["level_marks"] == [{"t": 0.2, "mip": 0, "kind": "refine"}, {"t": 0.3, "mip": -1, "kind": "install-walk"}]
+    assert diag["level_warm_ticks"] == [{"start": 0.31, "end": 0.314, "budget_ms": 3}]
 
 
 def test_the_reach_line_counts_same_level_zoom_outs_that_composite_apart_from_the_coarsest_and_pending():
@@ -1160,7 +1253,7 @@ def test_json_export_retains_all_process_chunk_records(monkeypatch, tmp_path):
     assert commands[0][commands[0].index("--profile-warm") + 1] == "6"
 
 
-@pytest.mark.parametrize("flag", ["--json", "--out-dir"])
+@pytest.mark.parametrize("flag", ["--json", "--out-dir", "--stall-dump"])
 @pytest.mark.parametrize("kind", ["direct", "mixed-case", "resolved-link", "loop"])
 def test_output_guard_refuses_before_spawn_or_truncation(monkeypatch, tmp_path, flag, kind):
     protected = tmp_path / ("MoDs" if kind == "mixed-case" else "mods") / (
@@ -1180,7 +1273,7 @@ def test_output_guard_refuses_before_spawn_or_truncation(monkeypatch, tmp_path, 
     sentinel = tmp_path / "existing.json"
     sentinel.write_text("do not truncate\n")
     argv = ["bench_gui_zoom.py", "--style", "Flat", "--sprites", "off", "--pass", "notch", flag, str(dest)]
-    if flag == "--out-dir":
+    if flag in ("--out-dir", "--stall-dump"):
         argv += ["--json", str(sentinel)]
     monkeypatch.setattr(bz.sys, "argv", argv)
     monkeypatch.setenv("DISPLAY", ":test")
@@ -1335,3 +1428,42 @@ def test_thread_json_and_stall_parser_keep_uncertainty_sampling_and_fault_bounds
     rec.slow_preframe_ticks = [bz.Activity(1, 1.2, "preframe", "fetch", thread=bz.thread_record(stats)),
                               bz.Activity(2, 2.2, "preframe", "fetch", thread=bz.thread_record(Delta(200, 190)))]
     assert rec.diagnostics()["counts"]["slow_preframe_ticks"] == {"raw": 2, "eligible": 1}
+
+
+def test_the_levels_section_still_parses_after_a_viewport_paint_segment():
+    """TASK-644 appends `viewport paint: ...` after the repaint text, before the levels."""
+    line = VIEW_SPRITES_OFF.replace(" other 2.8],", " other 2.8], viewport paint: 1 events, 130ms total (max 130.0),")
+    assert "viewport paint" in line
+    assert bz.parse_levels(line) == bz.parse_levels(VIEW_SPRITES_OFF)
+    assert bz.logged_counts([line]) == bz.logged_counts([VIEW_SPRITES_OFF])
+
+
+def test_core_dir_reaches_the_child_and_moves_its_cwd_after_the_report(monkeypatch, tmp_path, capsys):
+    """TASK-031.100: an exit crash must dump into <dir>/<pid>, after the report is out."""
+    import os
+    import resource
+    import subprocess
+
+    from descape import app_shutdown
+    from testkit import qt_window, settings_isolation
+
+    args = bz.build_parser().parse_args(["--child", "Stepped,on", "--pass", "roll", "--core-dir", str(tmp_path)])
+    assert args.core_dir == tmp_path
+    assert bz.child_command(args, "Stepped", "on", ["roll"]).count(str(tmp_path)) == 1
+    events = []
+    monkeypatch.setattr(resource, "setrlimit", lambda which, lim: events.append(("rlimit", which, lim)))
+    monkeypatch.setattr(os, "chdir", lambda path: events.append(("chdir", path)))
+    monkeypatch.setattr(qt_window, "ensure_qapp", lambda: None)
+    monkeypatch.setattr(settings_isolation, "pin_install_path", lambda: None)
+    monkeypatch.setattr(settings_isolation, "isolate_settings", lambda path: path)
+    monkeypatch.setattr(subprocess, "run", lambda *a, **k: subprocess.CompletedProcess(a, 0, stdout="abc\n"))
+    monkeypatch.setattr(bz, "_run_combo", lambda *a: events.append(("combo",)) or (["GATES {}"], "window"))
+    monkeypatch.setattr(app_shutdown, "shutdown", lambda w: events.append(("shutdown", w)))
+    bz._child(args)
+    assert "GATES {}" in capsys.readouterr().out
+    hard = resource.getrlimit(resource.RLIMIT_CORE)[1]
+    target = tmp_path / str(os.getpid())
+    assert events == [
+        ("combo",), ("shutdown", "window"), ("rlimit", resource.RLIMIT_CORE, (hard, hard)), ("chdir", target)
+    ]
+    assert target.is_dir()

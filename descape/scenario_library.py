@@ -20,7 +20,8 @@ from descape import content_roots, debug_log
 from descape.content_roots import KIND_INSTALL, KIND_MOD_SUBSCRIBED, KIND_PROFILE, ContentRoot
 
 SCENARIO_DIR = "scenario"
-SUFFIXES = (".aoe2scenario", ".scn", ".scx", ".scx2")  # pre-DE files open read-only (TASK-429)
+# Pre-DE files (TASK-429) and Age of Empires: Definitive Edition's (TASK-516) open read-only.
+SUFFIXES = (".aoe2scenario", ".scn", ".scx", ".scx2", ".aoescn")
 
 _UNSET = object()
 

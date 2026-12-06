@@ -73,11 +73,15 @@ class UnitEntry:
     own_x: int
     own_y: int
     order: int
+    # The by_tile rect this entry is registered under; None means no by_tile
+    # membership (moved off-map, or a transient entry built outside any index).
+    bounds: tuple[int, int, int, int] | None = field(default=None, compare=False)
 
     @property
     def rank(self) -> tuple[int, int]:
         """Paint order: player first, then index order, which is a rebuild's
-        order both after a build and after any number of appends."""
+        relative order after a build and after any number of appends,
+        removals and slot-reusing re-adds (TASK-764)."""
         return (self.player_id, self.order)
 
 
@@ -94,15 +98,32 @@ class UnitIndex:
     stale height snapshot.
     """
 
-    entries: list[UnitEntry] = field(default_factory=list)
+    # Indexed by `order`; None is a removed unit's tombstone (TASK-764), so
+    # iterate through live(), never this list directly.
+    entries: list[UnitEntry | None] = field(default_factory=list)
     # Every tile in each unit's footprint, not just its own tile.
     by_tile: dict[tuple[int, int], list[int]] = field(default_factory=dict)
     # (player_id, reference_id) -> entry. THE stable address of a unit: a
     # list index or object identity would not survive phase 3.5's add/remove.
     by_key: dict[tuple[int, int], UnitEntry] = field(default_factory=dict)
+    # A removed key's old `order`, which a re-add (an undone Delete) may reuse.
+    freed: dict[tuple[int, int], int] = field(default_factory=dict)
+    tombstones: int = 0
 
     def entry_for_key(self, key: tuple[int, int]) -> UnitEntry | None:
         return self.by_key.get(key)
+
+    def live(self):
+        """Every indexed entry in `order`, skipping tombstones."""
+        return (entry for entry in self.entries if entry is not None)
+
+    def live_count(self) -> int:
+        return len(self.by_key)
+
+    def needs_compaction(self, extra: int = 0) -> bool:
+        """Whether a patching caller should rebuild instead, `extra` more
+        tombstones counted: only a rebuild clears them."""
+        return self.tombstones + extra > max(1024, len(self.entries) // 4)
 
 
 def unit_key(player_id: int, unit) -> tuple[int, int]:
@@ -122,11 +143,13 @@ def build_index(scenario, unit_filter: UnitFilter = UnitFilter()) -> UnitIndex:
     selectable, and the two cannot disagree.
 
     Off-map units (render_units.unit_tile_bounds() returns None) are dropped,
-    exactly as _flat_unit_draws() already drops them. `order` is therefore a
-    dense index over the SURVIVING units, not a position in
-    unit_manager.units. That is fine because rank only ever compares it
-    relatively, and dropping a prefix-consistent subset preserves relative
-    order -- but it does mean order is not a stable unit address. by_key is.
+    exactly as _flat_unit_draws() already drops them. `order` is therefore an
+    index over the SURVIVING units, not a position in unit_manager.units.
+    That is fine because rank only ever compares it relatively, and dropping
+    a prefix-consistent subset preserves relative order -- but it does mean
+    order is not a stable unit address. by_key is. A fresh build is dense;
+    patch_index_for_remove() leaves holes (tombstones) and appends leave
+    orders out of player order, so no caller may rely on density.
     """
     mm = scenario.map_manager
     tile_w, tile_h = mm.map_width, mm.map_height
@@ -143,22 +166,29 @@ def build_index(scenario, unit_filter: UnitFilter = UnitFilter()) -> UnitIndex:
     return index
 
 
-def _append_entry(index: UnitIndex, player_id: int, unit, bounds: tuple[int, int, int, int]) -> UnitEntry:
+def _append_entry(
+    index: UnitIndex, player_id: int, unit, bounds: tuple[int, int, int, int], order: int | None = None
+) -> UnitEntry:
     """The shared tail of build_index()'s per-unit loop and
-    patch_index_for_add() (Batch D's D4) -- appends one new entry at
-    `order = len(index.entries)` and registers it in by_key/by_tile, so a
-    single Place gets the same footprint and key a full rebuild would give
-    that unit. Not the same `order`, but the same relative `rank`: the
-    owner's block sorts first (see build_index())."""
+    patch_index_for_add() (Batch D's D4): adds one new entry at
+    `order = len(index.entries)` (or into the tombstone at `order`) and
+    registers it in by_key/by_tile, so a single Place gets the same
+    footprint and key a full rebuild would give that unit. Not the same
+    `order`, but the same relative `rank`: the owner's block sorts first
+    (see build_index())."""
     tile_x0, tile_x1, tile_y0, tile_y1 = bounds
     entry = UnitEntry(
         player_id=player_id,
         unit=unit,
         own_x=int(unit.x),
         own_y=int(unit.y),
-        order=len(index.entries),
+        order=len(index.entries) if order is None else order,
+        bounds=bounds,
     )
-    index.entries.append(entry)
+    if order is None:
+        index.entries.append(entry)
+    else:
+        index.entries[order] = entry
     index.by_key[unit_key(player_id, unit)] = entry
     for ty in range(tile_y0, tile_y1):
         for tx in range(tile_x0, tile_x1):
@@ -166,27 +196,158 @@ def _append_entry(index: UnitIndex, player_id: int, unit, bounds: tuple[int, int
     return entry
 
 
+def _drop_from_tiles(index: UnitIndex, order: int, bounds: tuple[int, int, int, int]) -> None:
+    x0, x1, y0, y1 = bounds
+    for ty in range(y0, y1):
+        for tx in range(x0, x1):
+            orders = index.by_tile.get((tx, ty))
+            if not orders:
+                continue
+            remaining = [o for o in orders if o != order]
+            if remaining:
+                index.by_tile[(tx, ty)] = remaining
+            else:
+                del index.by_tile[(tx, ty)]
+
+
+# How far a positioned add walks its player's list for an indexed neighbour.
+_NEIGHBOUR_WALK_CAP = 64
+_TOO_FAR = object()
+
+
+def _neighbour_order(index: UnitIndex, player_id: int, units, at: int, step: int):
+    """The `order` of the nearest indexed unit before (step -1) or after (+1)
+    position `at` in its player's list, None when the list ends first, or
+    _TOO_FAR past the walk cap, or when a duplicated reference_id makes the
+    neighbour's key name another unit."""
+    for distance in range(1, _NEIGHBOUR_WALK_CAP + 1):
+        position = at + step * distance
+        if not 0 <= position < len(units):
+            return None
+        entry = index.by_key.get(unit_key(player_id, units[position]))
+        if entry is not None:
+            return entry.order if entry.unit is units[position] else _TOO_FAR
+    return _TOO_FAR
+
+
 def patch_index_for_add(
-    scenario, index: UnitIndex, player_id: int, unit, unit_filter: UnitFilter = UnitFilter()
-) -> None:
-    """Append-only UnitIndex update for a single Place (Batch D's D4): one
-    new entry at the end, so every existing entry's `order` -- a dense index
-    over build order, not a stable address, see build_index()'s own
-    docstring -- stays valid, and the new entry's `rank` sorts after its own
-    player's units and before every later player's. A no-op if the filter
-    hides the new unit or it landed off-map, matching build_index()'s own two
-    drop conditions."""
+    scenario, index: UnitIndex, player_id: int, unit, unit_filter: UnitFilter = UnitFilter(), at: int | None = None
+) -> bool:
+    """UnitIndex update for one added unit. With `at` None (a Place, Batch
+    D's D4) it appends: every existing entry's `order` stays valid, and the
+    new entry's `rank` sorts after its own player's units and before every
+    later player's, which is right for a unit at its list's tail.
+
+    `at` is the unit's position in its player's list, for an add that may
+    land mid-list (an undone Delete, TASK-764). The entry takes its own key's
+    tombstone when that slot still ranks between its nearest indexed
+    neighbours, else appends when no indexed unit follows it (a Cut then
+    same-document Paste, which reuses the key at the tail). Otherwise only a
+    rebuild can rank it: False, the caller's cue to rebuild. Also False when
+    `at` does not hold `unit` or the key is already indexed.
+
+    True, a no-op, if the filter hides the new unit or it landed off-map,
+    matching build_index()'s own two drop conditions."""
     if not unit_filter.matches(player_id, unit):
-        return
+        return True
     mm = scenario.map_manager
     bounds = render_units.unit_tile_bounds(unit, mm.map_width, mm.map_height)
     if bounds is None:
-        return
-    _append_entry(index, player_id, unit, bounds)
+        return True
+    key = unit_key(player_id, unit)
+    if at is None:
+        index.freed.pop(key, None)
+        _append_entry(index, player_id, unit, bounds)
+        return True
+    units = scenario.unit_manager.units[player_id]
+    if not 0 <= at < len(units) or units[at] is not unit or key in index.by_key:
+        return False
+    low = _neighbour_order(index, player_id, units, at, -1)
+    high = _neighbour_order(index, player_id, units, at, 1)
+    if low is _TOO_FAR or high is _TOO_FAR:
+        return False
+    slot = index.freed.pop(key, None)
+    if (
+        slot is not None
+        and index.entries[slot] is None
+        and (low is None or low < slot)
+        and (high is None or slot < high)
+    ):
+        index.tombstones -= 1
+        _append_entry(index, player_id, unit, bounds, order=slot)
+        return True
+    if high is None:
+        _append_entry(index, player_id, unit, bounds)
+        return True
+    return False
+
+
+def patch_index_for_remove(index: UnitIndex, player_id: int, unit) -> bool:
+    """UnitIndex update for one removed unit (TASK-764): drops its key and
+    by_tile membership and leaves a tombstone at its `order`, so every other
+    entry's `order`, and with it every relative `rank`, is untouched. The
+    slot is remembered in `freed` for a later re-add. A no-op for a unit
+    with no entry (filtered, or never indexed). False, untouched, when the
+    key's entry is another unit (a reference_id placed twice): only a
+    rebuild indexes duplicates as build_index() does."""
+    key = unit_key(player_id, unit)
+    entry = index.by_key.get(key)
+    if entry is None:
+        return True
+    if entry.unit is not unit:
+        return False
+    del index.by_key[key]
+    if entry.bounds is not None:
+        _drop_from_tiles(index, entry.order, entry.bounds)
+    index.entries[entry.order] = None
+    index.tombstones += 1
+    index.freed[key] = entry.order
+    return True
+
+
+def patch_index_for_splices(scenario, index: UnitIndex, splices, unit_filter: UnitFilter = UnitFilter()) -> bool:
+    """UnitIndex update for an undo or redo's render_cache_splice.UnitSplice
+    list (TASK-764), in list order: each unit is moved, removed or (re-)added
+    by whether a rebuild would index it now (its new own tile, the filter,
+    on-map bounds), so a field edit that flips filter membership is covered
+    too. An add takes `splice.index` as its list position. False, after a
+    partial patch, when a rebuild is needed instead: an add only a rebuild
+    can rank, a key held by another unit, or too many tombstones."""
+    if index.needs_compaction(extra=len(splices)):
+        return False
+    mm = scenario.map_manager
+    for splice in splices:
+        unit = splice.unit
+        old_player = splice.player_id if splice.old_player_id is None else splice.old_player_id
+        old_key, new_key = unit_key(old_player, unit), unit_key(splice.player_id, unit)
+        wanted = (
+            splice.new_own_tile is not None
+            and unit_filter.matches(splice.player_id, unit)
+            and render_units.unit_tile_bounds(unit, mm.map_width, mm.map_height) is not None
+        )
+        held = index.by_key.get(old_key)
+        if held is not None and held.unit is not unit:
+            return False  # a reference_id placed twice
+        indexed = held is not None
+        if indexed and (old_key != new_key or not wanted):
+            patch_index_for_remove(index, old_player, unit)
+            indexed = False
+        if not wanted:
+            continue
+        if indexed:
+            patch_index_for_move(scenario, index, splice.player_id, unit)
+        elif new_key not in index.by_key and not patch_index_for_add(
+            scenario, index, splice.player_id, unit, unit_filter, at=splice.index
+        ):
+            return False
+    return True
+
+
+_STORED_BOUNDS = object()
 
 
 def patch_index_for_move(
-    scenario, index: UnitIndex, player_id: int, unit, old_bounds: tuple[int, int, int, int] | None
+    scenario, index: UnitIndex, player_id: int, unit, old_bounds=_STORED_BOUNDS
 ) -> None:
     """Move-only UnitIndex update (Batch D's D4): a move never adds, removes
     or reorders entries, so `order` -- and every OTHER entry's `by_tile`
@@ -211,7 +372,9 @@ def patch_index_for_move(
 
     `old_bounds` None is an entry this function itself left off-map (the
     new-bounds branch below keeps it without by_tile membership), so there is
-    nothing to remove (TASK-468).
+    nothing to remove (TASK-468). Omitted, it is the entry's stored rect
+    (UnitEntry.bounds, TASK-764), which a caller without the old state
+    (undo/redo) relies on.
 
     A no-op if `unit` has no entry (filtered out, or never in the index to
     begin with) -- the caller's job to fall back to a full rebuild for those
@@ -219,25 +382,16 @@ def patch_index_for_move(
     entry = index.by_key.get(unit_key(player_id, unit))
     if entry is None:
         return
+    if old_bounds is _STORED_BOUNDS:
+        old_bounds = entry.bounds
     if old_bounds is not None:
-        old_x0, old_x1, old_y0, old_y1 = old_bounds
-        for ty in range(old_y0, old_y1):
-            for tx in range(old_x0, old_x1):
-                orders = index.by_tile.get((tx, ty))
-                if not orders:
-                    continue
-                remaining = [o for o in orders if o != entry.order]
-                if remaining:
-                    index.by_tile[(tx, ty)] = remaining
-                else:
-                    del index.by_tile[(tx, ty)]
-
-    new_entry = replace(entry, own_x=int(unit.x), own_y=int(unit.y))
-    index.entries[entry.order] = new_entry
-    index.by_key[unit_key(player_id, unit)] = new_entry
+        _drop_from_tiles(index, entry.order, old_bounds)
 
     mm = scenario.map_manager
     new_bounds = render_units.unit_tile_bounds(unit, mm.map_width, mm.map_height)
+    new_entry = replace(entry, own_x=int(unit.x), own_y=int(unit.y), bounds=new_bounds)
+    index.entries[entry.order] = new_entry
+    index.by_key[unit_key(player_id, unit)] = new_entry
     if new_bounds is None:
         return
     new_x0, new_x1, new_y0, new_y1 = new_bounds
@@ -923,7 +1077,7 @@ def footprint_entries(index: UnitIndex, scope: str) -> list[UnitEntry]:
     "Multi-tile" reuses terrain_palette.tile_span, the same span lookup every render
     path asks, rather than inventing a fourth is-this-a-building rule;
     "buildings" is BUILDING_TILE_SPANS membership, which render_units._unit_color
-    already treats as that test. Iterates index.entries, so the overlay
+    already treats as that test. Iterates index.live(), so the overlay
     inherits the unit filter for free and can never disagree with what is
     drawn.
 
@@ -936,16 +1090,16 @@ def footprint_entries(index: UnitIndex, scope: str) -> list[UnitEntry]:
     if scope not in FOOTPRINT_SCOPES:
         raise ValueError(f"footprint scope must be one of {list(FOOTPRINT_SCOPES)}, got {scope!r}")
     if scope == FOOTPRINT_SCOPE_ALL:
-        return list(index.entries)
+        return list(index.live())
     if scope == FOOTPRINT_SCOPE_BUILDINGS:
-        return [e for e in index.entries if e.unit.unit_const in BUILDING_TILE_SPANS]
+        return [e for e in index.live() if e.unit.unit_const in BUILDING_TILE_SPANS]
     if scope == FOOTPRINT_SCOPE_UNITS:
         excluded = unit_kind.building_consts() | unit_kind.wall_consts()
-        return [e for e in index.entries if e.unit.unit_const not in excluded]
+        return [e for e in index.live() if e.unit.unit_const not in excluded]
     # Memoized per call, not across calls: tile_span() reads its tables live (a data mod, a test's setitem).
     multi: dict[int, bool] = {}
     kept = []
-    for e in index.entries:
+    for e in index.live():
         const = e.unit.unit_const
         is_multi = multi.get(const)
         if is_multi is None:
@@ -1270,14 +1424,14 @@ def units_in_screen_rect(
     ty1 = min(tile_h, int(np.floor((s_right + d_bottom) / 2)) + 2)
     if tx0 >= tx1 or ty0 >= ty1:
         return []
-    if (tx1 - tx0) * (ty1 - ty0) < len(index.entries):
+    if (tx1 - tx0) * (ty1 - ty0) < index.live_count():
         orders: set[int] = set()
         for ty in range(ty0, ty1):
             for tx in range(tx0, tx1):
                 orders.update(index.by_tile.get((tx, ty), ()))
         candidates = [index.entries[order] for order in sorted(orders)]
     else:
-        candidates = index.entries
+        candidates = index.live()
 
     result: list[UnitEntry] = []
     for entry in candidates:

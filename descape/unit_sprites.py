@@ -28,7 +28,8 @@ actually stored; `mirroring_mode` does NOT halve it, despite the usual AoE2
 convention (measured over 400 graphics: total_frames - angle_count*frame_count
 is 0 or 1, never half, and a graphic's stored frames are pixel-distinct rather
 than mirrored duplicates). Animated graphics carry one extra frame at the END,
-so no index offset is needed.
+so no index offset is needed. That is the .sld games; .slp art does mirror,
+and sprite_art has its facing map, zero point and palette-row player colour.
 
 ## How player colour is applied
 
@@ -83,6 +84,7 @@ from descape import (
     particle_art,
     perf_trace,
     smx_decoder,
+    sprite_art,
     terrain_palette,
     unit_kind,
     unit_rotation,
@@ -162,7 +164,8 @@ MAX_SPRITE_REACH_DOWN = 316   # margin; measured 212 with unit art, b_afri_wonde
 # have mirrored them instead), and +45 was tried first on the reasoning that a
 # radians field usually follows the maths convention. That put units 90
 # degrees out, exactly twice the offset, the signature of a sign error.
-ANGLE_ZERO_OFFSET_DEG = -45.0
+# The DE games' value; another game's is sprite_art.angle_zero_offset(), which every draw reads.
+ANGLE_ZERO_OFFSET_DEG = sprite_art.DE_ANGLE_ZERO_OFFSET_DEG
 ANGLE_DIRECTION = 1
 
 # Flat's non-isometric counterpart, and it is a DERIVED zero rather than the
@@ -195,6 +198,11 @@ ANGLE_DIRECTION = 1
 # the diagonals (measured 28.01 against 45 at rotation pi/4).
 # tools/verify_flat_facing.py re-measures all of the above against an install.
 FLAT_ANGLE_ZERO_OFFSET_DEG = 0.0
+
+
+def flat_angle_zero_offset() -> float:
+    """Top-down Flat's zero point under the active game: its iso one plus the iso-to-Flat turn derived above."""
+    return sprite_art.angle_zero_offset() + (FLAT_ANGLE_ZERO_OFFSET_DEG - ANGLE_ZERO_OFFSET_DEG)
 
 # Walls and gates (GH #151), which the offset above never reaches: a wall's
 # `rotation` is a shape index and a gate's orientation is its const. Top-down
@@ -243,21 +251,9 @@ def flat_art(unit_const: int, rotation: float) -> tuple[int, float]:
 # Draw-only, like flat_art().
 FLAT_DEPROJECT_CLIFF_FRAMES = frozenset({7, 8, 10, 11})
 
-# resources/_common/palettes/spritecolors.json's TeamColors block, as RGB.
-# Index is the scenario's own player id: 0 is GAIA, 1..8 the real players.
-# GAIA's (255, 255, 255) multiplies to identity, so a GAIA unit needs no
-# special case anywhere.
-TEAM_COLORS = (
-    (255, 255, 255),  # GAIA
-    (0, 0, 255),
-    (255, 0, 0),
-    (0, 169, 27),
-    (214, 214, 27),
-    (123, 239, 240),
-    (138, 19, 247),
-    (102, 102, 102),
-    (255, 146, 5),
-)
+# The DE games' team colours, GAIA first. Every game's tuple has these nine slots;
+# a draw reads the active game's, sprite_art.team_colors().
+TEAM_COLORS = sprite_art.DE_TEAM_COLORS
 
 # Sized by tools/bench_unit_sprites.py (P3-g4), not guessed. Matters because
 # sld_decoder holds no cache of its own and a delta chain can be 313 links
@@ -680,7 +676,7 @@ def smooth_shrink() -> bool:
 # The AoE2 male villager's x2 file, which stands for the whole x2 set.
 X2_PROBE_FILE = "u_vil_male_villager_idleA_x2.sld"
 # The Game.art formats this module has a walker for; any other game's units draw as marks.
-WALKED_ART = frozenset({"sld"})
+WALKED_ART = frozenset(sprite_art.FORMATS)
 
 
 @lru_cache(maxsize=1)
@@ -700,13 +696,22 @@ def own_x2_art_installed(game: games.Game | None = None) -> bool:
     root_subpath. For the viewer's messages only, like x2_art_installed()."""
     game = game or game_dataset.game()
     install = game_dataset.install_root(game)
-    return install is not None and game.root_subpath is not None and _ships_x2_art(game.root(install))
+    return install is not None and game.root_subpath is not None and _ships_art(game.root(install), "*_x2.sld")
 
 
-@lru_cache(maxsize=4)
-def _ships_x2_art(root: Path) -> bool:
+def own_art_installed(game: games.Game | None = None) -> bool:
+    """Whether `game`'s own root (default the active game's) holds any art file of its format, True without a
+    root_subpath: RoR's modes/Pompeii exists without its DLC, holding only dat JSONs. For the viewer's messages only."""
+    game = game or game_dataset.game()
+    install = game_dataset.install_root(game)
+    suffix = sprite_art.FORMATS.get(game.art, sprite_art.FORMATS["sld"]).suffix
+    return game.root_subpath is None or (install is not None and _ships_art(game.root(install), f"*{suffix}"))
+
+
+@lru_cache(maxsize=8)
+def _ships_art(root: Path, pattern: str) -> bool:
     directory = root / GRAPHICS_SUBPATH
-    return directory.is_dir() and next(directory.glob("*_x2.sld"), None) is not None
+    return directory.is_dir() and next(directory.glob(pattern), None) is not None
 
 
 def hi_res_generation() -> int:
@@ -751,9 +756,10 @@ def clear_caches(changed: frozenset[str] | None = None) -> None:
     _x2_bytes_cache.clear()
     _x2_mismatch_logged.clear()
     x2_art_installed.cache_clear()
-    _ships_x2_art.cache_clear()
+    _ships_art.cache_clear()
     sld_frame_count.cache_clear()
     particle_art.clear_caches()
+    sprite_art.clear_caches()
     # The revealer marker reads the game's own icon from the install.
     marker_for.cache_clear()
     rect_marker_for.cache_clear()
@@ -781,7 +787,7 @@ def _drop_install_lacking_draws() -> None:
 
     def names_lacking(key) -> bool:
         if isinstance(key, str):
-            return key not in _KEY_MARKERS and f"{key}.sld".casefold() not in names
+            return key not in _KEY_MARKERS and f"{key}{sprite_art.fmt().suffix}".casefold() not in names
         return isinstance(key, tuple) and any(names_lacking(part) for part in key)
 
     for cache in caches:
@@ -854,21 +860,23 @@ def building_art() -> BuildingArt:
     )
 
 
-# Town centres, the one composite family whose art is per civ and age (GH #48
-# Slice 2); tools/gen_unit_graphic_map.py's _TOWN_CENTRE_SCOPE.
+# Town centres, the one DE-art composite family whose art is per civ and age
+# (GH #48 Slice 2); tools/gen_unit_graphic_map.py's _TOWN_CENTRE_SCOPE.
 _TOWN_CENTRE_CONSTS: frozenset[int] = frozenset({71, 109, 141, 142, 2275, 2276, 2277})
 
 
 def _art_excluded(unit_const: int) -> bool:
-    """GH #48: consts that keep today's art whatever their owner: composites
-    other than town centres, walls and gates, i.e. the architecture-neutral
-    pastures. Walls and gates vary by art only; their const-keyed logic (wall
+    """GH #48: consts that keep today's art whatever their owner: DE-art
+    composites other than town centres, walls and gates, i.e. the
+    architecture-neutral pastures. Walls and gates vary by art only; their const-keyed logic (wall
     connectivity, gate siblings) is civ-invariant, which the generator asserts.
     The sailing ships (GH #20) carry pieces too and land here harmlessly: they
-    are not buildings, so neither building_art table has an entry for them."""
+    are not buildings, so neither building_art table has an entry for them.
+    A `delta_pieces` composite is one graphic's own draw list (classic .slp
+    art), which each civ's art carries its own of: never excluded."""
     entry = graphic_map().get(unit_const)
     return (
-        entry is not None and "pieces" in entry
+        entry is not None and "pieces" in entry and not entry.get("delta_pieces")
         and unit_const not in _TOWN_CENTRE_CONSTS and unit_const not in wall_connector_consts()
     )
 
@@ -923,14 +931,15 @@ def _body_offset(entry: dict) -> tuple[int, int]:
 
 def _art_scale(entry: dict) -> float:
     """An entry's own art scale against x1 art, 1.0 unless it says otherwise:
-    a particle effect's Scale (GH #20; the butterflies' 0.5). Multiplied into
+    a particle effect's Scale (GH #20; the butterflies' 0.5), or a game's
+    tile width against DE's (Age of Empires' 1.5). Multiplied into
     sprite_scale() wherever an entry's native frame or offset is scaled, so
-    the frame is resampled once. Flat's icon_for() contain-fits and needs none."""
+    the frame is resampled once. Flat's contain-fit needs none, its de-projection does."""
     return float(entry.get("art_scale", 1.0))
 
 
 def angle_index(
-    rotation: float, angle_count: int, offset_deg: float = ANGLE_ZERO_OFFSET_DEG
+    rotation: float, angle_count: int, offset_deg: float | None = None
 ) -> int:
     """Which stored angle a rotation (radians) selects.
 
@@ -940,16 +949,17 @@ def angle_index(
     entirely (7.0 appears 574 times). So this rounds and wraps rather than
     looking anything up.
 
-    `offset_deg` defaults to the isometric zero point, so every caller that
-    predates it is byte-identical. Flat's non-isometric render passes
-    FLAT_ANGLE_ZERO_OFFSET_DEG instead, and icon_for() is its only entry point.
+    `offset_deg` defaults (None) to the active game's isometric zero point,
+    sprite_art.angle_zero_offset(). Flat's non-isometric render passes
+    flat_angle_zero_offset() instead, and icon_for() is its only entry point.
 
     **The two offsets agree for any angle_count that is not a multiple of 8,
     and that agreement is a coincidence of their values, not an invariant.**
-    The whole-step guard below skips a fractional iso offset, and Flat's offset
-    is genuinely zero, so both resolve the same index there for different
-    reasons. Re-measure FLAT_ANGLE_ZERO_OFFSET_DEG to something non-zero and
-    the two diverge on exactly those angle_counts.
+    The whole-step guard below skips a fractional iso offset, and DE's Flat
+    offset is genuinely zero, so both resolve the same index there for
+    different reasons. Under a game whose Flat offset is not zero they diverge
+    on exactly those angle_counts: .slp art's -90 is a whole step of 4 where
+    its iso -135 is not (const 262 alone, not measured against that game).
 
     GAIA is the caller's problem, not this function's: a GAIA variant const's
     `rotation` is a graphic-variant index, not an angle (see AGENTS.md's hard
@@ -958,6 +968,8 @@ def angle_index(
     """
     if angle_count <= 1:
         return 0
+    if offset_deg is None:
+        offset_deg = sprite_art.angle_zero_offset()
     steps = rotation / (2 * math.pi) * angle_count
     # The offset is converted into THIS graphic's own step size. See
     # ANGLE_ZERO_OFFSET_DEG's comment for why a fixed index offset cannot do
@@ -1006,12 +1018,14 @@ def _whole_offset_steps(angle_count: int, offset_deg: float) -> float:
 
 
 def rotation_for_angle_index(
-    index: int, angle_count: int, offset_deg: float = ANGLE_ZERO_OFFSET_DEG
+    index: int, angle_count: int, offset_deg: float | None = None
 ) -> float:
     """The stored radians, in [0, 2*pi), that angle_index() reads as stored angle
     `index`: its inverse, with the same whole-step guard on the offset."""
     if angle_count <= 1:
         return 0.0
+    if offset_deg is None:
+        offset_deg = sprite_art.angle_zero_offset()
     steps = ANGLE_DIRECTION * ((index % angle_count) - _whole_offset_steps(angle_count, offset_deg))
     return (steps * 2 * math.pi / angle_count) % (2 * math.pi)
 
@@ -1108,16 +1122,23 @@ _HD_ROTATION_VARIANT_CONSTS: frozenset[int] = frozenset({72, 117, 119, 155, 208,
 _HD_CLIFF_VARIANT_CONSTS: frozenset[int] = frozenset(range(264, 274))
 
 
+# Age of Empires (TASK-515): no wall family, its walls (72, 117, 155) store one of 3 shapes and draw as stored
+# (docs/WRITE_RULES.md). Its class-34 cliffs, one family of ten, from descape/aoe1/'s tables 2026-12-02.
+_AOE1_ROTATION_VARIANT_CONSTS: frozenset[int] = frozenset()
+_AOE1_CLIFF_VARIANT_CONSTS: frozenset[int] = frozenset(range(264, 274))
 _ROTATION_VARIANT_BY_GAME = games.PerGame(
     "unit_sprites: wall consts whose rotation selects a shape",
     {
-        "aoe2": _ROTATION_VARIANT_CONSTS, "ror": _ROR_ROTATION_VARIANT_CONSTS,
+        "aoe2": _ROTATION_VARIANT_CONSTS, "ror": _ROR_ROTATION_VARIANT_CONSTS, "aoe1": _AOE1_ROTATION_VARIANT_CONSTS,
         "aoc": _AOC_ROTATION_VARIANT_CONSTS, "hd": _HD_ROTATION_VARIANT_CONSTS,
     },
 )
 _CLIFF_VARIANT_BY_GAME = games.PerGame(
     "unit_sprites: cliff consts (.dat class 34)",
-    {"aoe2": _CLIFF_VARIANT_CONSTS, "ror": _ROR_CLIFF_VARIANT_CONSTS, "aoc": _AOC_CLIFF_VARIANT_CONSTS, "hd": _HD_CLIFF_VARIANT_CONSTS},
+    {
+        "aoe2": _CLIFF_VARIANT_CONSTS, "ror": _ROR_CLIFF_VARIANT_CONSTS, "aoe1": _AOE1_CLIFF_VARIANT_CONSTS,
+        "aoc": _AOC_CLIFF_VARIANT_CONSTS, "hd": _HD_CLIFF_VARIANT_CONSTS,
+    },
 )
 
 
@@ -1157,7 +1178,8 @@ def rotation_facing_viewer(unit_const: int) -> float | None:
     if not unit_rotation.rotation_is_angle(unit_const):
         return None
     count = unit_rotation.angle_count_for(unit_const)
-    down_left = 3 * count / 8
+    # 3n/8 in DE's frame order, moved by the active game's own zero point (S-first .slp art: n/8).
+    down_left = (3 * count / 8 + (sprite_art.angle_zero_offset() - ANGLE_ZERO_OFFSET_DEG) / 360 * count) % count
     if down_left == int(down_left):
         for step in range(count):
             rotation = step * 2 * math.pi / count
@@ -1522,11 +1544,11 @@ def _graphics_dir() -> Path | None:
 
 
 def _sld_path(directory: Path, file_name: str) -> Path:
-    """The .sld for a stem: the first copy along the active game's root chain
+    """The art file (sprite_art.fmt()'s suffix) for a stem: the first copy along the active game's root chain
     (Return of Rome's root, then the install's, GH #67), else the bottom
     root's path; `directory`'s without an install. No stat for a game whose
     chain is the install alone."""
-    name = f"{file_name}.sld"
+    name = f"{file_name}{sprite_art.fmt().suffix}"
     install = asset_source.get_install_path()
     if install is None:
         return directory / name
@@ -1561,11 +1583,11 @@ def sld_frame_count(file_name: str) -> int | None:
 
 @lru_cache(maxsize=1)
 def _install_sld_names(directory: Path) -> frozenset[str] | None:
-    """Every .sld name in the install's graphics folder, casefolded, from one
-    listing; None when it will not list. Cleared by clear_caches()."""
+    """Every art file name in the install's graphics folder, casefolded, from
+    one listing; None when it will not list. Cleared by clear_caches()."""
     try:
         with os.scandir(directory) as entries:
-            return frozenset(entry.name.casefold() for entry in entries if entry.name[-4:].casefold() == ".sld")
+            return frozenset(e.name.casefold() for e in entries if e.name[-4:].casefold() == sprite_art.fmt().suffix)
     except OSError as exc:
         debug_log.log(f"sprite: cannot list {directory} ({exc!r})")
         return None
@@ -1578,7 +1600,7 @@ def _install_lacks(directory: Path, file_name: str) -> bool:
     if game_dataset.game().root_subpath is not None:
         return False
     names = _install_sld_names(directory)
-    return names is not None and f"{file_name}.sld".casefold() not in names
+    return names is not None and f"{file_name}{sprite_art.fmt().suffix}".casefold() not in names
 
 
 def _sld_index(file_name: str):
@@ -1607,7 +1629,9 @@ def _sld_index(file_name: str):
         # A data mod's own stem (GH #272): a failed open costs ~4 ms on WSL's /mnt/c, the listing one scan.
         _sld_index_cache.put(file_name, _MISS)
         return None
-    sld = load_sld(_sld_path(directory, file_name))
+    art = sprite_art.fmt()
+    # .sld through this module's own name, which the walk-counting tests patch.
+    sld = (load_sld if art.suffix == ".sld" else art.load)(_sld_path(directory, file_name))
     if sld is not None:
         _sld_bytes_cache.put(file_name, sld.release_data())
     _sld_index_cache.put(file_name, _MISS if sld is None else sld)
@@ -1843,6 +1867,11 @@ def _native_frame(file_name: str, frame_index: int):
         value = None if frame is None else _cropped_to_ink(*frame)
         _native_cache.put(key, _MISS if value is None else value)
         return value
+    if frame_index & sprite_art.FLIP:
+        # A mirrored facing (sprite_art.mirrored_frame()): the stored frame's own cached crop, flipped.
+        value = sprite_art.flipped(_native_frame(file_name, frame_index ^ sprite_art.FLIP))
+        _native_cache.put(key, _MISS if value is None else value)
+        return value
     sld = _sld_index(file_name)
     count = drawn_frame_count(file_name)
     # The .dat's angle_count * frame_count overruns the real frame count on a
@@ -1891,12 +1920,7 @@ def _decoded_install_frame(sld, directory: Path, file_name: str, frame_index: in
     key, and _install_frame() is reached only for a mod-blank frame, which
     _native_frame() holds as a miss, so no frame's bytes are held twice."""
     try:
-        frame = sld.decode_frame(
-            frame_index,
-            _sld_bytes(directory, file_name),
-            kinds=(LayerKind.MAIN, LayerKind.PLAYERCOLOR),
-            window_to_main=True,
-        )
+        frame = sprite_art.decode(sld, frame_index, _sld_bytes(directory, file_name))
     except (SLDError, OSError) as exc:
         debug_log.log(f"sprite: {file_name} frame {frame_index} failed to decode: {exc}", level=debug_log.WARNING)
         return None
@@ -2196,7 +2220,7 @@ def _active_mod_reach() -> tuple[int, int, int, int]:
     key = _reach_key()
     if _mod_reach is not None and _mod_reach[0] == key:
         return _mod_reach[1]
-    if not mod_graphics.enabled():
+    if not mod_graphics.live():
         _mod_reach = (key, (0, 0, 0, 0))
         return _mod_reach[1]
     if _background_reach and _reach_failed != key:
@@ -2219,15 +2243,10 @@ def reach_pending() -> bool:
 
 def sprite_reach() -> tuple[int, int, int, int]:
     """(left, right, up, down) native px a sprite can reach from its anchor:
-    MAX_SPRITE_REACH_* (read at call time, so a test can patch them), widened
-    by the active mods' art."""
-    mods = _active_mod_reach()
-    return (
-        max(MAX_SPRITE_REACH_LEFT, mods[0]),
-        max(MAX_SPRITE_REACH_RIGHT, mods[1]),
-        max(MAX_SPRITE_REACH_UP, mods[2]),
-        max(MAX_SPRITE_REACH_DOWN, mods[3]),
-    )
+    MAX_SPRITE_REACH_* (read at call time, so a test can patch them) or the
+    active game's own (sprite_art.reach()), widened by the active mods' art."""
+    stock = sprite_art.reach() or (MAX_SPRITE_REACH_LEFT, MAX_SPRITE_REACH_RIGHT, MAX_SPRITE_REACH_UP, MAX_SPRITE_REACH_DOWN)
+    return tuple(max(pair) for pair in zip(stock, _active_mod_reach(), strict=True))
 
 
 def _cropped_to_ink(main: np.ndarray, playercolor: np.ndarray | None, hx: int, hy: int):
@@ -2262,9 +2281,9 @@ def _cropped_to_ink(main: np.ndarray, playercolor: np.ndarray | None, hx: int, h
 
 
 def _team_tint(slot: int) -> tuple[tuple[int, int, int], np.ndarray | None]:
-    """_tinted()'s (team, row) for a TEAM_COLORS slot."""
-    rows = mod_graphics.player_rows()
-    return TEAM_COLORS[slot], None if rows is None else rows[slot]
+    """_tinted()'s (team, row) for a TEAM_COLORS slot, under the active game."""
+    rows = sprite_art.player_rows()
+    return sprite_art.team_colors()[slot], None if rows is None else rows[slot]
 
 
 _NO_ROW = np.zeros((0, 3), dtype=np.uint8)
@@ -2401,7 +2420,7 @@ def seeded_variant(seed: int, piece_index: int, variant_count: int) -> int:
 
 def _frame_for(
     unit_const: int, entry: dict, rotation: float,
-    angle_offset_deg: float = ANGLE_ZERO_OFFSET_DEG,
+    angle_offset_deg: float | None = None,
     seed: int | None = None, piece_index: int = 0,
 ) -> int:
     """Which stored frame index `entry`'s graphic resolves to at `rotation`:
@@ -2412,8 +2431,8 @@ def _frame_for(
     (P3-g7) rather than left inline so a future connectivity-derived wall
     frame has exactly one place to change instead of two that can drift.
 
-    `angle_offset_deg` is the projection's own facing zero point, defaulting to
-    the isometric one. The VARIANT branch ignores it entirely, by construction:
+    `angle_offset_deg` is the projection's own facing zero point, defaulting
+    (None) to the active game's isometric one. The VARIANT branch ignores it entirely, by construction:
     a variant index is a shape, not a facing, so there is no camera angle to
     correct and `rotation` reaches variant_index() unmodified whatever the
     caller passes. That is why the offset is a parameter here rather than a
@@ -2431,31 +2450,35 @@ def _frame_for(
     An entry's optional `frame_offset` (a fish body whose frame 0 is empty,
     GH #178) is added to whichever frame run the dispatch picked.
 
+    Under a mirrored art format a facing the file does not store comes back
+    as its stored frame with sprite_art.FLIP set, which _native_frame() draws.
+
     The arithmetic is _dispatch(), which sprite_prefetch's workers share."""
     file_name = str(entry["file_name"])
     return _dispatch(
         entry, rotation, angle_offset_deg, seed, piece_index, rotation_is_variant(unit_const),
-        lambda: drawn_frame_count(file_name),
+        lambda: drawn_frame_count(file_name), sprite_art.fmt().mirrored,
     )
 
 
 def _dispatch(
-    entry: dict, rotation: float, angle_offset_deg: float, seed: int | None, piece_index: int,
-    is_variant: bool, frame_count_of: Callable[[], int | None],
+    entry: dict, rotation: float, angle_offset_deg: float | None, seed: int | None, piece_index: int,
+    is_variant: bool, frame_count_of: Callable[[], int | None], mirrored: bool = False,
 ) -> int:
     """_frame_for()'s frame index from resolved inputs, pure: `is_variant` is
     rotation_is_variant() of the piece's own const, and `frame_count_of()` the
     file's real frame count (None when it won't read), called only on the
-    seeded and variant branches, so an angle const walks nothing. The GUI
-    thread passes drawn_frame_count(); a prefetch worker its own walk's count."""
+    seeded and variant branches, so an angle const walks nothing unless the
+    art format is `mirrored` (sprite_art.mirrored_frame()). The GUI thread
+    passes drawn_frame_count(); a prefetch worker its own walk's count."""
     return _dispatched_frame(
-        entry, rotation, angle_offset_deg, seed, piece_index, is_variant, frame_count_of
+        entry, rotation, angle_offset_deg, seed, piece_index, is_variant, frame_count_of, mirrored
     ) + int(entry.get("frame_offset", 0))
 
 
 def _dispatched_frame(
-    entry: dict, rotation: float, angle_offset_deg: float, seed: int | None, piece_index: int,
-    is_variant: bool, frame_count_of: Callable[[], int | None],
+    entry: dict, rotation: float, angle_offset_deg: float | None, seed: int | None, piece_index: int,
+    is_variant: bool, frame_count_of: Callable[[], int | None], mirrored: bool,
 ) -> int:
     angle_count = max(1, int(entry["angle_count"]))
     frame_count = max(1, int(entry["frame_count"]))
@@ -2464,7 +2487,10 @@ def _dispatched_frame(
         count = angle_count if real_frames is None else max(1, real_frames // frame_count)
         return seeded_variant(int(seed), piece_index, count) * frame_count
     if not is_variant:
-        return angle_index(rotation, angle_count, angle_offset_deg) * frame_count
+        facing = angle_index(rotation, angle_count, angle_offset_deg)
+        if mirrored:
+            return sprite_art.mirrored_frame(facing, angle_count, frame_count, frame_count_of())
+        return facing * frame_count
     # The file's real frame count, not the .dat's angle_count, bounds a literal
     # stored index -- see variant_index()'s own note on the two cliff families
     # where they disagree. Divided by frame_count to get the real VARIANT slot
@@ -2560,7 +2586,7 @@ def _draw_for_entry(
     the hotspot before scaling. Pieces keep (0, 0): their dx/dy ride on the
     SpritePiece instead.
 
-    An entry's `art_scale` (_art_scale(), a particle effect's own Scale) joins
+    An entry's `art_scale` (_art_scale(): a particle effect's Scale, a game's tile scale) joins
     the same product, for the same one-resample reason as tree_scale.
 
     `blank_mod_fallback` is _drawn_frame()'s: True for a single graphic only."""
@@ -2635,7 +2661,7 @@ def marker_for(category: str, team_index: int, half_w: int, span: tuple[int, int
     footprint `span` (GH #121). The hotspot is the footprint's centre, where the
     coloured mark sat. See editor_markers."""
     main, coverage, hx, hy = editor_markers.marker_layers(category, half_w, span)
-    team = TEAM_COLORS[team_index % len(TEAM_COLORS)]
+    team = sprite_art.team_colors()[team_index % len(TEAM_COLORS)]
     return SpriteDraw(rgba=_tinted(main, coverage, team), hotspot_x=hx, hotspot_y=hy)
 
 
@@ -2660,7 +2686,7 @@ def rect_marker_for(category: str, team_index: int, w: int, h: int, half_w: int)
     """Flat's multi-tile marker: editor_markers.rect_marker_layers() tinted for its
     owner like marker_for(). hotspot 0, as icon_for() returns."""
     main, coverage = editor_markers.rect_marker_layers(category, w, h, half_w)
-    team = TEAM_COLORS[team_index % len(TEAM_COLORS)]
+    team = sprite_art.team_colors()[team_index % len(TEAM_COLORS)]
     return SpriteDraw(rgba=_tinted(main, coverage, team), hotspot_x=0, hotspot_y=0)
 
 
@@ -2776,7 +2802,8 @@ def garrison_flag_pieces_for(
     for flag in entry.get("garrison_flags", ()):
         draw = _draw_for_entry(flag["unit_id"], flag, 0.0, team_index, half_w)
         if draw is not None:
-            result.append(SpritePiece(draw=draw, dx=round(flag["dx"] * scale), dy=round(flag["dy"] * scale)))
+            flag_scale = scale * _art_scale(flag)
+            result.append(SpritePiece(draw=draw, dx=round(flag["dx"] * flag_scale), dy=round(flag["dy"] * flag_scale)))
     return result
 
 
@@ -2855,7 +2882,7 @@ class _NativePiece(NamedTuple):
 
 def _native_piece(
     unit_const: int, entry: dict, rotation: float,
-    angle_offset_deg: float = ANGLE_ZERO_OFFSET_DEG,
+    angle_offset_deg: float | None = None,
     seed: int | None = None, piece_index: int = 0, x2: bool = False, blank_mod_fallback: bool = False,
 ):
     """One piece's untinted (main, playercolor, hotspot_x, hotspot_y) at
@@ -2871,7 +2898,7 @@ def _native_piece(
 
 def _native_pieces_for(
     unit_const: int, entry: dict, rotation: float,
-    angle_offset_deg: float = ANGLE_ZERO_OFFSET_DEG,
+    angle_offset_deg: float | None = None,
     seed: int | None = None, x2: bool = False,
 ) -> list[_NativePiece]:
     """sprite_pieces_for()'s walk at native scale, UNTINTED: same
@@ -2968,7 +2995,7 @@ def _with_alpha(draw: SpriteDraw, alpha: float) -> SpriteDraw:
 
 def _frame_key(
     unit_const: int, entry: dict, rotation: float,
-    angle_offset_deg: float = ANGLE_ZERO_OFFSET_DEG,
+    angle_offset_deg: float | None = None,
     seed: int | None = None,
 ) -> tuple[int, ...]:
     """icon_for()'s cache key's frame component: every piece's own _frame_for()
@@ -3031,7 +3058,7 @@ def icon_for(
     de-projection reads: it draws the whole footprint and keeps the part on
     the map (TASK-708), where contain-fit centres on the clamped rect.
 
-    **Facings resolve at FLAT_ANGLE_ZERO_OFFSET_DEG, not the isometric zero
+    **Facings resolve at flat_angle_zero_offset(), not the isometric zero
     point.** ANGLE_ZERO_OFFSET_DEG's -45 is a camera-relative correction for
     the iso projection; Flat's non-isometric render is the same world axes
     without the iso grid rotation, so carrying it here drew every icon an
@@ -3076,12 +3103,13 @@ def icon_for(
         return None
 
     team_slot = team_index % len(TEAM_COLORS)
-    frames = _frame_key(art_const, entry, art_rotation, FLAT_ANGLE_ZERO_OFFSET_DEG, seed)
-    # Tagged: cliff membership is the const's, which _art_key() (file names only) does not carry.
+    flat_offset = flat_angle_zero_offset()
+    frames = _frame_key(art_const, entry, art_rotation, flat_offset, seed)
+    # Tagged: cliff membership is the const's and art_scale the entry's; _art_key() (file names only) carries neither.
     deproject = art_const in cliff_const_set() and len(frames) == 1 and frames[0] in FLAT_DEPROJECT_CLIFF_FRAMES
     key = (
         _art_key(entry), frames, team_slot, footprint_w, footprint_h, _hi_res, _smooth_shrink,
-        *(("deproject", clip) if deproject else ()),
+        *(("deproject", clip, _art_scale(entry)) if deproject else ()),
     )
     if alpha < 1.0:
         faded_key = (*key, "alpha", alpha)
@@ -3099,7 +3127,7 @@ def icon_for(
     draw = _deprojected_icon(art_const, entry, art_rotation, team, footprint_w, footprint_h, clip) if deproject else None
     if draw is None:
         draw = _build_icon(
-            art_const, entry, art_rotation, team, footprint_w, footprint_h, FLAT_ANGLE_ZERO_OFFSET_DEG, seed,
+            art_const, entry, art_rotation, team, footprint_w, footprint_h, flat_offset, seed,
         )
     _icon_cache.put(key, _MISS if draw is None else draw)  # see _MISS
     return draw
@@ -3120,17 +3148,18 @@ def _deprojected_icon(
     left, right, top, bottom = clip
     # From the whole footprint: a footprint clamped at the map edge loses tiles, not size.
     tile = max((fw + left + right) / span_x, (fh + top + bottom) / span_y)
-    pieces = _native_pieces_for(unit_const, entry, rotation, FLAT_ANGLE_ZERO_OFFSET_DEG)
+    flat_offset = flat_angle_zero_offset()
+    pieces = _native_pieces_for(unit_const, entry, rotation, flat_offset)
     k = 1
-    if _hi_res and tile > NATIVE_TILE_W / 2:
-        pieces_x2 = _native_pieces_for(unit_const, entry, rotation, FLAT_ANGLE_ZERO_OFFSET_DEG, x2=True)
+    if _hi_res and tile * _art_scale(entry) > NATIVE_TILE_W / 2:
+        pieces_x2 = _native_pieces_for(unit_const, entry, rotation, flat_offset, x2=True)
         if pieces_x2:
             pieces, k = pieces_x2, 2
     if len(pieces) != 1:
         return None
     main, playercolor, hx, hy = pieces[0][:4]
     src_h, src_w = main.shape[:2]
-    scale = tile / (k * NATIVE_TILE_W / 2)
+    scale = tile * _art_scale(entry) / (k * NATIVE_TILE_W / 2)
     w, h = max(1, round(src_w * scale)), max(1, round(src_h * scale))
     rgba = _tinted(main, playercolor, *team)
     rgba = _box_resize_rgba(rgba, w, h) if _area_path(scale, k == 2) else _resize_rgba(rgba, w, h)
@@ -3142,7 +3171,7 @@ def _deprojected_icon(
 
 def _build_icon(
     unit_const: int, entry: dict, rotation: float, team, fw: int, fh: int,
-    angle_offset_deg: float = ANGLE_ZERO_OFFSET_DEG, seed: int | None = None,
+    angle_offset_deg: float | None = None, seed: int | None = None,
 ) -> SpriteDraw | None:
     """icon_for()'s uncached body. At Enhanced an icon that would enlarge its
     x1 ink is built from the _x2 art instead (GH #241); one that shrinks it,

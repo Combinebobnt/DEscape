@@ -29,6 +29,7 @@ ACTION_ICONS: dict[str, str] = {
     "file_save_as": "file-save-as",
     "file_convert": "file-convert",
     "file_convert_legacy": "file-convert",
+    "file_import_triggers": "edit-paste",
     "file_recover_autosave": "file-recover",
     "file_exit": "file-exit",
     "edit_undo": "edit-undo",

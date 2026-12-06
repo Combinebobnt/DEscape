@@ -172,7 +172,7 @@ def set_wall_opacity_pct(value: int) -> None:
     _save_config(config)
 
 
-# App-chrome theme, Settings > Appearance: a themes.PRESETS id plus per-role
+# App-chrome theme, Settings > Appearance: a themes.THEME_CHOICES id plus per-role
 # overrides. See viewer_dialogs.apply_theme() for what it does and doesn't
 # affect. Replaces the old `dark_mode` bool, migrated on read below.
 _theme: str | None = None
@@ -180,24 +180,24 @@ _theme_colors: dict[str, str] | None = None
 
 
 def get_theme() -> str:
-    """The active preset id. If `theme` is absent, reads the legacy
+    """The active theme id (a preset or System). If `theme` is absent, reads the legacy
     `dark_mode` bool once (true -> dark, else light), the potato_mode shape;
-    an unknown id falls back to themes.THEME_DEFAULT."""
+    an unknown id falls back to themes.THEME_DEFAULT (System)."""
     global _theme
     if _theme is None:
         config = _load_config()
         raw = config.get("theme")
         if raw is None and "dark_mode" in config:
             raw = "dark" if config.get("dark_mode") else "light"
-        _theme = raw if isinstance(raw, str) and raw in themes.PRESETS else themes.THEME_DEFAULT
+        _theme = raw if isinstance(raw, str) and raw in themes.THEME_CHOICES else themes.THEME_DEFAULT
     return _theme
 
 
 def set_theme(preset_id: str) -> None:
     """Switching preset clears every override. Raises ValueError, writing
     nothing, on an unknown id."""
-    if preset_id not in themes.PRESETS:
-        raise ValueError(f"theme must be one of {list(themes.PRESETS)}, got {preset_id!r}")
+    if preset_id not in themes.THEME_CHOICES:
+        raise ValueError(f"theme must be one of {list(themes.THEME_CHOICES)}, got {preset_id!r}")
     global _theme, _theme_colors
     _theme = preset_id
     _theme_colors = {}
@@ -224,8 +224,9 @@ def _load_theme_colors() -> dict[str, str]:
 
 
 def get_theme_colors() -> dict[str, str]:
-    """A copy of the per-role overrides, {role_id: "#rrggbb"}."""
-    return dict(_load_theme_colors())
+    """A copy of the per-role overrides, {role_id: "#rrggbb"}; none under System,
+    whatever config.yaml holds (an override is relative to one preset)."""
+    return {} if get_theme() == themes.SYSTEM_THEME else dict(_load_theme_colors())
 
 
 def _save_theme_colors(colors: dict[str, str]) -> None:
@@ -235,7 +236,9 @@ def _save_theme_colors(colors: dict[str, str]) -> None:
 
 
 def set_theme_color(role_id: str, value: str) -> None:
-    """Raises ValueError, writing nothing, on an unknown role or malformed hex."""
+    """Raises ValueError, writing nothing, on an unknown role, malformed hex or the System theme."""
+    if get_theme() == themes.SYSTEM_THEME:
+        raise ValueError("the System theme takes no chrome colour overrides")
     if role_id not in themes.ROLE_IDS:
         raise ValueError(f"unknown theme role {role_id!r}")
     normalized = _normalize_hex(value)
@@ -2017,7 +2020,7 @@ def apply_appearance_values(values: dict) -> None:
     config = _load_config()
     if "theme" in values:
         _theme = values["theme"]["preset"]
-        _theme_colors = dict(values["theme"]["colors"])
+        _theme_colors = {} if _theme == themes.SYSTEM_THEME else dict(values["theme"]["colors"])
         config["theme"] = _theme
         config["theme_colors"] = dict(_theme_colors)
         config.pop("dark_mode", None)
@@ -2873,6 +2876,8 @@ TOOLS: list[ToolDef] = [
     ),
     # Ctrl+click sets a source, a drag copies its terrain and elevation (GH #285, descape/clone_stamp.py). Unbound.
     ToolDef("clone", "Clone Stamp", stroke_label="Clone Stamp", param_widget="clone", supports_brush=True, modes=("terrain",)),
+    # A click writes the Tool Options row's wording in the picked terrain (GH #297, descape/terrain_text.py). Unbound.
+    ToolDef("text", "Text", stroke_label="Write text", click_only=True, param_widget="terrain", modes=("terrain",)),
     # Track B Stage 1+2 of the 2026-09-05 cliffs plan. Terrain-mode, like the
     # four tools above. Shipped click_only for Stage 1 (one cliff per click),
     # then widened to a drag stroke for Stage 2's auto-connecting chain -- a
@@ -3008,6 +3013,7 @@ REBINDABLE_ACTIONS: list[tuple[str, str, str]] = [
     ("file_save_as", "Save As", "Ctrl+Shift+S"),
     ("file_convert", "Convert to Version 1.59…", ""),
     ("file_convert_legacy", "Convert to .aoe2scenario…", ""),
+    ("file_import_triggers", "Import Triggers from Scenario…", ""),
     # Autosave's recovery dialog opener. Unbound, like edit_settings below.
     ("file_recover_autosave", "Recover from Autosave…", ""),
     ("file_exit", "Exit", "Ctrl+Q"),
@@ -3168,6 +3174,15 @@ REBINDABLE_ACTIONS: list[tuple[str, str, str]] = [
     # Tools' macro rows (TASK-261), in menu order; ship unbound.
     ("macro_record", "Record Macro", ""),
     ("macro_run", "Run Macro Here", ""),
+    # Tools > Macro Orientation's entries (TASK-729): "macro_orient_", never macro_run_'s per-macro rows.
+    ("macro_orient_id", "Macro Orientation: As Recorded", ""),
+    ("macro_orient_r", "Macro Orientation: Quarter Turn Clockwise", ""),
+    ("macro_orient_r2", "Macro Orientation: Half Turn", ""),
+    ("macro_orient_r3", "Macro Orientation: Quarter Turn Counterclockwise", ""),
+    ("macro_orient_mx", "Macro Orientation: Flipped West to North", ""),
+    ("macro_orient_my", "Macro Orientation: Flipped West to South", ""),
+    ("macro_orient_d", "Macro Orientation: Flipped on One Diagonal", ""),
+    ("macro_orient_a", "Macro Orientation: Flipped on the Other Diagonal", ""),
     ("macro_manage", "Manage Macros", ""),
     # Tools > Scripts. "script_", not "tools_", for analysis_run's reason; ships unbound.
     ("script_open_folder", "Open Scripts Folder", ""),
@@ -3556,7 +3571,47 @@ def get_default_keybind(action_id: str) -> str:
 
 
 def get_action_label(action_id: str) -> str:
-    return _ACTION_LABELS.get(action_id, action_id)
+    if action_id in _ACTION_LABELS:
+        return _ACTION_LABELS[action_id]
+    rows = (row for group in (_dynamic_rows or {}).values() for row in group)
+    return next((label for aid, label, _ in rows if aid == action_id), action_id)
+
+
+# Rows that come and go with files: one per saved macro (macro_keybinds.py), script and addon
+# command (dynamic_keybinds.py). Each group is spliced after its anchor row by keybind_rows().
+MACRO_ROW_PREFIX = "macro_run_"
+DYNAMIC_ROW_ANCHORS: dict[str, str] = {
+    MACRO_ROW_PREFIX: "macro_manage", "script_run_": "script_open_folder", "addon_run_": "addon_open_folder",
+}
+_dynamic_rows: dict[str, tuple[tuple[str, str, str], ...]] | None = None
+
+
+def set_dynamic_rows(prefix: str, rows) -> None:
+    global _dynamic_rows
+    _dynamic_rows = {**(_dynamic_rows or {}), prefix: tuple(rows)}
+
+
+def is_dynamic_row(action_id: str) -> bool:
+    return action_id.startswith(tuple(DYNAMIC_ROW_ANCHORS))
+
+
+def keybind_rows() -> list[tuple[str, str, str]]:
+    """REBINDABLE_ACTIONS plus the live dynamic rows, each group in its own section's run.
+    A parked binding (saved, its file gone this launch) has no row, so no walk sees it."""
+    rows = list(REBINDABLE_ACTIONS)
+    for prefix, anchor in DYNAMIC_ROW_ANCHORS.items():
+        if group := (_dynamic_rows or {}).get(prefix):
+            at = next(i for i, row in enumerate(rows) if row[0] == anchor) + 1
+            rows[at:at] = group
+    return rows
+
+
+def drop_keybind(action_id: str) -> None:
+    keybinds = _load_keybinds()
+    if keybinds.pop(action_id, None) is not None:
+        config = _load_config()
+        config["keybinds"] = keybinds
+        _save_config(config)
 
 
 def set_keybind(action_id: str, key_sequence: str) -> list[str]:
@@ -3587,13 +3642,13 @@ def set_keybind(action_id: str, key_sequence: str) -> list[str]:
 def keybind_conflicts(key_sequence: str, action_id: str) -> list[str]:
     """What set_keybind(action_id, key_sequence) would clear, without writing:
     the actions holding key_sequence in a scope overlapping action_id's, in
-    REBINDABLE_ACTIONS order. Empty sequences never collide."""
+    keybind_rows() order. Empty sequences never collide."""
     if not key_sequence:
         return []
     keybinds = _load_keybinds()
     return [
         other_id
-        for other_id, _label, _default in REBINDABLE_ACTIONS
+        for other_id, _label, _default in keybind_rows()
         if other_id != action_id
         and keybinds.get(other_id, "") == key_sequence
         and keybind_scopes_overlap(action_id, other_id)
@@ -3606,7 +3661,7 @@ def keybind_holder(key_sequence: str, exclude: str = "") -> str | None:
     if not key_sequence:
         return None
     keybinds = _load_keybinds()
-    for action_id, _label, _default in REBINDABLE_ACTIONS:
+    for action_id, _label, _default in keybind_rows():
         if action_id != exclude and keybinds.get(action_id, "") == key_sequence:
             return action_id
     return None

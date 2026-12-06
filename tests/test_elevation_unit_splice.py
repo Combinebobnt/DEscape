@@ -68,6 +68,8 @@ import conftest
 from test_unit_sprites import CONST as SPRITE_CONST
 from test_unit_sprites import FILE_NAME, build_sld
 
+pytestmark = pytest.mark.half_tile_px
+
 STYLES = ["stepped", "sloped"]
 BASE_ELEVATION = 5
 BUMP_TILE = (110, 110)
@@ -1518,9 +1520,15 @@ def test_a_gen_bumping_elevate_step_in_a_shown_window_rebuilds_the_visible_level
         assert cache.sprites_enabled
         visible = window.map_view.viewport_chunk_target()[0]
         other = visible + 1 if visible + 1 in cache.mip_levels() else visible - 1
-        for mip in (visible, other):
+        # Visible last, as a paint leaves it: at 32 px base `other` is level 0, whose whole canvas
+        # is the default byte budget alone and would evict the visible level (TASK-724).
+        for mip in (other, visible):
             cache.render_rect(0, 0, *cache.canvas_dims(mip), mip=mip)
         assert cache.is_level_resident(other)
+        cx0, cy0, cx1, cy1 = cache.chunk_index_range(visible, 0, 0, *cache.canvas_dims(visible))
+        on_screen = {(visible, cx, cy) for cy in range(cy0, cy1 + 1) for cx in range(cx0, cx1 + 1)}
+        assert on_screen <= set(cache._cache), "the visible level is not wholly cached, as a shown one is"
+        other_before = {k for k in cache._cache if k[0] == other}
         gen = cache._source_gen
         set_render_cache_global(monkeypatch, _cap_name(style), 1)
 
@@ -1534,6 +1542,8 @@ def test_a_gen_bumping_elevate_step_in_a_shown_window_rebuilds_the_visible_level
         assert cache._source_gen > gen, "the splice did not fall back -- vacuous"
         assert cache.is_level_resident(visible)
         assert not cache.is_level_resident(other), "the non-visible level rebuilt inside the stroke"
+        other_after = {k for k in cache._cache if k[0] == other}
+        assert other_after < other_before, "vacuous: no cached chunk of the other level lay under the step"
         fresh = _fresh_window_cache(style, window)
         for mip in (visible, other):
             dims = cache.canvas_dims(mip)

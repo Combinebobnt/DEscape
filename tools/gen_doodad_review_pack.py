@@ -210,7 +210,7 @@ def _load(sprites: bool, selected: bool) -> dict[tuple[float, float], object]:
     window.terrain_style_combo.setCurrentText("Stepped")
     window.mode_combo.setCurrentText("Units")
     mv = window.map_view
-    entries = {(e.unit.x, e.unit.y): e for e in mv._unit_index.entries}
+    entries = {(e.unit.x, e.unit.y): e for e in mv._unit_index.live()}
     chosen = [entries[_LONE[1:]]] if selected and _LONE[1:] in entries else []
     window._selection = [(e.player_id, e.unit.reference_id) for e in chosen]
     mv.set_unit_selection(chosen)

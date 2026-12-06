@@ -164,7 +164,7 @@ def _load(layer_on: bool) -> dict[int, object]:
         window.footprint_action.setChecked(False)
     window.layer_actions[FISH_LAYER].setChecked(layer_on)
     index = window.map_view._unit_index  # View mode builds it only for the layer
-    return {} if index is None else {e.unit.unit_const: e for e in index.entries}
+    return {} if index is None else {e.unit.unit_const: e for e in index.live()}
 
 
 def _rects():

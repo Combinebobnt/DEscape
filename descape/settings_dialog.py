@@ -6,11 +6,13 @@ a cycle. Apply, Cancel and Reset (GH #191) live in settings_dialog_apply.py's mi
 
 from __future__ import annotations
 
+import re
 import sys
 from collections.abc import Callable
 from pathlib import Path
 from typing import TYPE_CHECKING, ClassVar
 
+from PyQt5 import sip
 from PyQt5.QtCore import QEvent, QSize, Qt, QTimer
 from PyQt5.QtGui import (
     QColor,
@@ -66,6 +68,7 @@ from descape import (
     settings_file,
     settings_game_install,
     settings_snapshot,
+    system_theme,
     terrain_catalog,
     theme_file,
     themes,
@@ -84,7 +87,7 @@ from descape.viewer_common import (
     _sync_hi_res,
     status_color,
 )
-from descape.viewer_dialogs import apply_theme, apply_ui_font
+from descape.viewer_dialogs import apply_saved_theme, apply_ui_font, system_theme_applier
 
 if TYPE_CHECKING:
     from descape.viewer import ViewerWindow
@@ -182,7 +185,7 @@ class _FontPicker(QFontComboBox):
 # Extra space above and below each Settings > Appearance section rule (TASK-254).
 _SECTION_GAP = 6
 # The Game data tooltip counts the other choices in words.
-_COUNT_WORDS = {2: "two", 3: "three", 4: "four", 5: "five"}
+_COUNT_WORDS = {2: "two", 3: "three", 4: "four", 5: "five", 6: "six"}
 
 
 class SettingsDialog(_SettingsDialogApplyMixin, _ElevStepRowsMixin, QDialog):
@@ -549,9 +552,10 @@ class SettingsDialog(_SettingsDialogApplyMixin, _ElevStepRowsMixin, QDialog):
         theme_grid.setColumnStretch(2, 1)
         theme_grid.addWidget(QLabel("Theme:"), 0, 0)
         self.theme_combo = QComboBox()
-        for preset_id, (preset_label, _colors) in themes.PRESETS.items():
-            self.theme_combo.addItem(preset_label, preset_id)
+        for theme_id in themes.THEME_CHOICES:
+            self.theme_combo.addItem(themes.theme_label(theme_id), theme_id)
         self.theme_combo.setToolTip(
+            "System follows your OS light or dark setting. "
             "App chrome only (menus, dialogs, toolbars). The map view's own "
             "colors (real terrain textures, unit dots, hover highlights) are "
             "unaffected, since they represent game data or are already dark. "
@@ -577,8 +581,15 @@ class SettingsDialog(_SettingsDialogApplyMixin, _ElevStepRowsMixin, QDialog):
         theme_file_row.addWidget(self.theme_import_button)
         theme_file_row.addStretch(1)
         theme_grid.addLayout(theme_file_row, 1, 1, 1, 2)
+        self.system_theme_hint = QLabel()
+        self.system_theme_hint.setWordWrap(True)
+        theme_grid.addWidget(self.system_theme_hint, 2, 1, 1, 2)
         layout.addLayout(theme_grid)
-        layout.addWidget(self._build_theme_colors_group())
+        self.theme_colors_group = self._build_theme_colors_group()
+        layout.addWidget(self.theme_colors_group)
+        self._refresh_system_theme_widgets()
+        system_theme_applier().applied.connect(self._on_system_theme_applied)
+        system_theme.watcher().detected.connect(self._on_system_theme_applied)
         self._add_section_divider(layout)
 
         # Reset sits on a second line under the picker, as Export and Import do (TASK-498).
@@ -1160,8 +1171,26 @@ class SettingsDialog(_SettingsDialogApplyMixin, _ElevStepRowsMixin, QDialog):
             self._set_swatch_color(swatch, self._live_theme_color(role_id))
 
     def _apply_chrome_theme(self) -> None:
-        apply_theme(QApplication.instance(), settings.get_theme(), settings.get_theme_colors())
+        apply_saved_theme(QApplication.instance())
         self._refresh_theme_swatches()
+        self._refresh_system_theme_widgets()
+
+    def _refresh_system_theme_widgets(self) -> None:
+        """The System hint, and the chrome colours group, which System disables (no overrides there)."""
+        system = settings.get_theme() == themes.SYSTEM_THEME
+        watcher = system_theme.watcher()
+        preset = themes.preset_label(themes.resolve_preset(themes.SYSTEM_THEME, watcher.current()))
+        self.system_theme_hint.setText(f"Following your system: {watcher.current()} ({watcher.source()}), {preset}")
+        self.system_theme_hint.setVisible(system)
+        self.theme_colors_group.setEnabled(not system)
+        self.theme_colors_group.setToolTip("Pick a fixed theme to change single colours" if system else "")
+
+    def _on_system_theme_applied(self, _preset_id: str = "") -> None:
+        # After apply_saved_theme() has set both palettes, so push-button swatches read the new one too;
+        # and after every detect, so the hint shows its source even when light/dark did not change.
+        if not sip.isdeleted(self):
+            self._refresh_theme_swatches()
+            self._refresh_system_theme_widgets()
 
     # Each status label's last `ok`, None until it is first set.
     _install_status_ok: bool | None = None
@@ -1200,7 +1229,7 @@ class SettingsDialog(_SettingsDialogApplyMixin, _ElevStepRowsMixin, QDialog):
                 return
         settings.set_theme(preset_id)
         self._apply_chrome_theme()
-        self._window._log_status(f"Theme: {themes.preset_label(preset_id)}")
+        self._window._log_status(f"Theme: {themes.theme_label(preset_id)}")
 
     def _pick_theme_color(self, role_id: str) -> None:
         chosen = QColorDialog.getColor(QColor(self._live_theme_color(role_id)), self)
@@ -1219,7 +1248,7 @@ class SettingsDialog(_SettingsDialogApplyMixin, _ElevStepRowsMixin, QDialog):
         # set_theme() on the current preset is the one-save "clear every override".
         settings.set_theme(settings.get_theme())
         self._apply_chrome_theme()
-        self._window._log_status(f"Chrome colours: reset to {themes.preset_label(settings.get_theme())}")
+        self._window._log_status(f"Chrome colours: reset to {themes.theme_label(settings.get_theme())}")
 
     def _export_theme(self) -> None:
         # A slider still on its apply timer must be in config.yaml before the file is built from it.
@@ -1930,7 +1959,9 @@ class SettingsDialog(_SettingsDialogApplyMixin, _ElevStepRowsMixin, QDialog):
         row = self._build_wheel_rows(grid)
         # Seeded with the wheel section, so the first key section below draws a divider above itself.
         current_section = "wheel"
-        for action_id, label, _default in settings.REBINDABLE_ACTIONS:
+        most = None  # the widest built-in label word: a longer macro title word is cut to it
+        self._keybind_label_texts: dict[str, str] = {}  # as shown, for the warnings
+        for action_id, label, _default in settings.keybind_rows():
             section = action_id.split("_", 1)[0]
             if section != current_section:
                 divider = None
@@ -1947,8 +1978,24 @@ class SettingsDialog(_SettingsDialogApplyMixin, _ElevStepRowsMixin, QDialog):
                 self._keybind_sections.append((divider, section_label, []))
 
             # A mode-scoped row names its modes (GH #267), and the search below matches them.
-            action_label = QLabel(label + settings.keybind_mode_tag(action_id))
+            full = label + settings.keybind_mode_tag(action_id)
+            action_label = QLabel(full)
+            action_label.setTextFormat(Qt.PlainText)  # a macro title is user text
+            if settings.is_dynamic_row(action_id):
+                # A title word too long to wrap is cut to the widest built-in word (the whole label in the tooltip).
+                metrics = action_label.fontMetrics()
+                if most is None:
+                    # Wrapping also breaks after "/" and "-", so those split words too.
+                    words = (w for _a, text, _d in settings.REBINDABLE_ACTIONS for w in re.split(r"[\s/-]", text))
+                    most = max(metrics.horizontalAdvance(w) for w in words)
+                shown = "".join(metrics.elidedText(w, Qt.ElideRight, most) for w in re.split(r"([\s/-])", full))
+                # And the whole title to two such words, which wraps within the tab's three-line cap.
+                shown = metrics.elidedText(shown, Qt.ElideRight, 2 * most)
+                if shown != full:
+                    action_label.setText(shown)
+                    action_label.setToolTip(full)
             action_label.setWordWrap(True)
+            self._keybind_label_texts[action_id] = action_label.text()
             grid.addWidget(action_label, row, 0)
 
             edit = _KeyBox(QKeySequence(settings.get_keybind(action_id)), default_keys)
@@ -1997,6 +2044,7 @@ class SettingsDialog(_SettingsDialogApplyMixin, _ElevStepRowsMixin, QDialog):
         # test_keybinds_tab_renders_menu_section_headers collects section
         # headers by filtering QLabel.text().startswith("<b>").
         self._keybind_warning_label = QLabel("")
+        self._keybind_warning_label.setTextFormat(Qt.PlainText)  # it can name a macro title
         self._keybind_warning_label.setWordWrap(True)
         outer_layout.addWidget(self._keybind_warning_label)
 
@@ -2085,7 +2133,8 @@ class SettingsDialog(_SettingsDialogApplyMixin, _ElevStepRowsMixin, QDialog):
             section_shown = False
             for action_id, widgets in rows:
                 key = self._keybind_row_binding(action_id)
-                shown = not needle or needle in widgets[0].text().casefold() or needle in key.casefold()
+                name = widgets[0].toolTip() or widgets[0].text()  # a cut label's whole text
+                shown = not needle or needle in name.casefold() or needle in key.casefold()
                 for widget in widgets:
                     widget.setHidden(not shown)
                 section_shown = section_shown or shown
@@ -2096,10 +2145,10 @@ class SettingsDialog(_SettingsDialogApplyMixin, _ElevStepRowsMixin, QDialog):
         self._wheel_note.setHidden(self._wheel_header.isHidden())
         self._keybind_no_match_label.setHidden(any_shown)
 
-    @staticmethod
-    def _keybind_names(action_ids: list[str]) -> str:
+    def _keybind_names(self, action_ids: list[str]) -> str:
         """The actions' tagged labels as "A", "A and B" or "A, B and C", for the warnings."""
-        labels = [settings.keybind_display_label(action_id) for action_id in action_ids]
+        shown = self._keybind_label_texts
+        labels = [shown.get(action_id) or settings.keybind_display_label(action_id) for action_id in action_ids]
         return labels[0] if len(labels) == 1 else f"{', '.join(labels[:-1])} and {labels[-1]}"
 
     def _on_keybind_changed(self, action_id: str, key_sequence: QKeySequence) -> None:

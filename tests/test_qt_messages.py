@@ -144,13 +144,12 @@ def test_main_uninstalls_the_handler_once_the_event_loop_returns(monkeypatch):
     from types import SimpleNamespace
 
     from descape import (
+        app_shutdown,
         asset_source,
-        catalog_thumbs,
         debug_log,
         qt_platform,
         settings,
         settings_file,
-        sprite_prefetch,
         viewer,
         win_taskbar,
     )
@@ -179,7 +178,10 @@ def test_main_uninstalls_the_handler_once_the_event_loop_returns(monkeypatch):
     window = SimpleNamespace(show=lambda: None, load_scenario=lambda _path: None)
     set_viewer_global(monkeypatch, "install_crash_hooks", lambda: None)
     set_viewer_global(monkeypatch, "QApplication", FakeApp)
-    set_viewer_global(monkeypatch, "apply_theme", lambda *args: None)
+    set_viewer_global(monkeypatch, "detect_system_theme_at_startup", lambda *args: None)
+    set_viewer_global(monkeypatch, "apply_saved_theme", lambda *args: None)
+    applier = SimpleNamespace(applied=SimpleNamespace(connect=lambda _slot: None))
+    set_viewer_global(monkeypatch, "system_theme_applier", lambda: applier)
     set_viewer_global(monkeypatch, "apply_ui_font", lambda *args: None)
     set_viewer_global(monkeypatch, "_app_window", lambda: window)
     set_viewer_global(monkeypatch, "QTimer", SimpleNamespace(singleShot=lambda *args: None))
@@ -193,12 +195,10 @@ def test_main_uninstalls_the_handler_once_the_event_loop_returns(monkeypatch):
     monkeypatch.setattr(debug_log, "log", lambda *args: None)
     monkeypatch.setattr(qt_messages, "install", lambda: events.append("install"))
     monkeypatch.setattr(qt_messages, "uninstall", lambda: events.append("uninstall"))
-    monkeypatch.setattr(asset_source, "shutdown_prefetch_pool", lambda: events.append("pools"))
-    monkeypatch.setattr(sprite_prefetch, "shutdown_pool", lambda: None)
-    monkeypatch.setattr(catalog_thumbs, "shutdown_thumb_pool", lambda: None)
+    monkeypatch.setattr(app_shutdown, "shutdown", lambda w: events.append(("shutdown", w)))
     monkeypatch.setattr(sys, "argv", ["descape"])
     monkeypatch.delenv("DESCAPE_READY_FILE", raising=False)
     with pytest.raises(SystemExit) as exit_info:
         viewer.main()
     assert exit_info.value.code == 0
-    assert events == ["install", "QApplication", "exec", "uninstall", "pools"]
+    assert events == ["install", "QApplication", "exec", "uninstall", ("shutdown", window)]

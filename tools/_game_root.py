@@ -9,8 +9,7 @@ otherwise, the same order descape/game_dataset.py resolves at runtime.
 
 The CLASSIC datasets (aoc, aoe1) take their own 1990s install instead: their
 .dat and DRS archives are found case-insensitively along ordered art folders
-(classic_archives(), classic_graphics()). aoe1 stays in PENDING, accepted by
---dataset but not in DATASETS, until descape/games.py registers it.
+(classic_archives(), classic_graphics()).
 
 HD Edition (hd) has a DE-shaped resources/ tree, so its .dat and
 textures are found as AoE2's are, but its art is loose SLPs. SLP_ART is every
@@ -47,9 +46,9 @@ AOC = "aoc"
 AOE1 = "aoe1"
 # Age of Empires II: HD Edition, read from its own install's resources/ tree (TASK-431).
 HD = "hd"
-DATASETS = (AOE2, ROR, AOC, HD)
+DATASETS = (AOE2, ROR, AOE1, AOC, HD)
 # Accepted by --dataset before descape/games.py registers them; registering moves one into DATASETS.
-PENDING = (AOE1,)
+PENDING: tuple[str, ...] = ()
 # Read from a raw 1990s install: DRS archives and SLP art, no resources/ tree.
 CLASSIC = (AOC, AOE1)
 # Graphics are SLPs (a classic install's DRS archives, HD Edition's loose files), read with _drs.

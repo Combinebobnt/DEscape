@@ -61,8 +61,8 @@ def test_the_tools_menu_holds_the_rows_between_analysis_and_scripts(window) -> N
     tools = next(a.menu() for a in window.menuBar().actions() if a.text() == "&Tools")
     texts = _row_texts(tools)
     at = texts.index("Map &Analysis…")
-    assert texts[at + 1 : at + 5] == ["Re&cord Macro", "Run Macro &Here", "&Macros", "Ma&nage Macros…"]
-    assert texts[at + 5] == "&Scripts"
+    assert texts[at + 1 : at + 6] == ["Re&cord Macro", "Run Macro &Here", "Macro &Orientation", "&Macros", "Ma&nage Macros…"]
+    assert texts[at + 6] == "&Scripts"
     assert window.macro_record_action.isCheckable()
 
 

@@ -163,15 +163,14 @@ def test_plan_units_repairs_garrison_links_and_keeps_cross_player_ones() -> None
     lists, _counter, report = _planned(legacy)
     assert [s["garrisoned_in_id"] for s in lists[1]] == [-1, 1, -1, -1]
     assert lists[2][0]["garrisoned_in_id"] == 1, "a cross-player link is kept"
-    assert report.links_cut == 2 and report.aok_links_cleared == 0
+    assert report.links_cut == 2
 
 
-def test_plan_units_reads_an_aok_zero_link_as_none() -> None:
-    lists, _counter, report = _planned(_legacy_units({0: [_unit(0)], 1: [_unit(1, host=0), _unit(2, host=1)]}, game=scenario_format.AOK))
-    assert [s["garrisoned_in_id"] for s in lists[1]] == [-1, 1]
-    assert report.aok_links_cleared == 1 and report.links_cut == 0
-    lists, _counter, report = _planned(_legacy_units({0: [_unit(0)], 1: [_unit(1, host=0)]}))
-    assert lists[1][0]["garrisoned_in_id"] == 0 and not report.aok_links_cleared, "outside AoK, 0 is a real host"
+def test_plan_units_keeps_a_zero_link_to_a_live_unit_zero() -> None:
+    # Age of Kings' stored 0 already reads as -1 at load (scenario_io._read_no_host()), so 0 here is a real host.
+    for game in (scenario_format.AOK, scenario_format.AOC):
+        lists, _counter, report = _planned(_legacy_units({0: [_unit(0)], 1: [_unit(1, host=0), _unit(2, host=1)]}, game=game))
+        assert [s["garrisoned_in_id"] for s in lists[1]] == [0, 1] and report.links_cut == 0, game
 
 
 @pytest.mark.test_map

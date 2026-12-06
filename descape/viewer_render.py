@@ -16,12 +16,15 @@ from PyQt5.QtWidgets import (
 from descape import (
     asset_source,
     debug_log,
+    game_dataset,
     level_warm,
     margin_warm,
+    marker_prime,
     perf_trace,
     settings,
     sprite_prefetch,
     unit_sprites,
+    viewer_masks,
 )
 from descape.render_bbox import dirty_screen_bbox_iso, dirty_screen_bbox_sloped
 from descape.render_cache import (
@@ -30,12 +33,15 @@ from descape.render_cache import (
     SlopedChunkCache,
 )
 from descape.render_iso import elevations_and_proj
-from descape.render_paint import flat_dirty_rects, tile_pixels_for_map
+from descape.render_paint import blend_effective, flat_dirty_rects, tile_pixels_for_map
 from descape.render_sloped import sloped_elevations_and_proj
 from descape.viewer_common import _rects_bbox
 
 # How long a placeholder may wait with no warm active before the watchdog settles it.
 PLACEHOLDER_STUCK_MS = 1500
+
+# The pending level's warm chain keeps its pack derive (TASK-031.91 A1's control arm, bench --pending-pack).
+PENDING_CHAIN_PACK = False
 
 
 # Above this many dirty tiles, Stepped mode's own _apply_dirty() path (per-
@@ -491,6 +497,11 @@ class _ViewerRenderMixin:
         self._placeholders_allowed = allowed
         self.sync_canvas_placeholders()
 
+    def enable_live_masks(self) -> None:
+        """Loads cold terrain layer masks off the GUI thread (TASK-031.94):
+        main() and the zoom bench opt in; tests and tools stay synchronous."""
+        viewer_masks.enable()
+
     def set_reach_warm_allowed(self, allowed: bool) -> None:
         """Opts this window in or out of the zoom-out reach warm (TASK-031.11
         D9: the app opts in; tests and tools stay out unless they ask)."""
@@ -583,6 +594,19 @@ class _ViewerRenderMixin:
         self._start_level_warm(keep=[entry for entry in self._load_warm_queue if entry[0] == mip])
         self._pump_load_warm()
 
+    def enable_marker_prime(self) -> None:
+        if self._marker_primer is None:
+            self._marker_primer = marker_prime.MarkerPrimer()
+
+    def _queue_marker_prime(self) -> None:
+        """Hands the ladder's generated markers to the prime worker (TASK-031.96
+        D1), but never while a load's first paints are pending: the worker's
+        Python work slowed that repaint. _emit_paint_report() queues it then."""
+        if (self._marker_primer is None or self._cache is None or self._pending_paint_report is not None
+                or not self._sprites_enabled or not isinstance(self._cache, (IsoChunkCache, SlopedChunkCache))):
+            return
+        self._marker_primer.queue(self._cache, self.scenario)
+
     def _start_level_warm(self, keep=()) -> None:
         """Queues the neighbouring mip levels' sprite layers for an idle-time
         warm -- the 2026-09-04 plan's hook point. `keep`: load-warm entries
@@ -625,10 +649,11 @@ class _ViewerRenderMixin:
         anchor (TASK-031.25 D6), the warm is that level's job alone, so no
         neighbour walk ticks before it; a resident one has no job, and the
         loop at the end queues its load warm at once (no re-queued prime,
-        TASK-031.82 D6). The neighbours are warmed through _maybe_refine(),
-        which calls this again once the level has settled. The anchor itself
-        is otherwise only derived and primed, last (pack_only; see
-        level_warm.neighbour_mips_of()).
+        TASK-031.82 D6). Its chain carries no pack derive (TASK-031.91 A1), so
+        the load warm waits on the walk and prime only. The neighbours are
+        warmed through _maybe_refine(), which calls this again once the level
+        has settled. The anchor itself is otherwise only derived and primed,
+        last (pack_only; see level_warm.neighbour_mips_of()).
 
         And a no-op inside a first trigger parse (_first_parse_running,
         TASK-668), which re-arms after it through a fresh viewport poll."""
@@ -639,6 +664,7 @@ class _ViewerRenderMixin:
         fit = self.map_view._fit_baseline_scale()
         if fit is None:
             return
+        self._queue_marker_prime()
         target = self.map_view.viewport_chunk_target()
         # devicePixelRatio for the same reason CanvasItem._mip_for_painter
         # reads deviceTransform() rather than worldTransform(): the level a
@@ -655,9 +681,12 @@ class _ViewerRenderMixin:
         if self._layers.terrain_textures:
             tile_pxs = [self._cache.mip_tile_px(m) for m in (anchor, *mips)]
             asset_source.prefetch_terrain_textures(self._texture_ids, tile_pxs, angled=self._render_style != "flat")
+        pack_skip = ()
         if self._pending_level() == anchor:
             # D6: the level a placeholder waits on warms first and alone; refine re-arms the rest.
             mips, pack_only = [anchor], ()
+            # TASK-031.91 A1: no pack ahead of its load entry; refine's pack_only re-arm derives it.
+            pack_skip = () if PENDING_CHAIN_PACK else (anchor,)
         else:
             # The current mip's pack derive too: a wholesale rebuild drops its
             # pack, and a single-level ladder has no neighbours at all.
@@ -677,7 +706,7 @@ class _ViewerRenderMixin:
         else:
             self._preempt_reach()
         notifying = self._level_warmer.start(
-            self._cache, mips, pack_only=pack_only, on_job_done=self._queue_load_warm,
+            self._cache, mips, pack_only=pack_only, pack_skip=pack_skip, on_job_done=self._queue_load_warm,
             on_drained=self._on_level_drained, requeue_prime=self._pending_level() != anchor,
         )
         # A mip with no queued job fires no on_job_done at all -- check its
@@ -1157,6 +1186,8 @@ class _ViewerRenderMixin:
         report = self._pending_paint_report
         self._pending_paint_report = None
         self.map_view.set_paint_timed_callback(None)
+        if settings.get_preload_zoom_levels():
+            self._queue_marker_prime()
         if report is None or not report["paints"]:
             return
         total = report["generate"] + report["parse"] + report["prepare"] + report["paint"]
@@ -1177,17 +1208,33 @@ class _ViewerRenderMixin:
             return
         tile_pxs = [self._cache.mip_tile_px(m) for m in self._cache.mip_levels()]
         asset_source.prefetch_terrain_textures(self._texture_ids, tile_pxs, back=True, angled=self._render_style != "flat")
+        viewer_masks.speculate(self._layer_mask_names, tile_pxs)
 
-    def _prefetch_textures(self, tile_pxs) -> None:
-        """Prefetches this map's textures (_texture_prefetch_ids()) at each
-        level in tile_pxs, and keeps the ids for _start_level_warm(). Nothing
-        with Terrain Textures off."""
-        if self._layers.terrain_textures:
-            self._texture_ids = self._texture_prefetch_ids()
-            # Stepped and Sloped read the angled variant (TASK-691), top-down Flat the sharp one.
-            asset_source.prefetch_terrain_textures(self._texture_ids, tile_pxs, angled=self._render_style != "flat")
+    def _prefetch_textures(self, tile_pxs: list[int]) -> None:
+        """Prefetches cold levels and keeps the last ID scan for _start_level_warm()."""
+        if not self._layers.terrain_textures:
+            return
+        blended = blend_effective(self._layers)
+        farms = self._sprites_enabled and self._layers.farm_overlay
+        history = self.edit_history
+        # A cursor number can be reused after branching; live terrain strokes have not pushed yet.
+        # unit_gen covers live additions/removals (and rollbacks) before a unit edit reaches history.
+        key = None if history.in_stroke else (
+            id(self.scenario), history.content_key, game_dataset.generation(),
+            self.scenario.unit_gen if farms else 0, blended, farms,
+        )
+        # Stepped and Sloped read the angled variant (TASK-691), top-down Flat the sharp one.
+        angled = self._render_style != "flat"
+        fresh = key is None or key != self._texture_ids_key
+        if fresh:
+            self._texture_ids = self._texture_prefetch_ids(blended=blended, farms=farms)
+            self._texture_ids_key = key
+        viewer_masks.speculate(self._layer_mask_names, tile_pxs)  # the levels in hand first
+        if not fresh and asset_source.textures_loaded(self._texture_ids, tile_pxs, angled=angled):
+            return
+        asset_source.prefetch_terrain_textures(self._texture_ids, tile_pxs, angled=angled)
 
-    def _texture_prefetch_ids(self) -> list[int]:
+    def _texture_prefetch_ids(self, *, blended: bool, farms: bool) -> list[int]:
         """The terrain ids a render of self.scenario textures: every tile's,
         every layered terrain's while blending draws them, plus the farm
         overlay's where it draws (sprites on, every style)."""
@@ -1196,11 +1243,13 @@ class _ViewerRenderMixin:
         mm = self.scenario.map_manager
         tiles = np.arange(mm.map_width * mm.map_height)
         ids = np.unique(native_composite._terrain_ids(self.scenario, tiles)).tolist()
-        if render_paint.blend_effective(self._layers):
+        self._layer_mask_names = ()
+        if blended:
             # A terrain used only as a layer has no base tile to list it above.
             layer_ids = np.unique(render_paint.tile_field_mirror(self.scenario, "layer"))
             ids.extend(layer_ids[layer_ids >= 0].tolist())
-        if self._sprites_enabled and self._layers.farm_overlay:
+            self._layer_mask_names = viewer_masks.layer_mask_names(layer_ids[layer_ids >= 0].tolist())
+        if farms:
             consts = {unit.unit_const for units in self.scenario.unit_manager.units for unit in units}
             ids.extend(tid for tid in map(render_sprites._terrain_overlay_for, consts) if tid is not None)
         return ids
@@ -1294,7 +1343,7 @@ class _ViewerRenderMixin:
             mm = self.scenario.map_manager
             tile_px = tile_pixels_for_map(mm.map_width, mm.map_height)
             # Loads the map's textures for the reference level on a pool while the first paint's
-            # level builds; loads already cached are skipped, so a re-render pays a scan.
+            # level builds. Unchanged renders reuse the scan and skip resident loads.
             self._prefetch_textures([tile_px])
             # Before set_source(): the new item's first paint can fire inside it.
             self._refresh_colour_mood_preview()

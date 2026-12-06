@@ -40,7 +40,7 @@ DESCAPE_CEILINGS = {
     "unit_model.py": 2200,  # baseline 2026-11-13
     "unit_sprites.py": 3300,  # baseline 2026-11-13
     "units_panel.py": 1700,  # baseline 2026-11-13
-    "viewer.py": 1800,  # baseline 2026-11-13
+    "viewer.py": 1810,  # 2026-12-02: GH #297 Text tool's mixin base, state and ghost query; mixin wiring lives here
     "viewer_canvas.py": 2200,  # baseline 2026-11-13
     "viewer_toolbar.py": 1550,  # 2026-11-25: TASK-267 Replace Brush and TASK-266 Clone Stamp actions and rows; tool actions live here
     "viewer_options.py": 1700,  # baseline 2026-11-13

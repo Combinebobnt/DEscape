@@ -122,6 +122,29 @@ def test_a_replace_top_counts_once() -> None:
     assert [s.data["tile"][0] for s in recording.steps] == [1]
 
 
+def test_an_unclaimed_push_replaced_in_place_counts_under_the_new_label() -> None:
+    """TASK-748: a paste step pushes its re-paste, then replaces it with the step record."""
+    history, tiles, recorder = _setup()
+    _edit(history, tiles, "Paste Region", 9)
+    _edit(history, tiles, "Paste Region", 10)
+    top = history.peek_undo()
+    assert history.replace_top(top, type(top)("Rotate Pasted Region ↻", top.changes))
+    assert recorder.stop().unrecorded == (("Paste Region", 1), ("Rotate Pasted Region ↻", 1))
+
+
+def test_a_discarded_push_is_neither_a_step_nor_counted() -> None:
+    """TASK-748: a paste step whose re-paste changed nothing discards it unapplied."""
+    history, tiles, recorder = _setup()
+    _record(history, tiles, recorder, 1)
+    _edit(history, tiles, "Paste Region", 9)
+    history.discard_top(history.peek_undo())
+    assert recorder.step_count == 1
+    _record(history, tiles, recorder, 2)
+    recording = recorder.stop()
+    assert recording.unrecorded == ()
+    assert [s.data["tile"][0] for s in recording.steps] == [1, 2]
+
+
 def test_a_no_push_step_is_kept_and_nothing_is_noted_after_stop() -> None:
     _history, _tiles, recorder = _setup()
     assert _step(recorder, 4) is not None
@@ -138,3 +161,11 @@ def test_a_stroke_without_a_touched_tile_is_nothing() -> None:
     recorder.open_stroke({"mode": "terrain", "tool": "draw"})
     recorder.stroke_event([(1, 1)], ["shift"], {"brush_size": 3})
     assert recorder.take_stroke()["events"] == [{"tiles": [[1, 1]], "mods": ["shift"], "options": {"brush_size": 3}}]
+
+
+def test_a_stroke_is_captured_with_no_recording() -> None:
+    recorder = MacroRecorder()
+    recorder.open_stroke({"mode": "terrain", "tool": "draw"})
+    recorder.stroke_event([(2, 1)], [], None)
+    assert recorder.take_stroke()["events"] == [{"tiles": [[2, 1]], "mods": []}]
+    assert not recorder.is_recording and recorder.step_count == 0

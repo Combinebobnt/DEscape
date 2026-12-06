@@ -334,7 +334,7 @@ def test_the_target_combo_shows_for_the_terrain_tools_and_the_eyedropper() -> No
             assert window.terrain_target_label_action.isVisible() == shows, tool
             assert window.terrain_target_combo.isEnabled() == shows, tool
         terrain_tools = {t for t, p in _EXPECTED_PARAM.items() if p == "terrain"}
-        assert terrain_tools == {"draw", "spray", "fill", "draw_line", "draw_rect", "replace_brush"}
+        assert terrain_tools == {"draw", "spray", "fill", "draw_line", "draw_rect", "replace_brush", "text"}
 
         window.eyedropper_action.setChecked(True)
         assert window._current_tool == "eyedropper"
@@ -459,14 +459,14 @@ def _select_terrain(window, terrain_id: int) -> None:
 
 def test_auto_beach_shows_only_for_draw_and_the_shape_tools() -> None:
     """Paint Can shares param_widget == "terrain", so without the tool term in
-    the gate the checkbox would appear for Fill and do nothing. Draw Line and
-    Draw Rectangle lay the ring in on_shape_commit (GH #88)."""
+    the gate the checkbox would appear for Fill and do nothing. Draw Line,
+    Draw Rectangle and Text lay the ring in on_shape_commit (GH #88)."""
     window = conftest.terrain_edit_window()
     try:
         _select_terrain(window, _WATER_DEEP)
         for tool in _EXPECTED_PARAM:
             window._on_tool_selected(tool)
-            expected = tool in ("draw", "draw_line", "draw_rect")
+            expected = tool in ("draw", "draw_line", "draw_rect", "text")
             assert window.auto_beach_param_action.isVisible() == expected, tool
     finally:
         window.edit_history.mark_saved()

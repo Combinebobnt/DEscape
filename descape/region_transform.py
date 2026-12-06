@@ -45,6 +45,9 @@ from descape.terrain_palette import tile_span
 # which holds in every view. A screen mirror (`a`/`d`) swaps the tile axes on
 # the diamond grid, so in Stepped it looked like a quarter turn (TASK-613).
 ROTATE_CW, ROTATE_CCW, FLIP_WEST_NORTH, FLIP_WEST_SOUTH = "r", "r3", "mx", "my"
+# One half turn, for the selection knob (TASK-255): two quarter calls could refuse midway.
+ROTATE_HALF = "r2"
+ROTATIONS = (ROTATE_CW, ROTATE_HALF, ROTATE_CCW)
 
 
 @dataclass(frozen=True)
@@ -66,7 +69,7 @@ def _keeps_orientation(unit_const: int, element: str) -> bool:
     return not gate_orientation.is_gate(unit_const) and not object_orientation.has_siblings(unit_const)
 
 
-def _frame(element: str, w: int, h: int) -> tuple[int, int, int, int, int]:
+def frame(element: str, w: int, h: int) -> tuple[int, int, int, int, int]:
     """(n, low_x, low_y, new_w, new_h): the padded square's size, the image
     rectangle's low corner on it, and the image's size."""
     n = max(w, h)
@@ -86,7 +89,7 @@ def unit_images(units, element: str, w: int, h: int, file_radian: bool) -> list[
     point and a 1x1 occupant would otherwise snap a tile away from an
     even-span host (a castle at (4.0, 4.0) under `r` lands at (3.0, 4.0), its
     occupant's own image at (2.0, 4.0))."""
-    n, low_x, low_y, _new_w, _new_h = _frame(element, w, h)
+    n, low_x, low_y, _new_w, _new_h = frame(element, w, h)
     images = [mirror_tools.unit_image(u, u.dx, u.dy, element, n, file_radian) for u in units]
     result = []
     for unit, (own_const, own_x, own_y, rotation) in zip(units, images, strict=True):
@@ -110,7 +113,7 @@ def transform_block(block: RegionBlock, element: str, file_radian: bool) -> Bloc
     if element == "id":
         return BlockTransform(block, 0)
     w, h = block.width, block.height
-    n, low_x, low_y, new_w, new_h = _frame(element, w, h)
+    n, low_x, low_y, new_w, new_h = frame(element, w, h)
     fn = mirror_tools.TRANSFORMS[element]
 
     terrain_ids: tuple[int, ...] = ()
@@ -141,6 +144,7 @@ def transform_block(block: RegionBlock, element: str, file_radian: bool) -> Bloc
         units=tuple(units),
         dataset=block.dataset,
         legacy=block.legacy,
+        mapped=block.mapped,
     )
     return BlockTransform(result, kept)
 
@@ -159,6 +163,16 @@ def anchor_for(pivot2: tuple[int, int], block: RegionBlock) -> tuple[int, int]:
 
 def _centred(pivot2: tuple[int, int], width: int, height: int) -> tuple[int, int]:
     return (pivot2[0] - width) // 2, (pivot2[1] - height) // 2
+
+
+def turned_rect(
+    pivot2: tuple[int, int], width: int, height: int, element: str
+) -> tuple[int, int, int, int]:
+    """The half-open rect a width x height block takes under `element` about
+    a doubled pivot, by dimensions alone (the selection knob's outline, TASK-255)."""
+    _n, _low_x, _low_y, new_w, new_h = frame(element, width, height)
+    x, y = _centred(pivot2, new_w, new_h)
+    return x, y, x + new_w, y + new_h
 
 
 class LocalUnit(NamedTuple):
@@ -212,7 +226,12 @@ class InPlacePlan:
 
 
 def plan_in_place(
-    first_units, element: str, rect: tuple[int, int, int, int], file_radian: bool, tiles: RegionBlock | None = None
+    first_units,
+    element: str,
+    rect: tuple[int, int, int, int],
+    file_radian: bool,
+    tiles: RegionBlock | None = None,
+    offset: tuple[int, int] = (0, 0),
 ) -> InPlacePlan:
     """Where `element` sends each of `first_units` (FirstUnits) when the
     half-open `rect` turns about its own centre, as the existing units it
@@ -226,18 +245,27 @@ def plan_in_place(
     The image rectangle is centred on `rect`'s doubled centre by anchor_for(),
     so a caller that always plans from the same first state and the element
     composed since cannot drift. `tiles` is `rect`'s tiles-only block, turned
-    into `block`. "id" plans nothing. Reads only."""
+    into `block`. Then the whole plan moves by the whole-tile `offset`
+    (TASK-448): turning a moved region about its own centre equals this turn
+    then the move, so a run of turns and moves stays one composed plan. "id"
+    with a zero offset plans nothing; with an offset every unit is translated
+    with its rotation verbatim and `block` is `tiles`. Reads only."""
     if element not in mirror_tools.TRANSFORMS:
         raise ValueError(f"plan_in_place: {element!r} is not a D4 element")
-    if element == "id":
-        return InPlacePlan((), rect, None, 0)
+    dx, dy = offset
     tx0, ty0, tx1, ty1 = rect
+    if element == "id":
+        if (dx, dy) == (0, 0):
+            return InPlacePlan((), rect, None, 0)
+        images = tuple(InPlaceImage(u.key, u.unit_const, u.x + dx, u.y + dy, None) for u in first_units)
+        return InPlacePlan(images, (tx0 + dx, ty0 + dy, tx1 + dx, ty1 + dy), tiles, 0)
     w, h = tx1 - tx0, ty1 - ty0
     if tiles is not None and (tiles.width, tiles.height) != (w, h):
         raise ValueError(f"plan_in_place: a {tiles.width}x{tiles.height} tiles block for a {w}x{h} rect")
     local = [LocalUnit(u.unit_const, u.rotation, u.x - tx0, u.y - ty0, u.holder, u.gate) for u in first_units]
-    _n, _low_x, _low_y, new_w, new_h = _frame(element, w, h)
+    _n, _low_x, _low_y, new_w, new_h = frame(element, w, h)
     ax, ay = _centred((tx0 + tx1, ty0 + ty1), new_w, new_h)
+    ax, ay = ax + dx, ay + dy
     images = tuple(
         InPlaceImage(first.key, unit_const, ax + x, ay + y, _rotation_write(first, rotation, file_radian))
         for first, (unit_const, x, y, rotation) in zip(

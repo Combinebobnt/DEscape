@@ -205,12 +205,20 @@ def refuse_compat(scenario: LoadedScenario) -> None:
         )
 
 
-def refuse_legacy_suffix(fmt: scenario_format.ScenarioFormat, out_path: Path) -> None:
+def refuse_legacy_suffix(fmt: scenario_format.ScenarioFormat, out_path: Path, own_suffix: str = "") -> None:
     """Raises WriteBlockedError for a .scn/.scx/.scx2 name given bytes of format
     `fmt` that are not a pre-DE file's own, so an older game's original is never
     overwritten with AoE2:DE bytes. HD Edition's header-3 format passes for .scx
-    only, the one older suffix HD itself saves it under."""
+    only, the one older suffix HD itself saves it under. An .aoescn name is
+    refused for every format but AoE:DE's own (TASK-516) unless the document's
+    own file (`own_suffix`) already has it, as AoE:DE's 1997-layout files do."""
     suffix = out_path.suffix.lower()
+    own_aoescn = own_suffix.lower() == scenario_format.AOESCN_SUFFIX
+    if suffix == scenario_format.AOESCN_SUFFIX and fmt.game != scenario_format.AOESCN and not own_aoescn:
+        raise WriteBlockedError(
+            f"Refusing to save a {fmt.display_name} scenario under an Age of Empires: Definitive Edition"
+            f" .aoescn name, which would replace or mislabel that game's file: {out_path}"
+        )
     if suffix not in legacy_write.LEGACY_SUFFIXES or fmt.legacy:
         return
     if fmt.game == scenario_format.HD_DE and suffix == ".scx":
@@ -225,7 +233,8 @@ def check_destination(scenario: LoadedScenario, out_path: Path) -> None:
     """write_scenario()'s destination guards: refuses an unresolvable path, a
     mods/subscribed one, the shipped template directory, a DE scenario name
     for a pre-DE document, an older-format name for any other document
-    (refuse_legacy_suffix()) and a game that isn't writable. Raises WriteBlockedError."""
+    (refuse_legacy_suffix()), every path for an AoE:DE document and a game
+    that isn't writable. Raises WriteBlockedError."""
     # The as-written check first, so a marked path whose resolve() raises is still "blocked".
     resolved = None
     if not names_workshop_subscribed(out_path):
@@ -251,7 +260,13 @@ def check_destination(scenario: LoadedScenario, out_path: Path) -> None:
             f"An older-format scenario saves in its own format, not as .aoe2scenario: {out_path}.{hint}"
         )
     # A duck-typed fake with no source_format is a DE document.
-    refuse_legacy_suffix(getattr(scenario, "source_format", None) or scenario_format.DE_FORMAT, out_path)
+    fmt = getattr(scenario, "source_format", None) or scenario_format.DE_FORMAT
+    if fmt.game == scenario_format.AOESCN:  # no band has a writer: even an unedited copy is refused
+        raise LegacyFormatReadOnly(
+            f"Age of Empires: Definitive Edition scenarios open view-only; nothing is saved from one: {out_path}"
+        )
+    own_path = getattr(scenario, "path", None)
+    refuse_legacy_suffix(fmt, out_path, Path(own_path).suffix if own_path else "")
     own_game = game_dataset.file_game(scenario)
     # A pre-DE file's band families decide for it, its game view-only or not (build_patched()).
     if not own_game.writable and not legacy_write.is_legacy(scenario):

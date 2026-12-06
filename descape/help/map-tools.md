@@ -54,7 +54,7 @@ Each finding is an Error, a Warning or Info, and a check that could not run says
 
 **Edit > Find and Replace…** searches every placed object, including ones hidden by the Filters menu, garrisoned or off the map. Its Objects tab searches by name (substring or regex, `#id` for an exact type, optionally captions too), owner, category, kind, specific types and area. The kinds match the Filters menu's: Trees, Eye candy (the passable kind, such as grass and flowers), Obstacles (rocks, ruins, statues and other eye candy that blocks units), Walls and gates, and Invisible.
 
-Tick the results to select them on the map, delete them (deleting a cliff gives the run it leaves its end cap back), change their owner, replace them with another object type or export them as CSV. A replaced object keeps its id, so triggers and garrisons that name it still work. Replacing objects with a gate clears the walls under each new gate and reshapes those beside it, in the same undo step. Replacing objects with a wall, or a wall or gate with something else, reshapes the walls beside it too, and a new wall takes the shape its neighbours give it. Replace offers to retarget the trigger effects that select it by type, in the same undo step. Double-click a result to centre the map on it. Each operation is one undo step.
+Tick the results to select them on the map, delete them (deleting a cliff gives the run it leaves its end cap back), change their owner, replace them with another object type or export them as CSV (an Age of Empires (1997) file shown with Return of Rome data exports the Return of Rome ids its objects are matched to). A replaced object keeps its id, so triggers and garrisons that name it still work. Replacing objects with a gate clears the walls under each new gate and reshapes those beside it, in the same undo step. Replacing objects with a wall, or a wall or gate with something else, reshapes the walls beside it too, and a new wall takes the shape its neighbours give it. Replace offers to retarget the trigger effects that select it by type, in the same undo step. Double-click a result to centre the map on it. Each operation is one undo step.
 
 The Triggers tab searches and edits trigger text and types; see [Triggers](triggers.md).
 
@@ -66,7 +66,7 @@ Its other mode, Move the selected units, moves each selected unit to a random ti
 
 ## History and Clipboard History
 
-**Edit > History…** lists every edit you can undo, from Opened file down. The current one is bold, undone ones are grey and a tick marks the state last saved. Double-click an entry, or press Jump Here, to undo or redo up to it.
+**Edit > History…** lists every edit you can undo, from Opened file down. The current one is bold, undone ones are grey and a tick marks the state last saved. Double-click an entry, or press Jump Here, to undo or redo up to it. Select several entries and press Save as Macro… to turn edits you already made into a macro (see [Macros](macros.md), "Saving edits you already made").
 
 **Edit > Clipboard History…** keeps the last regions or units you copied this session. Set Active (or a double-click) picks the one Paste uses. Paste lands on the tile under the mouse, so click the map, hover where it should go, then paste.
 

@@ -29,14 +29,18 @@ from descape import (
     unit_variant,
 )
 from descape.options_model import players_write_supported
+from descape.unit_filter import UnitFilter
 from descape.unit_model import UnitEditModel
+from testkit.fakes import SyntheticUnit
 from testkit.ror_fixture import ROR_VARIANT, ror_copy
 
 ROR_WALLS = (72, 117, 119, 155, 231, 370, 788, 1062)
+AOE1_WALLS = frozenset({72, 117, 155})
 SHORT_MARBLE = range(2190, 2226)
 TREBUCHETS = (42, 331, 1690, 1691)
 # The 1999 and HD Edition .dats have the first two only (1690/1691 are DE additions).
-_TREBUCHETS_BY_GAME = {"aoc": (42, 331), "hd": (42, 331)}
+# Age of Empires has no trebuchets (its 42 is another unit).
+_TREBUCHETS_BY_GAME = {"aoe1": (), "aoc": (42, 331), "hd": (42, 331)}
 FARM, RICE_FARM, PASTURE = 50, 1187, 1897
 CLIFF, HOPLITE = 264, 93
 BARRACKS = 12
@@ -73,7 +77,21 @@ def test_the_cliff_sets_agree_with_the_dat_in_both_datasets():
 @pytest.mark.parametrize("dataset", game_dataset.DATASETS)
 def test_each_wall_literal_equals_its_dat_derived_class_set(dataset):
     game_dataset.set_active(dataset)
-    assert unit_kind.wall_consts() - _gates() == unit_sprites.rotation_variant_const_set()
+    walls = unit_kind.wall_consts() - _gates()
+    if dataset == games.AOE1.id:
+        # Its 3-shape walls hide and fade with Show Walls but stay off the 5-shape wall family.
+        assert walls == AOE1_WALLS and not unit_sprites.rotation_variant_const_set()
+    else:
+        assert walls == unit_sprites.rotation_variant_const_set()
+
+
+def test_show_walls_off_hides_age_of_empires_walls():
+    """TASK-515.07: class 27 at 3 shapes is aoe1's wall; a wall-less set hid nothing."""
+    with game_dataset.activated(games.AOE1.id):
+        hidden = UnitFilter(show_walls=False)
+        assert not any(hidden.matches(1, SyntheticUnit(0.5, 0.5, const)) for const in AOE1_WALLS)
+        assert UnitFilter().matches(1, SyntheticUnit(0.5, 0.5, 72))
+        assert AOE1_WALLS.isdisjoint(unit_kind.building_consts())
 
 
 def test_the_literals_stay_the_aoe2_sets_under_ror():

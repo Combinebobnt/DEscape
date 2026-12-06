@@ -710,6 +710,9 @@ def test_a_pooled_sloped_patch_rewrites_a_partly_covered_pick_plane(
 @pytest.fixture
 def traced(monkeypatch):
     """Perf Trace on, with fresh module state restored afterwards."""
+    # Its import registers the real idle scheduler: done first, the restore below keeps it.
+    from descape import viewer_canvas  # noqa: F401
+
     debug_log.clear()
     for name, value in perf_trace._fresh_state().items():
         monkeypatch.setattr(perf_trace, name, value)
@@ -785,3 +788,86 @@ def test_an_over_cap_batch_its_undo_and_redo_pool_their_patch_and_match_a_fresh_
     finally:
         window.edit_history.mark_saved()
         window.close()
+
+
+# --- TASK-031.94: a slice whose layer mask is still loading ---------------------------------
+
+
+class _NeverRuns:
+    def submit(self, fn, *args):
+        pass
+
+    def shutdown(self, wait=True, cancel_futures=False):
+        pass
+
+
+@pytest.mark.parametrize("pooled_form", [True, False])
+def test_a_pending_mask_slice_evicts_its_chunk_and_the_rest_still_patch(
+    native_kernel, sprite_install, fake_farm, synthetic_textures, pool, pooled_form,  # noqa: F811
+):
+    """No raise, no stale pixels: the chunk whose slice met a cold mask
+    leaves the cache through normal accounting, every other target is
+    patched, and the next composite builds it from the current sources."""
+    from descape import mask_queue
+
+    with composite_backend.use_backend("native"):
+        scenario, pooled, serial, _executor = _twins("stepped", pool)
+        cache = pooled if pooled_form else serial
+        tiles = _paint_band(scenario)
+        bbox = _dirty_bbox(cache, "stepped", scenario, tiles, pad=40)
+        keys = [t[:3] for t in cache._patch_targets(bbox, levels=(0,))]
+        assert len(keys) >= 4 and cache._pools_patch(list(cache._patch_targets(bbox, levels=(0,)))) == pooled_form
+        owed = keys[2]
+        real_prepare, real_composite = cache.prepare_rect_job, cache._composite_rect
+
+        def cold_mask():
+            # A real live lookup of a mask the held queue never loads: pending only inside patch's live() scope.
+            mask_queue.live_lookup(("mask.png", 1920), lambda: ())
+
+        def prepare(mip, cx, cy, *rect, heights=None):
+            if (mip, cx, cy) == owed:
+                cold_mask()
+            return real_prepare(mip, cx, cy, *rect, heights=heights)
+
+        def composite(mip, x0, y0, x1, y1):
+            cx, cy = x0 // cache.chunk_px, y0 // cache.chunk_px
+            if (mip, cx, cy) == owed:
+                cold_mask()
+            return real_composite(mip, x0, y0, x1, y1)
+
+        cache.prepare_rect_job, cache._composite_rect = prepare, composite
+        before = dict(cache._cache)
+        mask_queue.install(mask_queue.MaskQueue(deliver=lambda fn: None, executor_factory=_NeverRuns))
+        try:
+            cache.patch(bbox, elevation_changed=set(), levels=(0,))
+        finally:
+            mask_queue.install(None)
+            cache.prepare_rect_job, cache._composite_rect = real_prepare, real_composite
+        assert owed not in cache._cache, "a slice owed a mask left its chunk's old pixels cached"
+        assert all(key in cache._cache and cache._cache[key] is before[key] for key in keys if key != owed)
+        assert cache._cache_bytes == sum(c.nbytes for c in cache._cache.values())
+        _assert_like_fresh(cache, "stepped", scenario, "after a pending slice")
+
+
+def test_a_pending_mask_slice_skips_the_later_slices_of_its_chunk(
+    native_kernel, sprite_install, fake_farm, synthetic_textures, pool,  # noqa: F811
+):
+    """Two rects in one chunk: the first slice's cold mask evicts the chunk, so
+    the second composites nothing into the removed array."""
+    from descape.mask_queue import MaskPending
+
+    with composite_backend.use_backend("native"):
+        _scenario, _pooled, serial, _executor = _twins("stepped", pool)
+        key = next(k for k in serial._cache if k[0] == 0)
+        x0, y0 = key[1] * serial.chunk_px, key[2] * serial.chunk_px
+        targets = [(0, key[1], key[2], serial._cache[key], x0 + a, y0, x0 + a + 8, y0 + 8) for a in (0, 16)]
+        calls = []
+
+        def composite(mip, *rect):
+            calls.append(rect)
+            raise MaskPending(("mask.png", 1920))
+
+        serial._composite_rect = composite
+        serial._composite_patch_targets(targets)
+        assert key not in serial._cache and len(calls) == 1
+        assert serial._cache_bytes == sum(c.nbytes for c in serial._cache.values())

@@ -224,8 +224,8 @@ def _check_panning_proportional(path: Path) -> tuple[bool, str]:
                 depth[0] -= 1
 
         # Records a level only once it yields a block, i.e. once paint really fetched at it.
-        def spy_blocks(device, mip, rect, k):
-            for draw in original_blocks(device, mip, rect, k):
+        def spy_blocks(device, mip, rect, k, **kwargs):
+            for draw in original_blocks(device, mip, rect, k, **kwargs):
                 painted_levels.add((mip, k))
                 yield draw
 
@@ -275,6 +275,8 @@ def _check_matches_full_render(path: Path) -> tuple[bool, str]:
     # here is pure cost.
     window = conftest.stepped_window(path, show=False)
     try:
+        # The full renderer returns raw terrain; the viewer grades it at paint time.
+        window.layer_actions["colour_mood"].setChecked(False)
         item = window.map_view._canvas_item
         if item is None:
             return False, "Stepped mode produced no MapCanvasItem"

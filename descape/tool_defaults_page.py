@@ -21,82 +21,31 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from PyQt5.QtCore import QEvent, Qt
+from PyQt5.QtCore import Qt
 from PyQt5.QtWidgets import (
-    QAction,
-    QCheckBox,
     QFrame,
     QGridLayout,
     QHBoxLayout,
     QLabel,
     QPushButton,
-    QSpinBox,
-    QToolButton,
     QVBoxLayout,
     QWidget,
 )
 
-from descape import cliff_catalog, debug_log, settings, tool_option_bindings, tool_options
-from descape.spin_boxes import keep_cursor_before_suffix
-from descape.viewer_common import FocusWheelComboBox, KeepOpenMenu
+from descape import debug_log, settings, tool_option_controls, tool_options
 
 if TYPE_CHECKING:
     from descape.viewer import ViewerWindow
-
-
-class _FocusWheelSpinBox(QSpinBox):
-    """FocusWheelComboBox's rule for a spin box: the wheel scrolls the page until the box has focus."""
-
-    def __init__(self, *args) -> None:
-        super().__init__(*args)
-        self.setFocusPolicy(Qt.StrongFocus)
-
-    def wheelEvent(self, event) -> None:  # Qt override
-        if self.hasFocus():
-            super().wheelEvent(event)
-        else:
-            event.ignore()
-
-
-def _unavailable(value: object) -> str:
-    return f"Unavailable ({value})"
-
-
-# Combos are this many characters wide and the set buttons' text is elided to it, so the labels take the slack (TASK-498).
-_CONTROL_CHARS = 14
-
-
-class _SetButton(QToolButton):
-    """Shows its list elided to the combos' text width, re-elided on a font change; the tooltip has it whole."""
-
-    def __init__(self) -> None:
-        super().__init__()
-        self._full = ""
-
-    def set_full_text(self, text: str) -> None:
-        self._full = text
-        self.setToolTip(text)
-        self._elide()
-
-    def _elide(self) -> None:
-        metrics = self.fontMetrics()
-        self.setText(metrics.elidedText(self._full, Qt.ElideRight, metrics.horizontalAdvance("X") * _CONTROL_CHARS))
-
-    def changeEvent(self, event) -> None:  # Qt override
-        super().changeEvent(event)
-        if event.type() == QEvent.FontChange:
-            self._elide()
 
 
 class ToolDefaultsPage(QWidget):
     def __init__(self, window: ViewerWindow):
         super().__init__()
         self._window = window
-        self._values = settings.get_tool_option_defaults()
+        self._rows = tool_option_controls.OptionRows(window, settings.get_tool_option_defaults(), self._edited)
         self.labels: dict[str, QLabel] = {}
-        self.controls: dict[str, QWidget] = {}
+        self.controls = self._rows.controls
         self.default_buttons: dict[str, QPushButton] = {}
-        self._set_actions: dict[str, dict[object, QAction]] = {}
         # (group id, header label, [option names]) in tab order, for tests and the H pass.
         self.sections: list[tuple[str, QLabel, list[str]]] = []
 
@@ -145,8 +94,7 @@ class ToolDefaultsPage(QWidget):
                 label.setWordWrap(True)
                 self.labels[name] = label
                 grid.addWidget(label, row, 0)
-                control = self._make_control(name)
-                self.controls[name] = control
+                control = self._rows.make(name)
                 grid.addWidget(control, row, 1, Qt.AlignLeft)
                 default_button = QPushButton("Default")
                 default_button.setToolTip(f"Back to DEscape's own default: {self._shown(name, tool_options.default(name))}")
@@ -161,123 +109,24 @@ class ToolDefaultsPage(QWidget):
         layout.addStretch(1)
 
         for name in self.controls:
-            self._show(name, self._values[name])
-        for name, control in self.controls.items():
-            self._connect(name, control)
+            self._rows.show(name, self._values[name])
+        for name in self.controls:
+            self._rows.connect(name)
             self.default_buttons[name].clicked.connect(lambda _checked=False, n=name: self._reset_one(n))
         self.load_from_toolbar_button.clicked.connect(self._load_from_toolbar)
         self.reset_all_button.clicked.connect(self._reset_all)
 
-    # -- controls ---------------------------------------------------------
-
-    def _make_control(self, name: str) -> QWidget:
-        spec = tool_options.option(name)
-        if spec.kind == tool_options.BOOL:
-            return QCheckBox()
-        if spec.kind == tool_options.INT:
-            spin = _FocusWheelSpinBox()
-            row_widget = self._window.tool_option_bindings[name].widgets[0]
-            spin.setSuffix(row_widget.suffix())
-            keep_cursor_before_suffix(spin)
-            spin.setRange(spec.minimum, spec.maximum if spec.maximum is not None else spec.minimum)
-            return spin
-        if spec.kind == tool_options.SET:
-            button = _SetButton()
-            button.setPopupMode(QToolButton.InstantPopup)
-            menu = KeepOpenMenu(button)
-            self._set_actions[name] = {}
-            for label, member in self._entries(name):
-                action = QAction(label, button, checkable=True)
-                menu.addAction(action)
-                self._set_actions[name][member] = action
-            button.setMenu(menu)
-            return button
-        combo = FocusWheelComboBox()
-        combo.setSizeAdjustPolicy(FocusWheelComboBox.AdjustToMinimumContentsLengthWithIcon)
-        combo.setMinimumContentsLength(_CONTROL_CHARS)
-        # A long entry is cut in the closed box; the tooltip shows it whole.
-        combo.currentIndexChanged.connect(lambda _index, box=combo: box.setToolTip(box.currentText()))
-        return combo
-
-    def _entries(self, name: str) -> list[tuple[str, object]]:
-        return self._window.tool_option_bindings[name].entries(self._values)
-
-    def _connect(self, name: str, control: QWidget) -> None:
-        spec = tool_options.option(name)
-        if spec.kind == tool_options.BOOL:
-            control.toggled.connect(lambda checked, n=name: self._edited(n, checked))
-        elif spec.kind == tool_options.INT:
-            control.valueChanged.connect(lambda value, n=name: self._edited(n, value))
-        elif spec.kind == tool_options.SET:
-            for action in self._set_actions[name].values():
-                action.toggled.connect(lambda _checked, n=name: self._edited(n, self._ticked(n)))
-        else:
-            control.currentIndexChanged.connect(lambda index, n=name, box=control: self._edited(n, box.itemData(index)))
-
-    def _ticked(self, name: str) -> list:
-        return [member for member, action in self._set_actions[name].items() if action.isChecked()]
-
-    def _show(self, name: str, value) -> None:
-        """`value` on `name`'s control, signals blocked: displaying is never an edit."""
-        spec = tool_options.option(name)
-        control = self.controls[name]
-        if spec.kind == tool_options.SET:
-            for member, action in self._set_actions[name].items():
-                action.blockSignals(True)
-                action.setChecked(member in value)
-                action.blockSignals(False)
-            control.set_full_text(self._shown(name, value))
-            return
-        control.blockSignals(True)
-        try:
-            if spec.kind == tool_options.BOOL:
-                control.setChecked(value)
-            elif spec.kind == tool_options.INT:
-                if name == "cliff_frame":
-                    control.setMaximum(self._frame_max())
-                control.setValue(value)
-            else:
-                control.clear()
-                for label, data in self._entries(name):
-                    control.addItem(label, data)
-                index = tool_option_bindings.find_data(control, value)
-                # None with no entries is an unavailable family's "first piece": the list stays empty.
-                if index < 0 and value is not None:
-                    control.addItem(_unavailable(value), value)
-                    index = control.count() - 1
-                control.setCurrentIndex(index)
-                control.setToolTip(control.currentText())
-        finally:
-            control.blockSignals(False)
-
-    def _frame_max(self) -> int:
-        const = tool_option_bindings.cliff_piece_const(
-            self._window, self._values["cliff_family"], self._values["cliff_piece"]
-        )
-        return max(0, cliff_catalog.frame_count(const) - 1) if const is not None else 0
-
-    def _shown(self, name: str, value) -> str:
-        """`value` in words, for the status line and the set buttons."""
-        spec = tool_options.option(name)
-        if spec.kind == tool_options.BOOL:
-            return "on" if value else "off"
-        if spec.kind == tool_options.INT:
-            return f"{value}{self._window.tool_option_bindings[name].widgets[0].suffix()}"
-        labels = {repr(data): label for label, data in self._entries(name)}
-        if spec.kind == tool_options.SET:
-            return ", ".join(labels.get(repr(member), str(member)) for member in value) or "none"
-        return labels.get(repr(value), _unavailable(value))
-
     # -- edits ------------------------------------------------------------
 
+    @property
+    def _values(self) -> dict:
+        return self._rows.values
+
+    def _shown(self, name: str, value) -> str:
+        return self._rows.shown(name, value)
+
     def _edited(self, name: str, value) -> None:
-        if name == "cliff_family":
-            # The row's family handler resets the piece but not the frame, so both go explicitly.
-            self._store(name, {"cliff_family": value, "cliff_piece": None, "cliff_frame": 0})
-        elif name == "cliff_piece":
-            self._store(name, {"cliff_piece": value, "cliff_frame": 0})
-        else:
-            self._store(name, {name: value})
+        self._store(name, tool_option_controls.dependents(name, value))
 
     def _store(self, name: str, values: dict) -> None:
         try:
@@ -292,14 +141,14 @@ class ToolDefaultsPage(QWidget):
             self._window.reset_tool_options_to(values)
         for other in values:
             if other != name or tool_options.option(name).kind == tool_options.SET:
-                self._show(other, self._values[other])
+                self._rows.show(other, self._values[other])
         self._window._log_status(f"{tool_options.option(name).label} default: {self._shown(name, values[name])}")
 
     def _reset_one(self, name: str) -> None:
         """Default: the schema default onto the control and through the edit path, so it prunes the entry."""
         value = tool_options.default(name)
         self._values[name] = value
-        self._show(name, value)
+        self._rows.show(name, value)
         self._edited(name, value)
 
     def _load_from_toolbar(self) -> None:
@@ -318,6 +167,6 @@ class ToolDefaultsPage(QWidget):
         self._window._log_status("All tool defaults reset")
 
     def _refresh(self) -> None:
-        self._values = settings.get_tool_option_defaults()
+        self._rows.values = settings.get_tool_option_defaults()
         for name in self.controls:
-            self._show(name, self._values[name])
+            self._rows.show(name, self._values[name])

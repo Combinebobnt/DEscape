@@ -926,7 +926,7 @@ class _ViewerTriggersMixin:
         block always executes last on a legacy file however it is displayed.
         A block copied from another document (GH #3) also clears unit
         references and names variables, in this same record; see
-        trigger_clipboard.py.
+        trigger_clipboard.py. An `arg` block pastes instead of the clipboard's (GH #318's import).
 
         Cut (GH #137) is Delete with a cut block taken first, so the record
         reads "Cut". The block reaches the clipboard only if the triggers
@@ -1029,11 +1029,12 @@ class _ViewerTriggersMixin:
                 # No room: nothing would change, and a commit always pushes a record.
                 return
             move = direction * steps
-        block = self._trigger_clipboard
+        # GH #318: an import hands its block in `arg`, leaving the clipboard alone.
+        block = arg if op == "paste" and arg is not None else self._trigger_clipboard
         if op == "paste":
             # GH #3: Paste stays enabled on a held block, so the refusal is said here.
             # Refused before _trigger_edit opens, so no empty record is pushed.
-            reason = self._trigger_paste_refusal()
+            reason = self._paste_refusal(block)
             if reason:
                 if block is not None:
                     self._log_status(f"Cannot paste these triggers: {reason}", level=debug_log.WARNING)
@@ -1100,7 +1101,8 @@ class _ViewerTriggersMixin:
         elif op == "renumber":
             label, refresh, refresh_arg = "Renumber trigger IDs to display order", "panel", None
         elif op == "paste":
-            label, refresh, refresh_arg = f"Paste {block.label}", "panel", None
+            verb = f"Import {block.label} from {block.source_name}" if block.source_name else f"Paste {block.label}"
+            label, refresh, refresh_arg = verb, "panel", None
         elif op == "copy":
             label, refresh, refresh_arg = f"Copy {noun}", "panel", None
         elif op in ("move_up", "move_down"):
@@ -1142,7 +1144,7 @@ class _ViewerTriggersMixin:
         if paste_results and paste_results[0].cross_document:
             # "panel" repopulates the trees only; named variables also stale the dialog.
             self.trigger_panel.refresh_variables()
-            self._log_status(trigger_clipboard.paste_report(paste_results[0]))
+            self._log_status(trigger_clipboard.paste_report(paste_results[0], block.source_name))
         elif paste_results and (report := trigger_clipboard.relink_report(paste_results[0])):
             self._log_status(report)
         if paste_results and block.from_cut and self._legacy_exec_order():

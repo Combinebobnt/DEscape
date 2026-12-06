@@ -247,7 +247,7 @@ _SPECS: tuple[OptionFieldSpec, ...] = (
         tooltip=(
             "The map-wide colour grading, the same list as the game's Map > "
             "Colour Mood. Triggers can change it during play (Change Color "
-            "Mood). Turn on View > Layers > Colour Mood to preview it."
+            "Mood). The preview follows this choice when View > Layers > Colour Mood is on."
         ),
         # A stored name outside the list (Empty, empty, or a localized label) is
         # kept as its own row by the panel, as for water.

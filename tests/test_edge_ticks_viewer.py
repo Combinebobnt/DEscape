@@ -1062,6 +1062,66 @@ def test_a_repaint_that_exposes_no_overhang_sets_no_clip() -> None:
     assert item.stats.overhang_clipped, "control: the upper edge does clip"
 
 
+def _strip_painted(item, rect, strip_px: int) -> np.ndarray:
+    """`rect` repainted as a scroll does: horizontal strips, each clipped to
+    itself and passed as the exposed rect (a Qt scroll exposes only the strip
+    scrolled in). strip_px=0 is one full paint."""
+    from PyQt5.QtCore import QRectF
+    from PyQt5.QtGui import QImage, QPainter, QTransform
+
+    from testkit.qt_capture import qimage_rgb888_to_array
+
+    image = QImage(int(rect.width()), int(rect.height()), QImage.Format_RGB888)
+    image.fill(0)
+    step = strip_px or int(rect.height())
+    for top in range(0, int(rect.height()), step):
+        strip = QRectF(rect.x(), rect.y() + top, rect.width(), min(step, rect.height() - top))
+        painter = QPainter(image)
+        painter.setWorldTransform(QTransform.fromTranslate(-rect.x(), -rect.y()))
+        painter.setClipRect(strip)
+        item.paint(painter, _ExposedOption(strip))
+        painter.end()
+    return qimage_rgb888_to_array(image)
+
+
+def _clip_whole_holes_only(self, option):
+    """The control: a hole kept only when the exposure holds all of it, so a
+    strip cutting a hole paints the ruler over the terrain."""
+    from PyQt5.QtCore import Qt
+    from PyQt5.QtGui import QPainterPath
+
+    rect = getattr(option, "exposedRect", None)
+    holes = [p for p, r in zip(self._overhang, self._overhang_rects, strict=True) if rect.contains(r)]
+    if not self._behind_terrain or not holes:
+        return None
+    clip = QPainterPath()
+    clip.setFillRule(Qt.OddEvenFill)
+    clip.addRect(self._bounding_rect)
+    for poly in holes:
+        clip.addPolygon(poly)
+        clip.closeSubpath()
+    return clip
+
+
+@pytest.mark.parametrize("sloped", [False, True], ids=["stepped", "sloped"])
+def test_scroll_sized_exposures_leave_no_ruler_fragment_in_the_overhang(sloped: bool, monkeypatch) -> None:
+    """With the option on, repainting in scroll strips is byte-identical to one
+    full paint, so no ruler fragment is left over the terrain after a scroll.
+    The offscreen backing store repaints the whole viewport on a scroll, so
+    the strips are driven directly; the control proves they can leave one."""
+    from descape.viewer_canvas import EdgeTickItem
+
+    _scene, item, polys = _overhang_scene(sloped)
+    item.set_behind_terrain(True)
+    rect = _upper_edge_rect()
+    full = _strip_painted(item, rect, 0)
+    assert not full.any(axis=-1)[_hole_mask(polys, rect)].any()
+    for strip_px in (3, 7, 16):
+        assert np.array_equal(_strip_painted(item, rect, strip_px), full), f"{strip_px}px strips differ"
+    monkeypatch.setattr(EdgeTickItem, "_overhang_clip", _clip_whole_holes_only)
+    assert not np.array_equal(_strip_painted(item, rect, 7), full), "control: strips never cut a hole"
+
+
 def _behind_window(style: str):
     from PyQt5.QtWidgets import QApplication
 

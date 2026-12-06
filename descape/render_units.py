@@ -10,6 +10,7 @@ import numpy as np
 
 from descape import (
     game_dataset,
+    id_map,
     iso_geometry,
     legacy_import,
     unit_kind,
@@ -63,7 +64,9 @@ def _span_start(coord: float, span: int) -> int:
     placements. Deep-water fish (GH #178) and class-14 doodads (TASK-134) are
     not buildings: 21 of 1049 corpus fish and 24 of 205 doodads sit off the
     half-tile grid and are accepted as quantized, and the own-tile invariant
-    holds for any float.
+    holds for any float. AoE2:DE's editor was measured drawing off-grid 2x2,
+    3x3 and 4x4 buildings consistently with this rule (GH #163, 2026-11-30:
+    .2 rounds down, .37 up; an exact .25 tie was not probed).
 
     Per axis, not per unit: a gate segment is (4, 1) and takes both branches.
     Applying the half-tile branch to a span-1 axis would move any unit whose
@@ -93,7 +96,7 @@ def _sprite_axis_centre(coord: float, span: int) -> float:
     A span > 1 axis keeps `_span_start(coord, span) + span / 2`, deliberately.
     Building coordinates are exact multiples of 0.5 (measured: 27,320 axis
     values, nothing else), and a building is drawn as a half-tile-quantized
-    slab on purpose -- see _span_start. A class-14 doodad's footprint is
+    slab on purpose, as the game's editor draws an off-grid one (see _span_start). A class-14 doodad's footprint is
     quantized the same way, but its sprite is not: _resolve_unit_sprite keeps
     the stored point for it (_sprite_keeps_own_point, TASK-134), and for the
     visible static objects with a span (shipwrecks, rubble, TASK-277).
@@ -397,8 +400,8 @@ def stored_rotation(player_id: int, unit) -> float:
 
 # Batch D's D1b: one WeakKeyDictionary[scenario] -> (gen, value) per
 # memoized function below, so neither can be invalidated by the other's
-# writes. `scenario.unit_gen` is the sole invalidation key (see
-# LoadedScenario.unit_gen's own docstring for exactly what bumps it).
+# writes. `scenario.unit_gen` (see LoadedScenario.unit_gen's own docstring for
+# exactly what bumps it) and game_dataset.generation() are the invalidation key.
 # _OWN_TILE_INDEX_MEMO holds the OwnTileIndex itself, whose own `gen` is its key.
 _ANCHOR_TILES_MEMO: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()
 _WALL_OVERRIDES_MEMO: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()
@@ -408,7 +411,7 @@ _GARRISON_HOSTS_MEMO: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()
 
 def _unit_gen_cached(memo: weakref.WeakKeyDictionary, scenario, compute):
     """Returns compute()'s result, cached in `memo` against `scenario`'s
-    current unit_gen. getattr, not attribute access: both of this batch's
+    current unit_gen and the tables in effect. getattr, not attribute access: both of this batch's
     memoized functions are called with duck-typed scenario stand-ins in
     tests (e.g. tests/test_wall_connectivity.py's), which carry no unit_gen
     -- those must always compute fresh and must never touch `memo` at all,
@@ -416,6 +419,8 @@ def _unit_gen_cached(memo: weakref.WeakKeyDictionary, scenario, compute):
     gen = getattr(scenario, "unit_gen", None)
     if gen is None:
         return compute()
+    # The tables in effect too: wall consts, the legacy tree gate and the id-mapped spread's counts are the active game's.
+    gen = (gen, game_dataset.generation())
     cached = memo.get(scenario)
     if cached is not None and cached[0] == gen:
         return cached[1]
@@ -487,8 +492,8 @@ def garrison_host_ids(scenario) -> frozenset[int]:
 
 def wall_variant_rotation_overrides(scenario) -> dict[tuple[int, int], float]:
     """Memoized wrapper (Batch D's D1b) around _wall_variant_rotation_
-    overrides_uncached() below, plus a legacy file's tree variants
-    (_wall_overrides_and_verdict()) -- signature unchanged, so
+    overrides_uncached() below, plus a legacy file's tree variants and an
+    id-mapped file's spread variants (_wall_overrides_and_verdict()) -- signature unchanged, so
     tests/test_wall_connectivity.py's `"unit_filter" not in inspect.
     signature(wall_variant_rotation_overrides)` assertion still holds."""
     return _wall_overrides_and_verdict(scenario)[0]
@@ -504,12 +509,14 @@ def walls_file_is_radian(scenario) -> bool:
 
 def _wall_overrides_and_verdict(scenario) -> tuple[dict[tuple[int, int], float], bool]:
     """Every draw-only rotation override: wall shapes, plus a legacy file's
-    tree variants (legacy_import.drawn_rotation_overrides()). Keys cannot
-    collide: no tree const is rotation_variant_eligible()."""
+    tree variants (legacy_import.drawn_rotation_overrides()), plus an
+    id-mapped file's spread variants (id_map.drawn_variant_overrides()). Keys
+    cannot collide: no tree or cyclable const is rotation_variant_eligible(),
+    and the legacy trees never apply to an id-mapped file's band."""
     def compute():
         overrides, radian = _wall_overrides_and_verdict_uncached(scenario)
-        trees = legacy_import.drawn_rotation_overrides(scenario)
-        return ({**overrides, **trees} if trees else overrides), radian
+        extra = {**legacy_import.drawn_rotation_overrides(scenario), **id_map.drawn_variant_overrides(scenario)}
+        return ({**overrides, **extra} if extra else overrides), radian
 
     return _unit_gen_cached(_WALL_OVERRIDES_MEMO, scenario, compute)
 

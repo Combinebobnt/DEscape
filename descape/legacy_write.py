@@ -52,7 +52,8 @@ LEGAL_TERRAIN: dict[str, frozenset[int]] = {
 }
 BAND_MAX_ELEVATION: dict[str, int] = {"1.20": 7, "1.22": 8, "1.26": 6}
 
-_SUFFIX = {scenario_format.AOK: ".scn"}  # every other band saves .scx; a file's own suffix wins (save_suffix())
+# Every other band saves .scx; a file's own suffix wins (save_suffix()).
+_SUFFIX = {scenario_format.AOK: ".scn", scenario_format.AOESCN: scenario_format.AOESCN_SUFFIX}
 _HEADER_LENGTH = struct.Struct("<I")
 
 
@@ -101,7 +102,7 @@ LEGACY_SUFFIXES = (".scn", ".scx", ".scx2")
 def save_suffix(scenario) -> str:
     """The suffix Save As offers: the file's own, else its band's."""
     suffix = scenario.path.suffix.lower()
-    if suffix in LEGACY_SUFFIXES:
+    if suffix in LEGACY_SUFFIXES or suffix == scenario_format.AOESCN_SUFFIX:
         return suffix
     return _SUFFIX.get(scenario.source_format.game or "", ".scx")
 

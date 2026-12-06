@@ -38,6 +38,7 @@ from descape import (
     viewer_canvas,
     viewer_game_launch,
     viewer_legacy_convert,
+    viewer_trigger_import,
 )
 from descape.map_view import MapView
 from descape.mirror_dialog import MirrorDialog
@@ -131,6 +132,10 @@ class _ViewerMenusMixin:
         self.convert_legacy_action.setEnabled(False)  # re-gated, tooltip included, by _update_tool_enabled()
         self.convert_legacy_action.triggered.connect(lambda checked=False: self.convert_legacy())
         file_menu.addAction(self.convert_legacy_action)
+        self.import_triggers_action = QAction(viewer_trigger_import.ACTION_LABEL, self)  # GH #318
+        self.import_triggers_action.setEnabled(False)  # re-gated, tooltip included, by _update_tool_enabled()
+        self.import_triggers_action.triggered.connect(lambda checked=False: self.import_triggers_from_scenario())
+        file_menu.addAction(self.import_triggers_action)
         # Enabled unconditionally, unlike the save actions: recovery is most
         # needed when nothing is open.
         self.recover_autosave_action = QAction("Reco&ver from Autosave…", self)  # Open Recent owns R
@@ -269,7 +274,7 @@ class _ViewerMenusMixin:
             )
             action.setToolTip(
                 self._rotate_units_tip + ". With no unit selected and a region just pasted, "
-                "turns that whole region a quarter turn, as one undo step with the paste; with a "
+                "turns that whole region a quarter turn, as an undo step of its own; with a "
                 "region selected instead, turns it a quarter turn in place, the units on it included"
             )
             action.triggered.connect(handler)
@@ -1098,6 +1103,7 @@ class _ViewerMenusMixin:
             "file_save_as": self.save_as_action,
             "file_convert": self.convert_version_action,
             "file_convert_legacy": self.convert_legacy_action,
+            "file_import_triggers": self.import_triggers_action,
             "file_recover_autosave": self.recover_autosave_action,
             "file_exit": self.exit_action,
             "edit_undo": self.undo_action,
@@ -1126,6 +1132,7 @@ class _ViewerMenusMixin:
             "analysis_run": self.analysis_action,
             "macro_record": self.macro_record_action,
             "macro_run": self.macro_run_action,
+            **{f"macro_orient_{e}": a for e, a in self.macro_orient_actions.items()},
             "macro_manage": self.macro_manage_action,
             "script_open_folder": self.open_scripts_folder_action,
             "addon_open_folder": self.open_addons_folder_action,
@@ -1222,6 +1229,9 @@ class _ViewerMenusMixin:
             self._keybind_actions[f"filter_player_{pid}"] = action
         for action_id in self._keybind_actions:
             self.apply_keybind(action_id)
+        macro_menu.sync_keybinds(self)
+        script_menu.sync_keybinds(self)
+        addon_menu.sync_keybinds(self)  # rows come once addons load (addon_menu.load_startup())
 
     def apply_keybind(self, action_id: str) -> None:
         # Pan needs press AND release to drive its hold timer; a QAction
@@ -1314,6 +1324,8 @@ class _ViewerMenusMixin:
 
     def _show_settings(self) -> None:
         self._pick_up_mod_changes()  # TASK-438: its mod lists start current
+        macro_menu.sync_keybinds(self)  # a macro file added outside the app gets its row
+        script_menu.sync_keybinds(self)  # likewise a script
         dialog = SettingsDialog(self)
         dialog.exec_()
         dialog.deleteLater()  # parented to the window, so each open would otherwise keep one

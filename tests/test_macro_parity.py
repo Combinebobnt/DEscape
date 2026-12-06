@@ -437,8 +437,8 @@ def test_undoing_a_folded_run_with_elevation_and_trees_repaints_to_a_fresh_rende
 
 
 def test_unit_edits_made_while_recording_are_reported_not_recorded() -> None:
-    """T7: a Units-mode nudge between two Draw strokes shows in "Not recorded"; the
-    Unit Brush stroke before it, a real drag, is a step (Stage 3)."""
+    """T7: a Units-mode Cut between two Draw strokes shows in "Not recorded"; the
+    Unit Brush stroke before it, a real drag, is a step (Stage 3), and so is a nudge (TASK-732)."""
     from descape import settings
     from tests.unit_edit_viewer_helpers import _select
 
@@ -455,14 +455,16 @@ def test_unit_edits_made_while_recording_are_reported_not_recorded() -> None:
         planted = [u.reference_id for u in window.scenario.unit_manager.units[0]][-1:]
         _select(window, *planted)
         assert window.on_unit_nudge(1, 0, Qt.ShiftModifier)
+        window.cut_units()
         window.mode_combo.setCurrentText(settings.MODE_LABELS["terrain"])
         window._on_tool_selected("draw")
         _drag(window, [(30, 30)])
         recording = window.stop_macro_recording()
-        assert [s.data["tool"] for s in recording.steps] == ["draw", "unit_brush", "draw"]
+        assert [s.data["tool"] for s in recording.steps] == ["draw", "unit_brush", "select", "draw"]
+        assert recording.steps[2].data["op"] == "nudge"
         brush = recording.steps[1].data
         assert brush["button"] == "left" and brush["picks"]["object_id"] == 349 and brush["picks"]["owner"] == 0
-        assert dict(recording.unrecorded) == {"Nudge unit": 1}
+        assert dict(recording.unrecorded) == {"Cut unit": 1}
     finally:
         _close(window)
 
@@ -496,3 +498,54 @@ def test_a_clone_whose_moved_source_leaves_the_map_clips_as_by_hand() -> None:
         _close(window)
         _close(hand)
         close_window(replay)
+
+
+def _by_hand_with_a_turn(window):
+    """A stroke, a Paint Can click, a rectangle and a Select drag of a non-square region turned
+    once, each through MapView's mouse events (the turn through its menu entry and Enter)."""
+    from descape import region_transform
+
+    _quiet(window)
+    window.start_macro_recording()
+    window._on_tool_selected("draw")
+    window.terrain_panel.set_terrain(WATER)
+    window.brush_size_spin.setValue(2)
+    _drag(window, [(20, 20), (23, 20), (24, 22)])
+    window._on_tool_selected("fill")
+    window.terrain_panel.set_terrain(15)
+    _drag(window, [(21, 20)])
+    window._on_tool_selected("draw_rect")
+    window.terrain_panel.set_terrain(WATER)
+    _drag(window, [(30, 30), (34, 33)])
+    window._on_tool_selected("select")
+    _drag(window, [(18, 18), (25, 21)])
+    window.on_selection_transform(region_transform.ROTATE_CW)
+    assert window._apply_lift_key()
+    return window.stop_macro_recording()
+
+
+def test_edits_saved_from_history_run_like_a_recording_of_them(monkeypatch) -> None:
+    """TASK-733: the same gestures made with no recording, every row saved from History, then
+    run at another anchor, give the document the recorded macro gives there."""
+    from descape import macro_dialogs
+
+    recorder, hand, ran_recorded, ran_saved = (_shape_window("draw") for _ in range(4))
+    try:
+        recording = _by_hand_with_a_turn(recorder)
+        monkeypatch.setattr(hand, "start_macro_recording", lambda: True)
+        monkeypatch.setattr(hand, "stop_macro_recording", lambda: None)
+        _by_hand_with_a_turn(hand)
+        saved = []
+        monkeypatch.setattr(macro_dialogs, "prompt_save", lambda window, rec, **kw: saved.append((rec, kw)) or True)
+        assert hand._save_history_macro(range(1, len(hand.edit_history.records) + 1))
+        (from_history, kw), = saved
+        assert kw == {"source": macro_dialogs.HISTORY} and not from_history.unrecorded
+        assert [s.kind for s in from_history.steps] == ["stroke", "click", "shape", "region", "transform"]
+        for window, rec in ((ran_recorded, recording), (ran_saved, from_history)):
+            _quiet(window)
+            outcome = window.run_macro(_mac(rec, macro.ANCHOR_CURSOR), anchor_tile=(60, 50))
+            assert outcome.applied, outcome.message
+        assert _tiles(ran_saved) == _tiles(ran_recorded) != _tiles(hand)
+    finally:
+        for window in (recorder, hand, ran_recorded, ran_saved):
+            _close(window)

@@ -172,10 +172,13 @@ class UnitCard(QWidget):
         # _apply_stats places them; the caption becomes an icon once an install supplies one.
         self.stat_rows: dict[str, tuple[QLabel, QLabel]] = {}
         for field_id, caption_text, _icon in _STAT_FIELDS:
-            cap_label = QLabel(f"{caption_text}:")
+            # Parented and hidden until placed: a parentless label outlives its card into PyQt's exit cleanup (TASK-031.100).
+            cap_label = QLabel(f"{caption_text}:", self.stats_grid)
+            cap_label.hide()
             cap_label.setToolTip(caption_text)
             cap_label.setAccessibleName(caption_text)
-            value_label = QLabel("")
+            value_label = QLabel("", self.stats_grid)
+            value_label.hide()
             value_label.setTextInteractionFlags(Qt.TextSelectableByMouse)
             # Room for a 4-digit value, so the second pair column lines up across rows.
             value_label.setMinimumWidth(value_label.fontMetrics().horizontalAdvance("0000"))

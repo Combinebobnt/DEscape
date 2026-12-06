@@ -11,10 +11,11 @@ def test_sample_reads_schedstat_and_only_native_thread_rusage(monkeypatch):
     seen = []
     monkeypatch.setattr(ts.sys, "platform", "linux")
     monkeypatch.setattr(ts.time, "perf_counter", lambda: 3.0)
+    monkeypatch.setattr(ts.time, "thread_time_ns", lambda: 5555)
     usage = SimpleNamespace(ru_majflt=2, ru_minflt=7, ru_nvcsw=3, ru_nivcsw=4)
     monkeypatch.setattr(ts, "resource", SimpleNamespace(RUSAGE_THREAD=99, getrusage=lambda scope: seen.append(scope) or usage))
     got = ts.sample(lambda path: seen.append(path) or "123456789 987654321 42\n")
-    assert got == ts.ThreadSample(3.0, 123456789, 987654321, 2, 7, 3, 4, start=3.0, maj_before=2)
+    assert got == ts.ThreadSample(3.0, 5555, 987654321, 2, 7, 3, 4, start=3.0, maj_before=2)
     assert seen == [99, ts.SCHEDSTAT, 99]
 
 
@@ -58,10 +59,11 @@ def test_readable_schedstat_keeps_zero_and_classifies_runq_without_reading_sysct
     monkeypatch.setattr(ts.sys, "platform", "linux")
     monkeypatch.setattr(ts, "resource", SimpleNamespace(RUSAGE_THREAD=99, getrusage=lambda scope: usage))
     monkeypatch.setattr(ts.time, "perf_counter", lambda: clock.wall)
+    monkeypatch.setattr(ts.time, "thread_time_ns", lambda: clock.cpu_ns)
 
     def reader(path):
         assert path == ts.SCHEDSTAT, "sampler must not consult the sched_schedstats sysctl"
-        return f"{clock.cpu_ns} {clock.runq_ns} 1\n"
+        return f"0 {clock.runq_ns} 1\n"
 
     a = ts.sample(reader)
     assert a.runq_ns == 0 and a.cpu_ns == 1000000
@@ -71,13 +73,13 @@ def test_readable_schedstat_keeps_zero_and_classifies_runq_without_reading_sysct
 
 
 @pytest.mark.parametrize(("first", "last"), [(True, False), (False, True)])
-def test_schedstat_availability_transitions_do_not_subtract_different_cpu_clocks(monkeypatch, first, last):
-    clock = SimpleNamespace(wall=1.0, available=first)
+def test_schedstat_availability_transitions_keep_cpu_and_drop_runq(monkeypatch, first, last):
+    clock = SimpleNamespace(wall=1.0, available=first, cpu=1000000)
     usage = SimpleNamespace(ru_majflt=0, ru_minflt=0, ru_nvcsw=0, ru_nivcsw=0)
     monkeypatch.setattr(ts.sys, "platform", "linux")
     monkeypatch.setattr(ts, "resource", SimpleNamespace(RUSAGE_THREAD=99, getrusage=lambda scope: usage))
     monkeypatch.setattr(ts.time, "perf_counter", lambda: clock.wall)
-    monkeypatch.setattr(ts.time, "thread_time_ns", lambda: 1000000)
+    monkeypatch.setattr(ts.time, "thread_time_ns", lambda: clock.cpu)
 
     def reader(path):
         assert path == ts.SCHEDSTAT
@@ -86,9 +88,9 @@ def test_schedstat_availability_transitions_do_not_subtract_different_cpu_clocks
         return "900000000 1000000 1\n"
 
     a = ts.sample(reader)
-    clock.wall, clock.available = 1.1, last
+    clock.wall, clock.available, clock.cpu = 1.1, last, 61000000
     stats = ts.delta(a, ts.sample(reader))
-    assert stats.cpu_ms is None and stats.runq_ms is None and stats.kind() == "mixed"
+    assert stats.cpu_ms == 60 and stats.runq_ms is None and stats.kind() == "cpu"
 
 
 @pytest.mark.parametrize("platform", ["win32", "darwin"])
@@ -123,17 +125,16 @@ def test_delta_subtracts_native_counters_and_formats_units():
     assert ts.Delta(100, 3).text() == "cpu 3.0ms"
 
 
-def test_delta_marks_counter_resets_unknown_and_does_not_mix_clock_sources():
+def test_delta_marks_counter_resets_unknown_and_spans_fallback_samples():
     a = ts.ThreadSample(2, 20, 30, 4, 5, 6, 7)
     b = ts.ThreadSample(1, 10, 20, 1, 2, 3, 4)
     reset = ts.delta(a, b)
     assert reset.wall_ms == 0 and reset.cpu_ms is reset.runq_ms is reset.maj is None
     assert reset.maj_bounds == (None, None) and not reset.eligible()
     fallback = ts.ThreadSample(3, 900000000)
-    for first, last in ((a, fallback), (fallback, a)):
-        got = ts.delta(first, last)
-        assert got.cpu_ms is None and got.runq_ms is None and got.maj is None
-        assert got.kind() == "mixed"
+    got = ts.delta(a, fallback)
+    assert got.cpu_ms == pytest.approx(899.99998) and got.runq_ms is None and got.maj is None
+    assert ts.delta(fallback, a).cpu_ms is None
     assert ts.delta(fallback, ts.ThreadSample(4, 903000000)) == ts.Delta(
         1000, 3, maj_bounds=(None, None), wall_start=3, wall_end=4
     )
@@ -146,10 +147,11 @@ def test_sample_envelope_includes_reader_latency_at_each_endpoint(monkeypatch, e
     monkeypatch.setattr(ts.sys, "platform", "linux")
     monkeypatch.setattr(ts, "resource", SimpleNamespace(RUSAGE_THREAD=99, getrusage=lambda scope: usage))
     monkeypatch.setattr(ts.time, "perf_counter", lambda: clock.t)
+    monkeypatch.setattr(ts.time, "thread_time_ns", lambda: clock.cpu)
 
     def reader(path):
         clock.t += clock.delay
-        return f"{clock.cpu} 0 1"
+        return "0 0 1"
 
     a = ts.sample(reader)
     clock.t += 0.01
@@ -249,6 +251,18 @@ def test_sampler_brackets_reader_faults_with_pre_and_post_rusage(monkeypatch):
 def test_kind_exact_half_wall_boundaries(cpu, runq, maj, want):
     assert ts.DOMINANT_SHARE == 0.5
     assert ts.Delta(100, cpu, runq, maj).kind() == want
+
+
+@pytest.mark.skipif(ts.sys.platform != "linux", reason="Windows thread CPU time itself advances per ~15.6 ms tick")
+def test_sub_tick_spin_reads_nonzero_cpu_within_its_wall_span():
+    # schedstat's runtime lags a 4 ms tick, so a 0.3 ms spin read 0 CPU in 46-49 of 50 brackets.
+    for _ in range(5):
+        a = ts.sample()
+        end = ts.time.perf_counter() + 0.0003
+        while ts.time.perf_counter() < end:
+            pass
+        got = ts.delta(a, ts.sample())
+        assert 0 < got.cpu_ms <= got.wall_ms
 
 
 def test_zero_wall_never_claims_cpu_or_runq_dominance():

@@ -1,5 +1,5 @@
 """Tools > Macros' dialogs: the save prompt a stopped recording shows, and
-Manage Macros (rename, delete, anchor, run).
+Manage Macros (rename, edit steps, delete, anchor, run; the step editor is `macro_editor.py`).
 
 The save prompt offers the first free "Macro N", and a blank title keeps it.
 A title another macro has asks Yes/No to replace it, as Save as Prefab does,
@@ -39,6 +39,7 @@ from PyQt5.QtWidgets import (
 
 from descape import (
     macro,
+    macro_keybinds,
     macro_steps,
     macro_store,
     mirror_tools,
@@ -79,22 +80,37 @@ def pick_name(key: str, value) -> str | None:
     return None
 
 
-def step_lines(mac: macro.Macro) -> list[str]:
-    """One line per step, marked with what a run does to a stored option this build reads differently."""
-    lines = macro.describe_steps(mac, _TOOL_LABELS.get, pick_name)
-    prepared, index, reason = macro.prepare(mac, macro_steps.option_names_for, _TOOL_LABELS.get)
-    if prepared is None:
-        lines[index] += f"  [cannot run: {reason}]"
-        return lines
-    for i, ready in enumerate(prepared):
-        marks = [
-            *(f"{_option_label(name)} (default)" for name in ready.defaulted),
-            *(f"{_option_label(name)} (ignored)" for name in ready.ignored),
-            *(f"{_option_label(name)} (clamped)" for name in ready.clamped),
-        ]
-        if marks:
-            lines[i] += f"  [{', '.join(marks)}]"
-    return lines
+def step_lines(mac: macro.Macro, resolve=None) -> list[str]:
+    """One line per step, marked with what a run does to a stored option this
+    build reads differently. A call step names the macro `resolve` finds for it."""
+    return [step_line(index, step, resolve) for index, step in enumerate(mac.steps)]
+
+
+def step_line(index: int, step: macro.MacroStep, resolve=None) -> str:
+    """Step `index`'s line, marked "[cannot run: …]" when it refuses on its own, else with its option marks.
+    A call step's line names its macro's current title (`macro_store.resolver()`), or says it is not saved or unreadable."""
+    if step.kind == macro_steps.CALL:
+        found = resolve(step.data["macro"]) if resolve is not None else None
+        if isinstance(found, str):
+            return f'{index + 1}. Run macro file "{step.data["macro"]}"  [cannot run: it cannot be read: {found}]'
+        title = found.title if found is not None else None
+        return macro.step_text(index, step, _TOOL_LABELS.get, lambda key, _value: title if key == "macro" else None)
+    line = macro.step_text(index, step, _TOOL_LABELS.get, pick_name)
+    ready, reason = macro.prepare_step(index, step, macro_steps.option_names_for, _TOOL_LABELS.get)
+    if ready is None:
+        return f"{line}  [cannot run: {reason}]"
+    marks = [
+        *(f"{_option_label(name)} (default)" for name in ready.defaulted),
+        *(f"{_option_label(name)} (ignored)" for name in ready.ignored),
+        *(f"{_option_label(name)} (clamped)" for name in ready.clamped),
+    ]
+    return f"{line}  [{', '.join(marks)}]" if marks else line
+
+
+def where_text(window, mac: macro.Macro, resolve) -> str:
+    """`macro.anchor_text()` over `mac`'s expanded extent; a call that does not resolve counts as no tiles."""
+    expanded, _reason = window.macro_expansion(mac, resolve)
+    return macro.anchor_text(expanded.extent() if expanded is not None else macro.extent(mac), mac.anchor)
 
 
 def _option_label(name: str) -> str:
@@ -111,19 +127,32 @@ def _anchor_combo(anchor: str) -> QComboBox:
     return combo
 
 
+HISTORY = "history"
+
+
 class SaveMacroDialog(QDialog):
     """Title, anchor, the steps and what was not recorded; Save, Discard and, when
-    the recording can go on (a quit, or Record Macro's own stop), Cancel."""
+    the recording can go on (a quit, or Record Macro's own stop), Cancel. Steps
+    taken from the History window (`source` HISTORY) lose nothing unsaved, so
+    Cancel stands in for Discard and Escape needs no confirm."""
 
     SAVE, DISCARD, CANCEL, ESCAPED = "save", "discard", "cancel", "escaped"
 
     def __init__(
-        self, parent, recording, default_title: str, cancellable: bool, typed: str | None = None, anchor: str = macro.ANCHOR_CURSOR
+        self,
+        parent,
+        recording,
+        default_title: str,
+        cancellable: bool,
+        typed: str | None = None,
+        anchor: str = macro.ANCHOR_CURSOR,
+        source: str = "recording",
     ):
         super().__init__(parent)
-        self.setWindowTitle("Save Macro")
+        history = source == HISTORY
+        self.setWindowTitle("Save Steps as Macro" if history else "Save Macro")
         # Escape or the close button: Cancel when there is one, else a confirmed Discard.
-        self.choice = self.CANCEL if cancellable else self.ESCAPED
+        self.choice = self.CANCEL if cancellable or history else self.ESCAPED
         layout = QVBoxLayout(self)
         row = QHBoxLayout()
         row.addWidget(QLabel("Title:"))
@@ -145,15 +174,16 @@ class SaveMacroDialog(QDialog):
         self.step_list.addItems(macro.describe_steps(preview, _TOOL_LABELS.get, pick_name))
         self.step_list.setMinimumSize(360, 120)
         layout.addWidget(self.step_list, 1)
-        self.unrecorded_label = QLabel(recording.unrecorded_text())
+        self.unrecorded_label = QLabel(recording.unrecorded_text("Not saved" if history else "Not recorded"))
         self.unrecorded_label.setWordWrap(True)
         self.unrecorded_label.setVisible(bool(recording.unrecorded))
         layout.addWidget(self.unrecorded_label)
         buttons = QDialogButtonBox()
         save = buttons.addButton("&Save", QDialogButtonBox.AcceptRole)
         save.setDefault(True)
-        buttons.addButton("&Discard", QDialogButtonBox.DestructiveRole).clicked.connect(lambda: self._finish(self.DISCARD))
-        if cancellable:
+        if not history:
+            buttons.addButton("&Discard", QDialogButtonBox.DestructiveRole).clicked.connect(lambda: self._finish(self.DISCARD))
+        if cancellable or history:
             buttons.addButton(QDialogButtonBox.Cancel).clicked.connect(lambda: self._finish(self.CANCEL))
         buttons.accepted.connect(lambda: self._finish(self.SAVE))
         layout.addWidget(buttons)
@@ -177,9 +207,13 @@ class SaveMacroDialog(QDialog):
         return self.anchor_combo.currentData()
 
 
-def prompt_save(window, recording, cancellable: bool = False) -> bool:
-    """Offers to save a stopped (or, when `cancellable`, a still-running) recording.
-    False only when a `cancellable` prompt was cancelled."""
+def prompt_save(window, recording, cancellable: bool = False, source: str = "recording") -> bool:
+    """Offers to save a stopped (or, when `cancellable`, a still-running) recording,
+    or (`source` HISTORY) steps taken from the History window.
+    False only when a `cancellable` or History prompt was cancelled."""
+    if not recording.steps and source == HISTORY:
+        window._log_status("Save as Macro: none of the selected edits can be saved as macro steps")
+        return False
     if not recording.steps:
         missed = f" {recording.unrecorded_text()}" if recording.unrecorded else ""
         window._log_status(f"Macro recording stopped with no steps; nothing saved.{missed}")
@@ -188,7 +222,7 @@ def prompt_save(window, recording, cancellable: bool = False) -> bool:
     default = macro_store.default_title([m.title for m in macros])
     typed, anchor = None, macro.ANCHOR_CURSOR
     while True:
-        dialog = SaveMacroDialog(window, recording, default, cancellable, typed, anchor)
+        dialog = SaveMacroDialog(window, recording, default, cancellable, typed, anchor, source)
         choice = dialog.ask()
         # Asked again after a refusal or a declined discard: what the user typed and picked stays.
         typed, anchor = dialog.title_edit.text(), dialog.anchor()
@@ -223,8 +257,12 @@ def prompt_save(window, recording, cancellable: bool = False) -> bool:
             QMessageBox.warning(window, "Save Macro", f"The macro was not saved: {e}")
             continue
         set_current(window, saved.name)
+        _sync_keybinds(window)
         count = len(saved.steps)
-        window._log_status(f'Saved macro "{saved.title}" ({count} step{"" if count == 1 else "s"})')
+        if source == HISTORY:
+            window._log_status(f'Saved macro "{saved.title}" from {count} history step{"" if count == 1 else "s"}')
+        else:
+            window._log_status(f'Saved macro "{saved.title}" ({count} step{"" if count == 1 else "s"})')
         return True
 
 
@@ -233,6 +271,12 @@ def set_current(window, name: str | None) -> None:
     window._macro_current = name
     window._macro_any = name is not None or bool(macro_store.existing_names())
     window._update_tool_enabled()
+
+
+def _sync_keybinds(window) -> None:
+    from descape import macro_menu  # imports this module
+
+    macro_menu.sync_keybinds(window)
 
 
 class ManageMacrosDialog(QDialog):
@@ -248,6 +292,7 @@ class ManageMacrosDialog(QDialog):
         self.macro_list = QListWidget()
         self.macro_list.setMinimumWidth(180)
         self.macro_list.currentRowChanged.connect(self._picked)
+        self.macro_list.itemDoubleClicked.connect(lambda _item: self._edit_steps())
         left.addWidget(self.macro_list, 1)
         self.failure_label = QLabel()
         self.failure_label.setWordWrap(True)
@@ -268,6 +313,9 @@ class ManageMacrosDialog(QDialog):
         right.addWidget(self.step_list, 1)
         buttons = QHBoxLayout()
         self.rename_button = self._button(buttons, "&Rename…", "Give the selected macro a new title", self._rename)
+        self.edit_button = self._button(
+            buttons, "&Edit Steps…", "Reorder, repeat or remove the selected macro's steps", self._edit_steps
+        )
         self.delete_button = self._button(buttons, "&Delete…", "Delete the selected macro's file", self._delete)
         buttons.addStretch(1)
         self.run_here_button = self._button(
@@ -292,6 +340,7 @@ class ManageMacrosDialog(QDialog):
 
     def reload(self, select: str | None = None) -> None:
         self.macros, failures = macro_store.load_all()
+        self.resolve = macro_store.resolver(self.macros, failures)
         self.macros.sort(key=lambda m: macro_store.title_key(m.title))
         self.macro_list.blockSignals(True)
         self.macro_list.clear()
@@ -315,7 +364,8 @@ class ManageMacrosDialog(QDialog):
 
     def _show_selected(self, _row: int = -1) -> None:
         mac = self.selected()
-        for widget in (self.anchor_combo, self.rename_button, self.delete_button, self.run_here_button, self.run_recorded_button):
+        widgets = (self.anchor_combo, self.rename_button, self.edit_button, self.delete_button)
+        for widget in (*widgets, self.run_here_button, self.run_recorded_button):
             widget.setEnabled(mac is not None)
         self.step_list.clear()
         if mac is None:
@@ -323,8 +373,8 @@ class ManageMacrosDialog(QDialog):
             return
         self.anchor_combo.setCurrentIndex(self.anchor_combo.findData(mac.anchor))
         w, h = mac.map_size
-        self.where_label.setText(f"{macro.anchor_text(mac)}. Recorded on a {w}x{h} map.")
-        self.step_list.addItems(step_lines(mac))
+        self.where_label.setText(f"{where_text(self.window_, mac, self.resolve)}. Recorded on a {w}x{h} map.")
+        self.step_list.addItems(step_lines(mac, self.resolve))
 
     def _picked(self, _row: int) -> None:
         """A user's pick makes the macro current; a reload's own selection does not, so the newest-file fallback holds."""
@@ -357,11 +407,31 @@ class ManageMacrosDialog(QDialog):
             QMessageBox.warning(self, "Rename Macro", f"The macro was not renamed: {e}")
         self.reload(mac.name)
 
+    def _edit_steps(self) -> None:
+        from descape import macro_editor
+
+        mac = self.selected()
+        if mac is None:
+            return
+        saved = macro_editor.edit_steps(self, self.window_, mac)
+        if saved is not None:
+            self.reload(saved.name)
+            self.window_._log_status(f'Saved macro "{saved.title}" ({len(saved.steps)} step{"" if len(saved.steps) == 1 else "s"})')
+
     def _delete(self) -> None:
         mac = self.selected()
         if mac is None:
             return
         text = f'Delete the macro "{mac.title}"? This removes its file.'
+        callers = macro_store.callers(mac.name, self.macros)
+        if callers:
+            names = ", ".join(caller.title for caller in callers)
+            count = "1 macro calls" if len(callers) == 1 else f"{len(callers)} macros call"
+            them = "it" if len(callers) == 1 else "they"
+            text = (
+                f'Delete the macro "{mac.title}"? {count} it ({names}); '
+                f"{them} will refuse to run until that step is removed."
+            )
         if QMessageBox.question(self, "Delete Macro", text, QMessageBox.Yes | QMessageBox.No, QMessageBox.No) != QMessageBox.Yes:
             return
         try:
@@ -369,6 +439,7 @@ class ManageMacrosDialog(QDialog):
         except macro_store.MacroStoreError as e:
             QMessageBox.warning(self, "Delete Macro", str(e))
             return
+        macro_keybinds.forget(mac.name)
         if self.window_._macro_current == mac.name:
             self.window_._macro_current = None
         self.reload()
@@ -391,6 +462,7 @@ def manage(window) -> None:
     finally:
         set_current(window, window._macro_current)
         dialog.deleteLater()
+    _sync_keybinds(window)  # a rename or delete changes the Keybinds rows
     if request is not None:
         mac, where_recorded = request
         if where_recorded:

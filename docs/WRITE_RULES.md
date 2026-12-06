@@ -9,8 +9,12 @@ or `garrisoned_in_id`, or adding a write path. A new exception adds its
 one-line entry to `AGENTS.md` and its scope here. The `garrisoned_in_id`
 rule has no exception scope beyond `AGENTS.md`'s bullet. A macro's replay
 (GH #321) is not a write path of its own: it runs each recorded step through
-the handler a hand edit uses, from the recorded inputs, so every scope below
-applies to it unchanged.
+the handler a hand edit uses, from the recorded inputs, and a call step runs
+the called macro's steps the same way, so every scope below applies to it
+unchanged. A turned or flipped run (Tools > Macro Orientation,
+`descape/macro_transform.py`) maps a step's inputs (points, picks, the
+ghost's pending state through `mirror_tools`, and key counts) and drives the
+same handlers.
 
 ## Per game (GH #67)
 
@@ -81,9 +85,27 @@ the variable or such files):
   4-neighbour rule agrees with the stored shape on about 21% (5,325 of 25,580
   and 9,567 of 45,416), so the 1999 data does not explain the disagreement.
   Frame 0 on every Age of Kings wall and on 58,222 of The Conquerors' 58,334.
+- What a wall draws with the 1999 art (measured 2026-11-30 on the 200
+  distinct files that place a wall: 151 The Conquerors, 27 Age of Kings, 22
+  of band 1.23): its neighbour-derived shape, by the rule every view already
+  has for a radian-encoded file (`unit_sprites.wall_drawn_shape()`, draw-only),
+  and no new rule.
+  - The stored index is noise. Walls inside a straight run along x store the
+    five indices 3,017 / 2,735 / 2,293 / 2,536 / 2,351 times and along y
+    3,001 / 2,792 / 2,312 / 2,323 / 2,312, in Ensemble's own campaign files
+    as in the rest (per file, the 8-neighbour table agrees on 16% to 25% of
+    walls from the first decile to the ninth). The 1999 game shows those
+    campaigns' walls joined, so it does not draw the stored value.
+  - All 200 files are radian-encoded by `file_is_radian()` (one non-literal
+    wall is enough), none integer-encoded, so none draws a stored index.
+  - The 1999 wall art holds the five shapes in AoE2:DE's order: each frame of
+    walls 72, 117 and 155 overlaps the same frame of AoE2:DE's wall best
+    (0.75 to 0.98 of the joined area, against at most 0.86 for another frame).
 - Gates: Age of Kings' 770 all store 0. The Conquerors' 2,970 store 0 (2,770)
   or a real angle inside one turn (200, mostly π/4 and π/2): the 1999 data
-  does not change that a gate's orientation is its const.
+  does not change that a gate's orientation is its const. Every graphic and
+  drawn piece of its 32 gate consts holds one angle, so a stored angle
+  selects nothing and the gate draws by its const.
 - Terrains 33 and 34, obsolete in AoE2:DE, are snow land in the 1999 data
   (15,415 and 47,900 tiles in 101 Conquerors files), named from its `.dat`.
 - Consts the 1999 `.dat` lacks: 184 distinct, 26,934 placements, all in 39
@@ -136,6 +158,35 @@ header-2 file:
   agrees on 3,758 of 17,725, about 21% as in the 1999 files.
 - Gates: 676 of 677 store 0, the other an angle inside one turn.
 
+The Age of Empires figures (TASK-515) come from the 64 scenarios of one
+install with Rise of Rome (9 loose `.scx`, 55 inside its campaign files;
+252,618 placements, 2026-12-02), read with the game's own data (`aoe1`).
+Its files are view-only, so these are draw rules. The wall, cliff and
+terrain texture ones are re-checked by `tests/test_aoe1_corpus.py`, run as
+`pytest -m corpus tests/test_aoe1_corpus.py --aoe1-dir <install>` (it skips
+without the option):
+
+- Every placed const is in the `.dat`.
+- Walls (72, 117 and 155; 6,383 in 39 files) store a real shape, unlike the
+  1999 files': `k*2π/3` radians (233 store 3.0944 or 4.0944, which
+  `variant_index()` reads as 1 and 2), and their art holds three frames: 0 a
+  run along x, 1 a run along y, 2 the block. A wall between two walls on one
+  axis only stores that axis's run on 4,340 of 4,363, a wall with at most
+  one neighbour the block on all 944, a corner the block on 1,016 of 1,076.
+  So a wall draws its stored index, and no neighbour rule applies. These
+  consts hold 3 angles, not 5, so `unit_kind.wall_consts()` lists none of
+  them and no wall rule above (the lone-wall draw, `set_wall_variant()`)
+  reaches them.
+- Cliffs: the class-34 consts 264..273. All 5,540 placed (264..272) store an
+  integer frame their SLP really holds; the SLPs fill their unused slots with
+  3 x 3 placeholder frames, which no placement stores.
+- ANGLE: 872 of 8,582 placements, in 23 files, store an integer 1..7 where
+  the rest store radians. Each is read as radians; what the game draws for
+  the integers is not measured.
+- Buildings hold two or three looks (Town Centre 109 stores 0, 1 or 2: 144,
+  12 and 15 placements) and draw the stored one; what picks it in the game
+  is not measured.
+
 ## The compatibility view's writer (TASK-057)
 
 A scenario saved by a newer game version opens in compatibility mode
@@ -185,7 +236,12 @@ header-3 file (`scenario_format.HD_DE`), which HD saves as `.scx` as well
 as `.aoe2scenario`, may still save as `.scx`, never `.scn` or `.scx2`. An
 AoE2:DE file that was only renamed to `.scx` is refused on plain Save too
 (nothing tells its DE bytes apart from a script's DE bytes aimed at an
-older original): it saves through Save As as `.aoe2scenario`. Save As adds the document's own
+older original): it saves through Save As as `.aoe2scenario`. An `.aoescn`
+name (Age of Empires: Definitive Edition) is refused for every document
+but that game's own and a 1997-layout file already named `.aoescn`, and
+`check_destination()` refuses an AoE:DE document under any name, an
+unedited copy included: its bands have no `ALLOWED` family, so nothing is
+ever written from one. Save As adds the document's own
 suffix (`.aoe2scenario`, or a pre-DE file's band suffix) to a typed name
 with no scenario suffix, asking before that replaces an existing file.
 The fixture generators under `tools/` write fixed DE donors to the names
@@ -203,7 +259,23 @@ An Age of Empires (1997) / Rise of Rome file (data version 1.15) stores no
 (`scenario_format.absent_unit_fields()`, defaulted in the fast unit codec,
 never in the library). Its band has no `ALLOWED` family and
 `scenario_format.converts()` refuses it, so no write path ever encodes one
-of its units. `tests/test_aoe1_format.py`.
+of its units. `tests/test_aoe1_format.py`. Shown with Return of Rome's data,
+its live consts follow an id map (the third `unit_const` exception, below).
+An Age of Empires: Definitive Edition `.aoescn` file (band 3.13) lacks the
+same two fields and is held the same way: no `ALLOWED` family, no
+conversion, and the same id map under Return of Rome's data.
+`tests/test_aoede_format.py`.
+
+An Age of Kings file (data version 1.20) stores `garrisoned_in_id` 0, not
+-1, for a unit with no host. That 0 reads as -1 at load, on the live units
+only (`scenario_format.no_host_value()`, `scenario_io._read_no_host()`), so
+every reader sees the one encoding. The stored bytes stay verbatim: the band
+has no units family in `ALLOWED`, so no write path encodes one of its units
+back into a 1.20 file (Convert to .aoe2scenario writes the -1, DE's own "no
+host"), and `tests/test_legacy_write.py` fails if one is added before the
+-1 -> 0 encode. This is a read, not a change of an existing unit's field.
+For such a file a live unit's `garrisoned_in_id` and its raw span differ, so
+a check that encodes live units against the spans must expect it.
 
 ## The exceptions to "verbatim"
 
@@ -238,8 +310,8 @@ verbatim (`AGENTS.md`'s GAIA rule). The exceptions, in `AGENTS.md`'s order:
 - *Region turn's unit images* (GH #197: Rotate, Edit > Flip Selection
   and, since GH #245, a wheel bound to Rotate preview, or to Brush size or
   rotate preview where no brush applies, and since GH #356 their "or
-  selection" forms where no Units-mode selection exists, on a
-  just-pasted region,
+  selection" forms where no Units-mode selection exists, and the Select
+  tool's rotate knob (TASK-255), on a just-pasted region,
   all through `ViewerWindow.on_region_transform()`), via
   `region_transform.transform_block()`.
   Scope: only a block being re-pasted in place of the paste it undoes,
@@ -261,13 +333,18 @@ verbatim (`AGENTS.md`'s GAIA rule). The exceptions, in `AGENTS.md`'s order:
 - *Selection transform's in-place unit images* (TASK-256: Edit > Flip
   Selection and Rotate Selection's Rotate Group pair on a Units-mode
   selection, and Flip, Rotate Group and the Rotate actions on a committed
-  Select region, all through `ViewerWindow.on_selection_transform()` or
-  `_transform_region()`), planned by `region_transform.plan_in_place()`.
+  Select region, and the Select tool's rotate knob (TASK-255) on either,
+  all through `ViewerWindow.on_selection_transform()`,
+  `_transform_region()` or the lift's `_lift_step()`, and since TASK-448 a
+  drag of the committed region, `on_region_move()` to `_move_region()`,
+  which re-applies a turned lift's rotation writes), planned by
+  `region_transform.plan_in_place()`.
   Scope: existing units only (the selection plus what it holds, or the
   units Copy Region would capture plus what they hold, plus each gate's
   corner pieces wherever their anchor tile is), edited in place
   so each keeps its `reference_id`, list slot, owner and every other
-  field, and only the eight D4 elements. Every value comes from the same
+  field, and only the eight D4 elements composed with a whole-tile move
+  (TASK-448; a move itself writes no facing and no const). Every value comes from the same
   functions as Map mirroring and the region turn (`mirror_tools.unit_image()`):
   an ANGLE facing through `facing_image()`, written by `set_rotation()`;
   a wall's shape index through `wall_index_image()`, in an
@@ -286,9 +363,11 @@ verbatim (`AGENTS.md`'s GAIA rule). The exceptions, in `AGENTS.md`'s order:
   `tests/test_region_transform.py`. Allowed for its own reason, not the
   *Wall shapes re-derived from neighbours* bullet's: the permuted value is the
   element's image of a shape or facing the game already accepted, the
-  same reason Mirror Map and the region turn may write it. Each step
-  re-plans from the first state with the element composed since, so a
-  run of flips and turns cannot drift.
+  same reason Mirror Map and the region turn may write it, except that a
+  step with a non-zero offset re-derives carried walls' and their
+  neighbours' shapes by that bullet's move clause, which overrides the image. Each step
+  re-plans from the first state with the element and offset composed
+  since, so a run of flips, turns and moves cannot drift.
 - *Map mirroring's unit images*, via `mirror_tools.plan_mirror_units()`.
   This one transforms nothing in place: it derives a NEW unit's rotation
   from its source's and `UnitEditModel.add()`s it, so there is no model
@@ -388,8 +467,9 @@ verbatim (`AGENTS.md`'s GAIA rule). The exceptions, in `AGENTS.md`'s order:
   position, unless a turn pending on the drop (GH #280) also swaps its
   const, when its old tiles are its stored footprint and its new tiles
   the turned one), and a move's rewrites (GH #266: a wall carried onto another
-  tile by a drag, group drag, arrow nudge, the Inspector's X or Y, or
-  Scatter's move mode takes the shape its new neighbours give it, and a
+  tile by a drag, group drag, arrow nudge, the Inspector's X or Y,
+  Scatter's move mode or a moved Select region (TASK-448, `_move_region()`,
+  through `scenario_move_plan()` with no gate swap) takes the shape its new neighbours give it, and a
   wall that stays takes the one its neighbours give it when a tile beside
   it starts or stops holding a connector because a wall moved; a gate's
   own move reshapes walls only under the GH #194 option), and the rewrites
@@ -485,8 +565,10 @@ verbatim (`AGENTS.md`'s GAIA rule). The exceptions, in `AGENTS.md`'s order:
   and for any target gate.
 - *Place Unit's placement rotation* (GH #172: the hover ghost turned by
   the wheel's rotate binding, Ctrl+wheel by default, or the Rotate actions
-  before a click, or set by the Eyedropper's Units-mode pick,
-  `ViewerWindow.pick_unit_value()`). The value a new unit
+  before a click, set by the Eyedropper's Units-mode pick,
+  `ViewerWindow.pick_unit_value()`, or turned with a macro run's pick,
+  `facing_image()` / `reorient_piece_frame()` through
+  `macro_transform.Turn.turn_pick()`). The value a new unit
   is `add()`ed with, and the ghost drawn with, comes only from
   `place_rotation.rotation_for()`, and the owner never changes it. An ANGLE
   const gets a facing on its own frame grid, GAIA's included (GH #217: the
@@ -609,13 +691,22 @@ for the square grid; that is draw-only, and no write path may use it. Every
 view draws a wall with at most one neighbour as the tower whatever its stored
 index, and every wall of a radian-encoded file by its neighbours
 (`unit_sprites.wall_drawn_shape()`); that is draw-only too, and no write path
-may use it. A pre-DE file's trees draw with the variant AoE2:DE's importer
+may use it. The 1999 game's and HD Edition's own art keeps that rule (the
+measurements above: such a file's stored wall index is noise). A pre-DE file's trees draw with the variant AoE2:DE's importer
 gives them (`legacy_import.drawn_rotation_overrides()`, merged into the same
-override dict); that is draw-only as well, and no write path reads it.
+override dict), unless the active game's own art holds the stored variants
+(`Game.legacy_tree_variants`: the 1999 game and HD Edition draw them as
+stored); that is draw-only as well, and no write path reads it. An Age of
+Empires 1.15 or `.aoescn` file shown through an id map draws each unit the map moved from a
+one-frame stored id onto a cyclable tree or eye-candy const, while it stores
+rotation 0, with a variant picked by a fixed hash of its `reference_id`
+(`id_map.drawn_variant_overrides()`, merged into the same dict), so a forest
+shows the spread of looks AoE1 gave it by const; draw-only too, and no write
+path reads it.
 
-## The two exceptions to "a placed unit's `unit_const` never changes"
+## The three exceptions to "a placed unit's `unit_const` never changes"
 
-`AGENTS.md` states the rule and its two writers. Their exact scope:
+`AGENTS.md` states the rule and its three writers. Their exact scope:
 
 - `replace_type()` is user-directed, from Edit > Find and Replace only (GH
   #144), and from a recorded Find and Replace step that a macro's replay (GH
@@ -667,6 +758,26 @@ override dict); that is draw-only as well, and no write path reads it.
   and the *Selection transform* writes the turned frame right after it
   through `set_variant()`; the mirror and the region turn carry it on the
   new unit.
+- The *id map* (TASK-515.08, `descape/id_map.py`) sets every live unit's
+  const of an Age of Empires 1.15 or Age of Empires: Definitive Edition
+  `.aoescn` document (TASK-516) from a table while Return of
+  Rome's data shows it, and puts the stored consts back
+  (`LoadedScenario.stored_ids`) when other data shows it. `apply()` and
+  `restore()` raise unless the document is legacy, has no `ALLOWED`
+  family, is refused by `scenario_format.converts()` and has an
+  `id_space()`: a view-only document whose save and Convert are refused
+  under every Game data choice, and whose units would be written from their
+  original bytes anyway. `id_map.sync()`, their entry point, does
+  nothing for a document with no id space and no stored ids (AoE2:DE's, a
+  converted one). Its only callers are `batch_api._activate()` and the
+  viewer's `viewer_game_root.sync_id_map()` (load and Game data switch),
+  plus one dev-only caller that renders and never saves:
+  `tools/gen_aoe1_id_map_review_pack.py`, whose inject calls `apply()` with
+  a copy of the table lacking one row. It
+  touches only `unit_const`, keeps the list slots, and bumps `unit_gen` only
+  when a const changed. A block copied from a mapped document is marked
+  `mapped` and refused as a prefab, and pastes nowhere (legacy).
+  `tests/test_id_map.py`.
 - Map mirroring is not an exception to this rule: it never changes a placed
   gate's or object's const, it `add()`s a *new* one whose const comes from
   `mirror_tools.reorient_gate_const()` or `reorient_object_const()` and

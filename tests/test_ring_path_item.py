@@ -528,3 +528,103 @@ def test_bounds_contain_the_plain_items_and_never_stroke() -> None:
         plain.setBrush(brush)
         assert bounds.contains(plain.boundingRect()), name
         assert item.shape() == item.path(), name
+
+
+# -- TASK-649: a bucket's exact level assembles from per-ring parts ---------------------
+
+
+def _part_cases() -> list[np.ndarray]:
+    from descape.ring_path_item import RING_CHUNK_POINTS
+
+    k = RING_CHUNK_POINTS
+    dup_start = _circle(50, 50, 20, n=k)
+    dup_start = np.vstack([dup_start[:1], dup_start[:1], dup_start])
+    dup_end = _circle(150, 60, 30, n=k + 1)
+    dup_end = np.vstack([dup_end, dup_end[-1:], dup_end[-1:]])
+    return [
+        _circle(10, 10, 5, n=k),
+        np.zeros((0, 2)),
+        _circle(80, 90, 25, n=k + 1),
+        dup_start,
+        dup_end,
+        # Starts on dup_end's last point: a duplicate across a ring boundary stays.
+        np.vstack([dup_end[-1:], _band(0, 200, 120)]),
+        np.array([[3.0, 4.0]]),
+        *_sloped_rings()[0][2:4],
+    ]
+
+
+def _old_bounds(rings):
+    points = [r for r in rings if len(r)]
+    if not points:
+        return None
+    stacked = np.vstack(points)
+    (x0, y0), (x1, y1) = stacked.min(axis=0), stacked.max(axis=0)
+    return (x0, y0, x1 - x0, y1 - y0)
+
+
+def test_parts_prepared_in_any_split_assemble_the_batched_exact_level() -> None:
+    """Kept and changed rings are prepared in separate batches; every split
+    must give the level, spans and bounds the one-batch constructor gives."""
+    from descape.qt_points import ring_path_from_points
+    from descape.ring_path_item import RingGeometry, RingSet, _dedupe_rings, _Level, prepare_parts
+
+    rings = _part_cases()
+    geometries = [RingGeometry(r, r, 0.0) for r in rings]
+    exact = _dedupe_rings(rings)
+    want = _Level(exact, [ring_path_from_points(r) for r in exact])
+    for i in range(len(geometries) + 1):
+        got = _Level.from_parts(prepare_parts(geometries[:i]) + prepare_parts(geometries[i:]))
+        assert len(got.rings) == len(want.rings), i
+        assert all(np.array_equal(a, b) for a, b in zip(got.rings, want.rings, strict=True)), i
+        for name in ("boxes", "ring_boxes"):
+            assert np.array_equal(getattr(got, name), getattr(want, name)), (i, name)
+        assert got.spans == want.spans, i
+        assert _elements(got.path) == _elements(want.path), i
+        bounds = RingSet(geometries, 4.0, parts=prepare_parts(geometries[:i]) + prepare_parts(geometries[i:])).bounds
+        old = _old_bounds(exact)
+        assert (bounds.x(), bounds.y(), bounds.width(), bounds.height()) == old, i
+
+
+def test_column_reductions_equal_the_axis_forms() -> None:
+    from descape.ring_path_item import _reduce_columns, _split_deduped
+
+    points = np.vstack(_part_cases())
+    starts = np.array([0, 3, 64, 65, 200, len(points) - 1])
+    for ufunc in (np.minimum, np.maximum):
+        assert np.array_equal(_reduce_columns(ufunc, points, starts), ufunc.reduceat(points, starts, axis=0))
+    owner = np.repeat(np.arange(4), [10, 0, len(points) - 20, 10])
+    keep = np.ones(len(points), dtype=bool)
+    keep[1:] = (owner[1:] != owner[:-1]) | np.any(points[1:] != points[:-1], axis=1)
+    want = np.split(points[keep], np.searchsorted(owner[keep], np.arange(1, 4)))
+    got = _split_deduped(points, owner, 4)
+    assert all(np.array_equal(a, b) for a, b in zip(got, want, strict=True))
+
+
+def test_empty_sets_and_parts_build_the_empty_level() -> None:
+    from descape.ring_path_item import RingSet, _Level, prepare_parts
+
+    empty = RingSet([], 4.0)
+    assert empty.bounds.isNull() and empty.exact_path.isEmpty() and empty.level_rings(0) == []
+    level = _Level.from_parts(prepare_parts([]))
+    assert level.boxes.shape == (0, 4) and level.ring_boxes.shape == (0, 4) and level.spans == []
+
+
+def test_parts_are_read_only_and_parts_is_keyword_only() -> None:
+    from PyQt5.QtGui import QPainterPath
+
+    from descape.ring_path_item import RingGeometry, RingSet, prepare_parts
+
+    geometry = RingGeometry(_circle(10, 10, 5, n=70), _circle(10, 10, 5, n=70), 0.0)
+    (part,) = prepare_parts([geometry])
+    for array in (part.points, part.boxes, part.ring_box):
+        with pytest.raises(ValueError):
+            array[0] = 0
+    with pytest.raises(TypeError):
+        RingSet([geometry], 4.0, [QPainterPath()])
+    ring_set = RingSet([geometry], 4.0, parts=[part])
+    assert ring_set.holds([geometry]) and not ring_set.holds([geometry._replace()]) and not ring_set.holds([])
+
+
+def _elements(path):
+    return [(path.elementAt(i).type, path.elementAt(i).x, path.elementAt(i).y) for i in range(path.elementCount())]

@@ -499,6 +499,62 @@ def test_a_layout_saved_while_grown_comes_back_with_the_default_row(window):
     assert window.height() - window.centralWidget().height() == before
 
 
+def _rows_clear_the_list(panel) -> None:
+    """The wrapped button row sits under the list and the Preview row over it, never across."""
+    from PyQt5.QtCore import QPoint
+
+    def span(widget) -> tuple[int, int]:
+        top = widget.mapTo(panel, QPoint(0, 0)).y()
+        return top, top + widget.height()
+
+    buttons, preview = panel.new_objective_button.parentWidget(), panel.all_radio.parentWidget()
+    list_top, list_bottom = span(panel.tree)
+    assert span(buttons)[0] >= list_bottom, (span(buttons), (list_top, list_bottom))
+    assert span(preview)[1] <= list_top, (span(preview), (list_top, list_bottom))
+    for row in (buttons, preview):
+        assert row.height() >= row.layout().heightForWidth(row.width()), "a row shorter than its wrap"
+
+
+def test_wrapped_buttons_stay_under_the_list_in_a_small_window(window):
+    """TASK-747: at 1024x600 the button row wraps; the list must not run under it."""
+    panel = window.objectives_panel
+    _front(window, window.objectives_dock)
+    one_line_fit = panel.fit_height()
+    window.resize(1024, 600)
+    _settle()
+    _front(window, window.objectives_dock)
+    buttons = panel.new_objective_button.parentWidget()
+    one_line = buttons.layout().sizeHint().height()
+    wrapped = buttons.layout().heightForWidth(buttons.width())
+    assert wrapped > one_line, "the row should wrap at this width"
+    assert panel.fit_height() >= one_line_fit + wrapped - one_line, "fit_height() counts the wrapped lines"
+    _rows_clear_the_list(panel)
+
+
+def test_the_objectives_tab_grows_to_fit_wrapped_buttons(window):
+    """Fronted in a window whose half height allows it, the tab grows to the wrapped rows too."""
+    panel = window.objectives_panel
+    window.resize(1024, 800)
+    _settle()
+    _front(window, window.objectives_dock)
+    buttons = panel.new_objective_button.parentWidget()
+    assert buttons.height() > buttons.layout().sizeHint().height(), "the row should wrap at this width"
+    assert panel.fit_height() <= window.height() // 2
+    assert panel.height() >= panel.fit_height(), "the list and its wrapped buttons show without scrolling"
+    _rows_clear_the_list(panel)
+
+
+def test_wrapped_rows_stay_clear_of_the_list_in_a_small_floating_dock(window):
+    dock = window.objectives_dock
+    dock.setFloating(True)
+    _settle()
+    dock.resize(300, 400)
+    for _ in range(3):
+        _settle()
+    assert dock.isFloating() and dock.isVisible()
+    _rows_clear_the_list(window.objectives_panel)
+
+
 def test_reset_layout_docks_a_floating_dock_back_behind_the_log(window):
     dock = window.objectives_dock
     dock.setFloating(True)

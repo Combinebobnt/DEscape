@@ -70,7 +70,6 @@ commit's readback), from raising regardless of which document loaded last.
 
 from __future__ import annotations
 
-import operator
 import struct
 from collections.abc import Mapping, Sequence
 from contextlib import contextmanager
@@ -99,6 +98,8 @@ from descape import (
     unlinked_fields,
 )
 from descape.edit_history import EditHistory, UnitDiffRecord
+from descape.edit_history import drop_unchanged_players as _drop_unchanged_players
+from descape.edit_history import same_items as _same_items
 from descape.scenario_io import LoadedScenario
 
 # str32's length prefix is a fixed 4-byte signed int in every DE structure
@@ -500,12 +501,6 @@ def new_unit(
 UnitState = tuple[float, float, float, float, int, int, int, int, int | None]
 
 
-def _same_items(a: Sequence, b: Sequence) -> bool:
-    """Same length and the same object at every index, by identity: Unit's
-    value equality would let a distinct but equal unit answer for another."""
-    return len(a) == len(b) and all(map(operator.is_, a, b))
-
-
 def _capture_flag_or_none(unit: Unit) -> int | None:
     """`unit.capture_flag` raw, or None where the link is unsupported (it
     raises) or the attribute is absent (a pre-1.59 unit after a depoison()).
@@ -577,24 +572,11 @@ class UnitSnapshot:
     """One side of a unit undo record. `players` holds only the player
     indices the edit actually touched -- 1 for move/add/remove, 2 for
     reassign. A press that declares all 9 (Convert, Erase) is pruned to
-    those at commit (_drop_unchanged_players())."""
+    those at commit (edit_history.drop_unchanged_players())."""
 
     players: dict[int, PlayerListSnapshot] = field(default_factory=dict)
     next_unit_id: int = 0
     dirty: bool = False
-
-
-def _drop_unchanged_players(before: UnitSnapshot, after: UnitSnapshot) -> None:
-    """Removes from both sides every player the edit left as it was: the same
-    units in order, the same blob slots, equal states (TASK-031.18). Convert
-    and Erase capture all nine players because the touched set is unknown at
-    press. Restoring an unchanged player writes what is already there, so a
-    pruned record restores the same document."""
-    for player in list(before.players):
-        then, now = before.players[player], after.players[player]
-        if _same_items(then.units, now.units) and _same_items(then.blobs, now.blobs) and then.states == now.states:
-            del before.players[player]
-            del after.players[player]
 
 
 @dataclass
@@ -1049,8 +1031,8 @@ class UnitEditModel:
         Unit puts over a run (GH #159, wall_run.apply_gate_plan), the
         walls beside a moved gate's old and new site (GH #194,
         wall_run.apply_gate_move_plan) and a move's walls (GH #266): a wall
-        a drag, group drag, arrow nudge, Inspector X/Y edit or Scatter's
-        move mode carries onto another tile, and the walls beside the tile
+        a drag, group drag, arrow nudge, Inspector X/Y edit, Scatter's
+        move mode or a moved Select region (TASK-448) carries onto another tile, and the walls beside the tile
         it left and the one it reached (wall_run.scenario_move_plan(),
         written by wall_run.apply_move_plan() or the viewer's
         _apply_wall_reshapes()). A wall a move or a gate move leaves with no

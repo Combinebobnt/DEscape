@@ -439,18 +439,37 @@ def test_the_texture_cache_drops_the_least_recently_used_load_past_its_byte_budg
     monkeypatch.setattr(asset_source, "TEXTURE_CACHE_BUDGET_BYTES", 2 * one)
     first_a = asset_source.terrain_texture_at(a, small)
     asset_source.terrain_texture_at(other, small)
+    assert asset_source.textures_loaded([a, other], [16])
     assert asset_source.terrain_texture_at(a, small) is first_a, "a hit marks a as recently used"
     assert asset_source.texture_cache_stats() == (2, 2 * one) and len(counted_opens) == 2
     asset_source.terrain_texture_at(a, asset_source.terrain_texture_size(8))
     assert asset_source.terrain_texture_at(a, small) is first_a, "a survived; other was least recent"
     assert asset_source.texture_cache_stats()[1] <= 2 * one
     opened = len(counted_opens)
+    assert not asset_source.textures_loaded([other], [16])
     assert asset_source.prefetch_terrain_textures([other], [16]) == 1, "a dropped load is loaded again"
     asset_source.terrain_texture_at(other, small)
     assert len(counted_opens) == opened + 1
     big = asset_source.terrain_texture_at(a, large)
     assert big.nbytes > 2 * one and asset_source.texture_cache_stats() == (1, big.nbytes), "one oversize load stays"
     assert asset_source.terrain_texture_at(a, large) is big
+
+
+def test_textures_loaded_checks_each_size_and_variant_and_leaves_pending_loads_to_prefetch(texture_install, monkeypatch):
+    a, b, _other = texture_install
+    monkeypatch.setattr(asset_source, "_prefetch_executor", _InlineExecutor())
+    ids = [a, b, 10**6]  # shared file and a missing file
+    asset_source.terrain_texture_at(a, REFERENCE_SIZE)
+    assert asset_source.textures_loaded(ids, [REFERENCE_PX])
+    assert not asset_source.textures_loaded(ids, [REFERENCE_PX, 16])
+    assert not asset_source.textures_loaded(ids, [REFERENCE_PX], angled=True)
+
+    assert asset_source.prefetch_terrain_textures(ids, [REFERENCE_PX], angled=True) == 1
+    assert not asset_source.textures_loaded(ids, [REFERENCE_PX], angled=True), "pending is not resident"
+    assert not asset_source.textures_loaded(ids, [REFERENCE_PX]), "prefetch must cancel the other variant"
+    asset_source.terrain_texture_at(a, REFERENCE_SIZE, angled=True)
+    assert asset_source.textures_loaded(ids, [REFERENCE_PX], angled=True)
+    assert asset_source.textures_loaded(ids, [REFERENCE_PX])
 
 
 class _InlineExecutor:

@@ -402,11 +402,11 @@ class BlockerGrid:
                     continue
                 self._insert((player_id, index), player_id, unit)
 
-    def _insert(self, order: tuple[int, int], player_id: int, unit) -> None:
+    def _insert(self, order: tuple[int, int], player_id: int, unit, x: float | None = None, y: float | None = None) -> None:
         const = unit.unit_const
         if const not in self._shapes:
             self._shapes[const] = _shape(const)
-        theirs = _boxes_for(self._shapes[const], unit.x, unit.y)
+        theirs = _boxes_for(self._shapes[const], unit.x if x is None else x, unit.y if y is None else y)
         if not theirs:
             return
         row = (order, player_id, unit, theirs)
@@ -419,6 +419,14 @@ class BlockerGrid:
         self._next_index[player_id] = index + 1
         if unit.garrisoned_in_id == -1:
             self._insert((player_id, index), player_id, unit)
+
+    def add_at(self, player_id: int, unit, x: float, y: float) -> None:
+        """add() for `unit` as if it stood at (x, y): a group spread checks
+        each member against the members already placed (TASK-255)."""
+        index = self._next_index.get(player_id, 0)
+        self._next_index[player_id] = index + 1
+        if unit.garrisoned_in_id == -1:
+            self._insert((player_id, index), player_id, unit, x, y)
 
     def blocker(self, unit_const: int, x: float, y: float, exclude=()):
         mine = boxes(unit_const, x, y)

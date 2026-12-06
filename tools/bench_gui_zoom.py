@@ -69,6 +69,14 @@ lands); --no-preframes keeps them off. Each row's `fmt` is the canvas blit's for
 (RGB32 or RGB888) and `pf` the worst canvas paint's frame outcome: `hit`, or `miss`
 and its reason (`none` rendered, `key` mismatch, `stale` chunks). A `preframes` line
 per pass counts the G1 population's first-frame hits and names each over-gate miss.
+--blit-trace wall|counters splits each hit's blit into setup, drawImage and restore
+(tools/bench_blit_trace.py, TASK-031.92) into GATES.blit_trace.
+
+Every run records layer mask work on the GUI thread (tools/bench_mask_trace.py,
+TASK-031.94) into GATES.mask_trace: synchronous loads, live queue lookups and parks,
+and each queued completion callback. --cold-layer-mask drops every loaded mask and
+stops seeding before the passes, and fails the run unless a 1920 px mask was
+demanded cold in a margin chunk; --inject-mask-completion-ms is its flag's control.
 
 The window warms the zoom-out reach as the app does (TASK-031.11: the chunks the
 widest view at a level reads, zoomed out about the wheel anchor); --no-reach keeps it
@@ -79,7 +87,9 @@ accepted clicks over G3 whose latency signature is a margin-warm tick (the reach
 on a margin warmer, so it is counted there).
 
 Level-warm ticks run on a short budget while the canvas takes input, as in the app
-(TASK-031.80); --no-input-budget keeps every tick on the idle budget. Each tick is judged
+(TASK-031.80); --no-input-budget keeps every tick on the idle budget. A pack derive's
+slices shrink to level_warm.INPUT_PACK_TILES during input too (TASK-031.98);
+--no-input-pack-slice keeps them at PACK_WARM_TILES. Each tick is judged
 against the budget it ran under: a walk-dominant tick over it by more than 1 ms is the
 step tail, one at the idle budget inside a roll the first notch (no input seen yet).
 Under G3's signatures, a `queue holders` line per over-gate click names everything that
@@ -99,7 +109,10 @@ control for the cap's check. GATES' margin_warm starts record each load entry's 
 ({t, mip, chunks, pending, deadline, refused}); --freeze-pending-deadline hands the entry its
 deadline as read at start, as before D7 was read per tick, the control for the r3 defect.
 GATES' placeholder_passes list each placeholder wait as a visit ({mip, start, end, end_kind}:
-sharp, superseded or still open at the pass end) beside worst_wait_ms.
+sharp, superseded or still open at the pass end) beside worst_wait_ms. The pending level's
+warm chain carries no pack derive (TASK-031.91 A1); --pending-pack keeps it, the A arm, and
+GATES pending_chain_pack records which. Level-warm installs are tagged by job kind
+(`install-walk`, `install-pack`, `install-native`, `install-flush`).
 
 --profile-paint N wraps MapCanvasItem.paint in cProfile and prints the N
 slowest paints' top 25 by cumtime (cProfile inflates every figure; read it for
@@ -110,8 +123,9 @@ store flush) shows as QMainWindow.event's self time. The two are exclusive.
 cx, cy, path and warmer. A sync fallback includes both prepare and get, once.
 --json PATH writes each process's GATES data, including every margin chunk and
 tick (load included), click timestamps and pass bounds, not just the maxima.
-`diagnostics` holds process-wide stalls and individual slow preframe ticks, with
-thread counters and fetch splits; `runtime` identifies the child's actual libraries.
+`diagnostics` holds process-wide stalls, slow preframe ticks and dropped level warm jobs.
+Drop `spent` is generator-step wall time before cancellation, not a stall at the drop.
+`runtime` identifies the child's actual libraries.
 
 One shell command, Xvfb on TCP (works where Unix-socket X access isn't
 available), killed by its own PID. Never `pkill -f "Xvfb :N"`: that also
@@ -150,11 +164,17 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
 try:  # imported as tools.bench_gui_zoom (the tests)
+    from tools import bench_crossing
+    from tools.bench_blit_trace import BlitTrace
     from tools.bench_fill_attribution import FillAttribution
     from tools.bench_gui_drag import AB_ROOT_FLOOR, _csv, _loadavg, _size, _xdotool, require_render_family
+    from tools.bench_mask_trace import MaskTrace
 except ModuleNotFoundError:  # run as a script: tools/ is sys.path[0]
+    import bench_crossing
+    from bench_blit_trace import BlitTrace
     from bench_fill_attribution import FillAttribution
     from bench_gui_drag import AB_ROOT_FLOOR, _csv, _loadavg, _size, _xdotool, require_render_family
+    from bench_mask_trace import MaskTrace
 
 ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_SCENARIO = ROOT / "examples" / "old-allies-final-v2.aoe2scenario"
@@ -171,6 +191,7 @@ LEVEL_WARM_BUDGET_MS = 12.0
 LEVEL_WARM_STEP_TAIL = "level-warm walk step over budget (TASK-031.80 step tail)"
 LEVEL_WARM_FIRST_NOTCH = "level-warm full-budget tick before input was seen (TASK-031.80 first notch)"
 LEVEL_WARM_TICK = "level-warm tick"
+LEVEL_WARM_PACK_TAIL = "level-warm pack step over budget (TASK-031.98)"
 DEBUG_LOG_LINES = 1000
 CHUNK_PHASES = ("composite", "prepare", "join")
 # A margin warmer's tick (the navigation ring, the load chain and the zoom-out reach): its signature.
@@ -393,6 +414,7 @@ class Activity:
     thread: dict | None = None
     fetch: dict | None = None
     raw: str = ""
+    max_step: str = ""
 
     @property
     def ms(self) -> float:
@@ -434,7 +456,7 @@ class ClickStats:
     stalls: list[Activity]
     gc2_ms: float
     warm: list[Activity]
-    markers: list[Activity] = field(default_factory=list)  # the 0 ms placeholder< and refine level events
+    markers: list[Activity] = field(default_factory=list)  # 0 ms placeholder, refine and drop events
 
     @property
     def builds_in_paint(self) -> list[Activity]:
@@ -442,9 +464,10 @@ class ClickStats:
 
 
 def is_marker(act: Activity) -> bool:
-    """A 0 ms placeholder<F or refine level event (TASK-031.25): not a build, never G1-excluding."""
+    """A zero-cost level marker, not a build and never G1-excluding."""
     words = act.detail.split()
-    return act.kind == "level" and len(words) > 1 and (words[1].startswith(PLACEHOLDER_KIND) or words[1] == "refine")
+    return (act.kind == "level" and len(words) > 1
+            and (words[1].startswith((PLACEHOLDER_KIND, "drop-")) or words[1] == "refine"))
 
 
 def _overlap(a0: float, a1: float, b0: float, b1: float) -> float:
@@ -539,10 +562,19 @@ def activity_signature(act: Activity, sweep: str = "") -> tuple[str, str, float]
         budget = LEVEL_WARM_BUDGET_MS if act.budget_ms is None else act.budget_ms
         if walk >= act.ms / 2:
             if act.ms > budget + 1.0:
-                return (LEVEL_WARM_STEP_TAIL, "level-warm walk", act.ms)
+                step = f", step {act.max_step}" if act.max_step else ""
+                return (LEVEL_WARM_STEP_TAIL, f"level-warm walk{step}", act.ms)
             # Inside a roll every tick after the first click runs on the input budget (D5).
             if sweep == "roll" and budget >= LEVEL_WARM_BUDGET_MS:
                 return (LEVEL_WARM_FIRST_NOTCH, "level-warm walk", act.ms)
+        if act.ms > budget + 1.0 and act.split:
+            # TASK-031.98: an over-budget tick names its dominant split key and longest step.
+            key, key_ms = max(act.split.items(), key=lambda kv: kv[1])
+            step = f", step {act.max_step}" if act.max_step else ""
+            # A pack job's `setup` step builds UnitPack() whole: no slice size shortens it.
+            pack = key.startswith("pack") and not key.endswith(" setup")
+            cand = LEVEL_WARM_PACK_TAIL if pack else LEVEL_WARM_TICK
+            return (cand, f"level-warm {act.ms:.1f} ({key} {key_ms:.1f}{step})", act.ms)
         return (LEVEL_WARM_TICK, "level-warm", act.ms)
     if act.kind == "margin-warm":
         chunk = max(act.chunks, key=lambda c: c.ms, default=None)
@@ -1019,6 +1051,13 @@ def format_row(click: Click, st: ClickStats) -> str:
     )
     if st.first is not None and st.first.placeholder:
         head += f" PLACEHOLDER from {st.first.drawn}"
+        event = next((a for a in st.markers if st.first.start <= a.start <= st.first.end
+                      and a.detail.startswith(f"{st.first.mip} placeholder<{st.first.drawn} ")), None)
+        if event is not None and event.split:
+            counts = ", ".join(f"{key.removeprefix('missing ')}:{count:g}" for key, count in event.split.items()
+                               if key.startswith("missing "))
+            if counts:
+                head += f" (missing {counts})"
     lat = (
         f"click->frame {_f(st.to_frame_ms)} (q {st.queue_ms:.1f} h {st.handler_ms:.1f} w {_f(st.wait_ms)}"
         f" f {_f(st.frame_ms)}) quiet {_f(st.to_quiet_ms)}"
@@ -1074,10 +1113,14 @@ class _Recorder:
     top-level frames, canvas paint brackets, level events, warm ticks, stalls, gc."""
 
     def __init__(self, profile_paint: int = 0, profile_frame: int = 0, profile_warm: int = 0,
-                 fill_attribution: bool = False) -> None:
+                 fill_attribution: bool = False, blit_trace: str | None = None, mask_inject_ms: float = 0.0) -> None:
         self.frames: list[Frame] = []
         # --fill-attribution's blend mask fills and prime walks (TASK-031.89 M0); None when off.
         self.fills: FillAttribution | None = FillAttribution(self) if fill_attribution else None
+        # --blit-trace's per-hit split (TASK-031.92); None when off.
+        self.blits: BlitTrace | None = BlitTrace(blit_trace, thread_record) if blit_trace else None
+        # Layer mask GUI work, always on (TASK-031.94).
+        self.masks = MaskTrace(self, mask_inject_ms)
         self.activities: list[Activity] = []
         self.slow_preframe_ticks: list[Activity] = []
         # The settle's frees of a hit's spent frames (TASK-031.76): (end time, ms), kept out of activities.
@@ -1112,6 +1155,7 @@ class _Recorder:
         self._margin_tick: Activity | None = None
         self._chunk_active: WarmChunk | None = None
         self._chunk_pending: tuple[object, WarmChunk, object] | None = None
+        self.level_drop_trace_version: int | None = None
 
     def _wrap(self, owner, name: str, wrapper) -> None:
         own = not isinstance(owner, type) or name in owner.__dict__
@@ -1243,8 +1287,23 @@ class _Recorder:
         """Process-wide raw events, not repeated in every overlapping click window."""
         groups = {"stalls": [a for a in self.activities if a.kind == "stall"],
                   "slow_preframe_ticks": self.slow_preframe_ticks}
+        drops = None if self.level_drop_trace_version is None else [
+            asdict(a) for a in self.activities if a.kind == "level" and a.detail.partition(" ")[2].startswith("drop-")
+        ]
+        # Timestamped level-warm ticks and install/refine marks, for per-visit timing (TASK-031.91 A4).
+        marks = []
+        for a in self.activities:
+            mip, _, rest = a.detail.partition(" ")
+            kind = rest.partition(" ")[0]
+            if a.kind == "level" and (kind.startswith("install-") or kind == "refine"):
+                marks.append({"t": a.end, "mip": int(mip), "kind": kind})
         return {
             **{name: [dict(asdict(a), ms=a.ms) for a in rows] for name, rows in groups.items()},
+            "level_drop_trace_version": self.level_drop_trace_version,
+            "level_drops": drops,
+            "level_warm_ticks": [{"start": a.start, "end": a.end, "budget_ms": a.budget_ms}
+                                 for a in self.activities if a.kind == "level-warm"],
+            "level_marks": marks,
             "counts": {name: {"raw": len(rows), "eligible": sum(bool(a.thread and a.thread.get("eligible")) for a in rows)}
                        for name, rows in groups.items()},
         }
@@ -1255,8 +1314,9 @@ class _Recorder:
 
         from PyQt5.QtCore import QEvent
 
-        from descape import map_view, perf_trace, render_cache, render_cache_base, viewer, viewer_canvas
+        from descape import level_warm, map_view, perf_trace, render_cache, render_cache_base, viewer, viewer_canvas
 
+        self.level_drop_trace_version = getattr(level_warm, "DROP_TRACE_VERSION", None)
         rec = self
         now = time.perf_counter
 
@@ -1424,8 +1484,8 @@ class _Recorder:
                     if widget is not None and drawn is not None and drawn != rec._frame_mip:
                         rec._frame_placeholder = True
                         rec.placeholder_paints.append(t0)
-                    elif full and drawn == rec._frame_mip:
-                        rec._frame_full_real = True
+                    elif full and drawn == rec._frame_mip and not _mask_owed(item):
+                        rec._frame_full_real = True  # a core still owed a layer mask (TASK-031.94) is not sharp
                     if prof is not None:
                         rec.keep_profile(ms, prof, rec.profile_paint)
             return wrapper
@@ -1444,7 +1504,8 @@ class _Recorder:
             def wrapper(tick_ms, install_ms, split=None, gc_ms=None, max_step=None, budget_ms=None):
                 t = now()
                 rec.activities.append(
-                    Activity(t - tick_ms / 1000, t, "level-warm", "", dict(split or {}), budget_ms=budget_ms)
+                    Activity(t - tick_ms / 1000, t, "level-warm", "", dict(split or {}), budget_ms=budget_ms,
+                             max_step=max_step[1]() if max_step else "")
                 )
                 return original(tick_ms, install_ms, split, gc_ms, max_step, budget_ms=budget_ms)
             return wrapper
@@ -1523,6 +1584,9 @@ class _Recorder:
         self._wrap(render_cache_base._ChunkCacheBase, "prepare_chunk_job", lambda original: chunk_call(original, True))
         if self.fills is not None:
             self.fills.install(self._wrap)
+        if self.blits is not None:
+            self.blits.install(self._wrap)
+        self.masks.install(self._wrap)
         gc.callbacks.append(self._on_gc)
 
     def _on_gc(self, phase: str, info: dict) -> None:
@@ -1590,18 +1654,20 @@ class _Bench:
                 return
 
     def wait_settled(self) -> str:
-        """A pass's final wait (TASK-031.25 P4): pumps until no placeholder is pending,
-        at most PLACEHOLDER_STUCK_MS. "none", or the level still pending."""
+        """A pass's final wait (TASK-031.25 P4): pumps until no placeholder is pending
+        and no visible core is owed a layer mask (TASK-031.94), at most
+        PLACEHOLDER_STUCK_MS. "none", the level still pending, or "masks <n>"."""
         from descape import viewer_render
 
         deadline = time.perf_counter() + viewer_render.PLACEHOLDER_STUCK_MS / 1000
         while True:
             item = self.view._canvas_item
             pending = None if item is None else item.pending_mip()
-            if pending is None:
+            owed = _mask_owed(item)
+            if pending is None and not owed:
                 return "none"
             if time.perf_counter() >= deadline:
-                return str(pending)
+                return str(pending) if pending is not None else f"masks {owed}"
             _pump(0.01)
 
     def centre(self) -> tuple[int, int]:
@@ -1735,6 +1801,11 @@ def _finish_report(output, frozen, rec, bench, bounds) -> None:
     if rec.fills is not None:
         gate["fill_attribution"] = rec.fills.data(bounds, rec.frames, rec.activities)
         output += rec.fills.lines(gate["fill_attribution"])
+    if rec.blits is not None:
+        gate["blit_trace"] = rec.blits.data(bench.clicks, rec.frames)
+        output += rec.blits.lines(gate["blit_trace"])
+    gate["mask_trace"] = rec.masks.data()
+    output += rec.masks.lines(gate["mask_trace"])
     output.append("GATES " + json.dumps(gate))
 
 
@@ -1746,11 +1817,20 @@ def apply_module_arms(args, monkeypatch=None) -> None:
 
     from descape import level_warm, margin_warm
     from testkit.render_family import set_render_cache_global
+    from testkit.viewer_family import set_viewer_global
 
     mp = monkeypatch if monkeypatch is not None else pytest.MonkeyPatch()
+    # The pending level's chain without its pack (TASK-031.91 A1); --pending-pack is the A arm.
+    if args.pending_pack:
+        set_viewer_global(mp, "PENDING_CHAIN_PACK", True)
     # The level warmer's input budget (TASK-031.80 D1); --no-input-budget is the A arm.
     if args.no_input_budget:
         mp.setattr(level_warm, "INPUT_BUDGET_MS", level_warm.BUDGET_MS)
+    # Input-sized pack slices (TASK-031.98 F1); --no-input-pack-slice is the A arm. An older --root has none.
+    if args.no_input_pack_slice and hasattr(level_warm, "INPUT_PACK_TILES"):
+        from descape.render_cache_common import PACK_WARM_TILES
+
+        mp.setattr(level_warm, "INPUT_PACK_TILES", PACK_WARM_TILES)
     # Native input priming and its re-queue (TASK-031.85 D5, TASK-031.82 D6) and the cold-first
     # defer (TASK-031.82 D3); --no-margin-fix is the A arm.
     if args.no_margin_fix:
@@ -1762,20 +1842,64 @@ def apply_module_arms(args, monkeypatch=None) -> None:
         mp.setattr(margin_warm, "PENDING_DEFER_MAX_MS", None)
 
 
-def _run_combo(args, style: str, sprites: bool, passes: list[str]) -> list[str]:
+def _input_pack_slice() -> int | None:
+    """The pack slice size during input, None on an older --root without one (TASK-031.98)."""
+    from descape import level_warm
+
+    return getattr(level_warm, "INPUT_PACK_TILES", None)
+
+
+def _mask_owed(item) -> int:
+    # --root can point to an older checkout whose canvas owes no masks.
+    owed = getattr(item, "mask_owed", None)
+    return owed() if owed is not None else 0
+
+
+def _enable_live_masks(window) -> bool:
+    enable = getattr(window, "enable_live_masks", None)  # absent on an older --root checkout
+    if enable is None:
+        return False
+    enable()
+    return True
+
+
+def _enable_marker_prime(window) -> bool:
+    # --root can point to an older checkout without this opt-in method.
+    enable = getattr(window, "enable_marker_prime", None)
+    if enable is None:
+        return False
+    enable()
+    return True
+
+
+def _run_combo(args, style: str, sprites: bool, passes: list[str]):
     from PyQt5.QtWidgets import QApplication
 
     from descape import composite_backend, debug_log, margin_warm, perf_trace, render_cache_leveled, viewer
     from testkit.qt_window import ScenarioLoadError
+    from testkit.viewer_family import viewer_global
 
     if composite_backend.active_backend() != "native" and not args.allow_numpy:
         raise SystemExit(f"composite backend is {composite_backend.describe()}; build the native kernel or --allow-numpy")
     apply_module_arms(args)
     perf_trace.enable(True)  # before the window: its constructor starts the stall watchdog and gc hook
-    rec = _Recorder(args.profile_paint, args.profile_frame, args.profile_warm, args.fill_attribution)
+    rec = _Recorder(args.profile_paint, args.profile_frame, args.profile_warm, args.fill_attribution, args.blit_trace,
+                    args.inject_mask_completion_ms)
+    # Inside the recorder's wrappers: the click-time snapshot lands in handler time, not queue time.
+    crossing = bench_crossing.CrossingTrace()
+    crossing.install(rec._wrap)
     rec.install()
     window = viewer.ViewerWindow()
+    crossing.bind(window)
     rec.watch_margin_warmers(window, freeze_deadline=args.freeze_pending_deadline)
+    # The app's opt-in (TASK-031.96 D1); --no-marker-prime is the same-tree A arm.
+    marker_prime = False if args.no_marker_prime else _enable_marker_prime(window)
+    # The app's opt-in (TASK-031.94); --no-live-masks is the A arm.
+    live_masks = False if args.no_live_masks else _enable_live_masks(window)
+    if live_masks:
+        from descape import mask_queue
+
+        rec.masks.attach(mask_queue.installed())
     # The app's opt-in (TASK-031.25 D8); --no-placeholders is the A arm.
     window.set_placeholders_allowed(not args.no_placeholders)
     # And to pre-rendered zoom frames (TASK-031.71); --no-preframes is the A arm.
@@ -1817,9 +1941,12 @@ def _run_combo(args, style: str, sprites: bool, passes: list[str]) -> list[str]:
             f" mode {window.mode}, passes {','.join(passes)}, placeholders {'off' if args.no_placeholders else 'on'},"
             f" preframes {'off' if args.no_preframes else 'on'}, reach {'off' if args.no_reach else 'on'},"
             f" input budget {'off' if args.no_input_budget else 'on'},"
+            f" input pack slice {_input_pack_slice()},"
             f" native prime {'off' if args.no_margin_fix else 'on'}, margin defer {'off' if args.no_margin_fix else 'on'},"
-            f" pending cap {margin_warm.PENDING_DEFER_MAX_MS}{' read at start' if args.freeze_pending_deadline else ''}"
+            f" pending cap {margin_warm.PENDING_DEFER_MAX_MS}{' read at start' if args.freeze_pending_deadline else ''},"
+            f" marker prime {'on' if marker_prime else 'off'}, live masks {'on' if live_masks else 'off'}"
             f"{', fill attribution on' if args.fill_attribution else ''}"
+            f"{f', blit trace {args.blit_trace}' if args.blit_trace else ''}"
         )
         output.append(
             f"map {mm.map_width}x{mm.map_height}, units {sum(len(u) for u in window.scenario.unit_manager.units)},"
@@ -1834,6 +1961,8 @@ def _run_combo(args, style: str, sprites: bool, passes: list[str]) -> list[str]:
         output.append("--- load log (context)")
         output += [f"  {ln}" for ln in load_lines]
         bounds: dict[str, tuple[float, float, str]] = {}
+        if args.cold_layer_mask:
+            rec.masks.force_cold(rec._wrap, window)
         for name in passes:
             t0 = len(bench.clicks)
             start = time.perf_counter()
@@ -1875,6 +2004,8 @@ def _run_combo(args, style: str, sprites: bool, passes: list[str]) -> list[str]:
             output.append(g.line)
             output += [f"    signature: {s}" for s in g.signatures]
             output += [f"    queue holders: {s}" for s in g.holders]
+        all_stats = {id(c): click_stats(c, frames, acts) for c in bench.clicks}
+        output += bench_crossing.report(crossing, bench.clicks, all_stats, acts, LEVEL_WARM_BUDGET_MS)
         pf_lines, pf_json = preframe_summary(bench.clicks, frames, acts)
         output += pf_lines
         release_line, release_json = release_summary(bench.clicks, frames, rec.preframe_releases)
@@ -1931,9 +2062,12 @@ def _run_combo(args, style: str, sprites: bool, passes: list[str]) -> list[str]:
             "placeholder_passes": ph_json, "preframes": not args.no_preframes, "preframe_g1": pf_json,
             "preframe_releases": release_json,
             "reach": not args.no_reach, "reach_passes": reach_json, "input_budget": not args.no_input_budget,
+            "input_pack_slice": _input_pack_slice(),
             "native_prime": render_cache_leveled.WARM_NATIVE_INPUTS, "margin_defer": margin_warm.DEFER_COLD_FIRST,
             "pending_cap_ms": margin_warm.PENDING_DEFER_MAX_MS,
-            "pending_deadline_frozen": args.freeze_pending_deadline, "level_warm_passes": warm_json,
+            "pending_deadline_frozen": args.freeze_pending_deadline,
+            "pending_chain_pack": viewer_global("PENDING_CHAIN_PACK"), "level_warm_passes": warm_json,
+            "marker_prime": marker_prime, "live_masks": live_masks,
             "runtime": runtime,
         }, rec, bench, bounds)
     finally:
@@ -1941,12 +2075,13 @@ def _run_combo(args, style: str, sprites: bool, passes: list[str]) -> list[str]:
             window.edit_history.mark_saved()
         window.close()
         rec.restore()
-    return output
+    return output, window
 
 
 def _child(args) -> None:
     root = (args.root or ROOT).resolve()
     sys.path.insert(0, str(root))
+    from descape import app_shutdown
     from testkit import qt_window, settings_isolation
 
     os.environ["QT_QPA_PLATFORM"] = "xcb"
@@ -1955,10 +2090,25 @@ def _child(args) -> None:
     style, sprites = args.child.split(",")
     with tempfile.TemporaryDirectory(prefix="bench_gui_zoom_") as tmp:
         settings_isolation.isolate_settings(Path(tmp))
-        output = _run_combo(args, style, sprites == "on", args.passes)
-    sha = subprocess.run(["git", "-C", str(root), "rev-parse", "--short", "HEAD"], capture_output=True, text=True, check=False)
-    print(f"descape from {root} ({sha.stdout.strip() or '?'}); loadavg {_loadavg()}")
-    print("\n".join(output))
+        output, window = _run_combo(args, style, sprites == "on", args.passes)
+        sha = subprocess.run(["git", "-C", str(root), "rev-parse", "--short", "HEAD"], capture_output=True, text=True, check=False)
+        print(f"descape from {root} ({sha.stdout.strip() or '?'}); loadavg {_loadavg()}")
+        print("\n".join(output), flush=True)
+        app_shutdown.shutdown(window)  # as the app's quit does (TASK-031.100)
+        del window
+    if args.core_dir:
+        _allow_core()  # only now: a crash mid-run must not drop a core in the checkout
+        # core_pattern "core" lands in the cwd: an exit crash leaves <dir>/<pid>/core (TASK-031.100).
+        target = args.core_dir / str(os.getpid())
+        target.mkdir(parents=True, exist_ok=True)
+        os.chdir(target)
+
+
+def _allow_core() -> None:
+    import resource
+
+    _soft, hard = resource.getrlimit(resource.RLIMIT_CORE)
+    resource.setrlimit(resource.RLIMIT_CORE, (hard, hard))
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -1978,10 +2128,20 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--profile-warm", type=int, default=0, metavar="N", help="cProfile the N slowest margin chunks separately")
     parser.add_argument("--json", type=Path, help="write GATES data, raw warm/stall diagnostics and runtime versions to JSON")
     parser.add_argument("--out-dir", type=Path, help="also write each process's output to <dir>/<style>_<sprites>_<passes>.txt")
+    parser.add_argument("--stall-dump", type=Path, metavar="DIR",
+                        help="DESCAPE_STALL_DUMP per process: <dir>/<style>_<sprites>_<passes>.stacks.txt (a 150 ms paint's stack)")
     parser.add_argument(
         "--root", type=Path, help=f"DEscape checkout to import descape and testkit from (at or after {AB_ROOT_FLOOR[0]})"
     )
     parser.add_argument("--allow-numpy", action="store_true", help="run on the numpy fallback (figures not comparable)")
+    parser.add_argument("--no-live-masks", action="store_true",
+                        help="cold layer masks load on the GUI thread (TASK-031.94's A arm; the app's default is off-thread)")
+    parser.add_argument("--cold-layer-mask", action="store_true",
+                        help="drop every loaded layer mask and stop seeding before the passes; fail unless a 1920 px"
+                        " mask is then demanded cold in a margin chunk (TASK-031.94's forced probe)")
+    parser.add_argument("--inject-mask-completion-ms", type=float, default=0.0, metavar="MS",
+                        help="sleep MS inside the first queued mask completion: the control proving GATES.mask_trace"
+                        " flags an over-budget completion (TASK-031.94)")
     parser.add_argument("--no-placeholders", action="store_true",
                         help="the window keeps placeholder paints off (TASK-031.25's A arm; the app's default is on)")
     parser.add_argument("--no-preframes", action="store_true",
@@ -1990,6 +2150,9 @@ def build_parser() -> argparse.ArgumentParser:
                         help="the window keeps the zoom-out reach warm off (TASK-031.11's A arm; the app's default is on)")
     parser.add_argument("--no-input-budget", action="store_true",
                         help="level-warm ticks keep the idle budget during input (TASK-031.80's A arm; the app's default is on)")
+    parser.add_argument("--no-input-pack-slice", action="store_true",
+                        help="pack derives keep PACK_WARM_TILES slices during input (TASK-031.98 F1's A arm;"
+                        " the app shrinks them to level_warm.INPUT_PACK_TILES)")
     parser.add_argument("--no-margin-fix", action="store_true",
                         help="level warms skip native input priming and its re-queue (TASK-031.85, TASK-031.82 D6)"
                         " and margin warms never defer a cold level's first chunk during input (TASK-031.82 D3):"
@@ -2003,6 +2166,17 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--fill-attribution", action="store_true",
                         help="record every blend mask fill by where it ran, and each native prime walk's outcome,"
                         " into GATES.fill_attribution (TASK-031.89 M0, tools/bench_fill_attribution.py)")
+    parser.add_argument("--blit-trace", choices=["wall", "counters"],
+                        help="split each pre-rendered frame hit's blit into setup, drawImage and restore, with"
+                        " thread counters around the draw in `counters`, into GATES.blit_trace (TASK-031.92)")
+    parser.add_argument("--pending-pack", action="store_true",
+                        help="the pending level's warm chain keeps its pack derive (TASK-031.91 A1's A arm;"
+                        " the app drops it, viewer_render.PENDING_CHAIN_PACK)")
+    parser.add_argument("--no-marker-prime", action="store_true",
+                        help="the window never primes generated markers (TASK-031.96 D1's same-tree A arm;"
+                        " the app opts in)")
+    parser.add_argument("--core-dir", type=Path,
+                        help="a child that crashes after its report leaves DIR/<pid>/core (with core_pattern `core`)")
     parser.add_argument("--child", help=argparse.SUPPRESS)
     return parser
 
@@ -2015,17 +2189,37 @@ def child_command(args, style: str, sprites: str, passes: list[str]) -> list[str
     cmd += ["--window", f"{args.window[0]}x{args.window[1]}"]
     if args.root:
         cmd += ["--root", str(args.root)]
+    if args.blit_trace:
+        cmd += ["--blit-trace", args.blit_trace]
+    if args.inject_mask_completion_ms:
+        cmd += ["--inject-mask-completion-ms", str(args.inject_mask_completion_ms)]
+    if args.core_dir:
+        cmd += ["--core-dir", str(args.core_dir)]
     for flag in ("allow_numpy", "no_placeholders", "no_preframes", "no_reach", "no_input_budget", "no_margin_fix",
-                 "no_pending_cap", "freeze_pending_deadline", "fill_attribution"):
+                 "no_pending_cap", "freeze_pending_deadline", "fill_attribution", "pending_pack", "no_marker_prime",
+                 "no_input_pack_slice", "no_live_masks", "cold_layer_mask"):
         if getattr(args, flag):
             cmd.append(f"--{flag.replace('_', '-')}")
     return cmd
 
 
+def _stall_dump_path(args, style: str, sprites: str, passes: list[str]) -> Path:
+    return args.stall_dump / f"{style}_{sprites}_{'-'.join(passes)}.stacks.txt"
+
+
+def child_env(args, style: str, sprites: str, passes: list[str]) -> dict[str, str]:
+    env = {**os.environ, "DESCAPE_REQUIRE_NATIVE": "1"}
+    if args.stall_dump:
+        env["DESCAPE_STALL_DUMP"] = str(_stall_dump_path(args, style, sprites, passes))
+    return env
+
+
 def _validate_outputs(args, runs, parser) -> None:
-    paths = [p for p in (args.json, args.out_dir) if p is not None]
+    paths = [p for p in (args.json, args.out_dir, args.stall_dump) if p is not None]
     if args.out_dir:
         paths += [args.out_dir / f"{style}_{sprites}_{'-'.join(passes)}.txt" for style, sprites, passes in runs]
+    if args.stall_dump:
+        paths += [_stall_dump_path(args, style, sprites, passes) for style, sprites, passes in runs]
     if not paths:
         return
     try:
@@ -2070,7 +2264,9 @@ def main() -> None:
     for style, sprites, passes in runs:
         _validate_outputs(args, runs, parser)
         cmd = child_command(args, style, sprites, passes)
-        env ={**os.environ, "DESCAPE_REQUIRE_NATIVE": "1"}
+        env = child_env(args, style, sprites, passes)
+        if args.stall_dump:
+            args.stall_dump.mkdir(parents=True, exist_ok=True)
         proc = subprocess.run(cmd, capture_output=True, text=True, env=env, check=False)
         text = proc.stdout + (f"\n--- stderr (exit {proc.returncode})\n{proc.stderr}" if proc.returncode else "")
         print(text, flush=True)
@@ -2084,6 +2280,7 @@ def main() -> None:
         _validate_outputs(args, runs, parser)
         args.json.write_text(json.dumps([gate for _style, _sprites, _passes, gate, _code in table], indent=2) + "\n")
     print(f"=== gate table ({Path(args.scenario).name}; loadavg {_loadavg()})")
+    probe_failed = False
     for style, sprites, passes, gate, code in table:
         if gate is None:
             print(f"{style:8} sprites {sprites:3} {','.join(passes):20} FAILED (exit {code})")
@@ -2103,7 +2300,19 @@ def main() -> None:
         for name, r in gate.get("reach_passes", {}).items():
             (n, hit), (cn, chit) = r["same_level"], r["coarsest"]
             cells.append(f"RE {name} {hit}/{n} compose, coarsest {chit}/{cn}, ticks {r['margin_tick_over']}")
+        mk = gate.get("mask_trace")
+        if mk:
+            def _mx(d):
+                return "-" if d["max_ms"] is None else f"{d['max_ms']:.1f}"
+            pend = sum(d["count"] for k, d in mk["lookup_by"].items() if k.endswith(":pending"))
+            cells.append(f"MK GUI loads {mk['gui_load']['count']} max {_mx(mk['gui_load'])}, parks {pend},"
+                         f" completions {mk['completion']['count']} max {_mx(mk['completion'])}"
+                         f" ({mk['completion']['over_atom']} over)"
+                         + ("" if mk["probe"] is None else f", probe {'FAILED' if mk['probe_error'] else 'ok'}"))
+            probe_failed = probe_failed or bool(mk["probe_error"])
         print(f"{style:8} sprites {sprites:3} {','.join(passes):20} " + "; ".join(cells))
+    if probe_failed:
+        sys.exit("--cold-layer-mask: the forced probe was not exercised in at least one run (see MK)")
 
 
 if __name__ == "__main__":

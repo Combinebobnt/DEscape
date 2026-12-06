@@ -13,7 +13,10 @@ HD Edition already keeps loose files, so the builder mostly links:
 - dat/blendomatic_x1.dat at the same path;
 - every language folder's strings files (Game.strings_files) at the same paths;
 - drs/interface/50500.bina as the palette, palettes.conf and neutral player
-  ramp, by legacy_content's code (HD's grey player keeps ramp base 128).
+  ramp, by legacy_content's code (HD's grey player keeps ramp base 128);
+- the unit, building and tech icon SLPs (legacy_content.PORTRAIT_SETS) as
+  portrait PNGs by legacy_content.write_portraits(), each from the first of
+  ICON_ORDER holding it (gamedata_x2's add the expansions' icons).
 
 "Links" is a hardlink, else a symlink, else a copy: the first that works
 on this machine is kept for the rest of the build (a cache on another
@@ -46,7 +49,7 @@ from descape import games, legacy_content
 from descape.legacy_content import META_NAME, Progress, RootBuildError
 
 # Bump on any change to what build_root() writes: every user's root is rebuilt once.
-ROOT_FORMAT = 1
+ROOT_FORMAT = 2
 CACHE_ROOT = Path(platformdirs.user_cache_dir("DEscape", appauthor=False)) / "game_roots" / "hd"
 INSTALL_ENV = "HD_INSTALL_PATH"
 # config.yaml's key, spelled out where it is read and written (tests/test_settings_file_keys.py discovers it there).
@@ -56,6 +59,8 @@ PLACEHOLDER = "The Age2HD folder holding resources/"
 DRS_DIR = "resources/_common/drs"
 # tools/_drs.HD_GRAPHICS_ORDER, which tests/test_hd_content.py pins this to.
 GRAPHICS_ORDER = ("gamedata_x2", "gamedata_x1", "graphics")
+# The icon SLPs: gamedata_x2's carry the expansions' icons on top of interface/'s base set.
+ICON_ORDER = ("gamedata_x2", "gamedata_x1", "interface")
 PALETTE = f"{DRS_DIR}/interface/{legacy_content.PALETTE_ID}.bina"
 TEXTURES_DIR = "resources/_common/terrain/textures"
 TEXTURE_SUFFIX = "_00_color.png"
@@ -172,9 +177,34 @@ def _other_sources(install: Path) -> list[tuple[Path, str]]:
     return other
 
 
+def _icon_files(install: Path) -> dict[int, Path]:
+    """Each PORTRAIT_SETS icon SLP the install has, from the first ICON_ORDER folder holding it."""
+    found = {}
+    for slp_id, _ in legacy_content.PORTRAIT_SETS:
+        for name in ICON_ORDER:
+            path = _find(install, f"{DRS_DIR}/{name}/{slp_id}.slp")
+            if path is not None and path.is_file():
+                found[slp_id] = path
+                break
+    return found
+
+
+class _LooseIcons:
+    """The read() of a drs_archive archive over loose icon SLPs, for legacy_content.write_portraits()."""
+
+    def __init__(self, files: dict[int, Path]) -> None:
+        self.files = files
+
+    def read(self, kind: str, member_id: int) -> bytes:
+        if kind != "slp" or member_id not in self.files:
+            raise KeyError(f"{kind} {member_id}")
+        return self.files[member_id].read_bytes()
+
+
 def source_files(install: Path) -> list[Path]:
     """Every install file build_root() reads, the ones present (root_key() stats their folders instead)."""
     found = [source for group in _sources(install).values() for source, _ in group]
+    found.extend(p for p in _icon_files(install).values() if p not in found)
     palette = _find(install, PALETTE)
     return [*found, palette] if palette is not None and palette.is_file() else found
 
@@ -185,7 +215,7 @@ def _key_folders(install: Path) -> list[tuple[Path, Callable[[str], bool]]]:
 
 
 def _key_files(install: Path) -> list[Path]:
-    files = [source for source, _ in _other_sources(install)]
+    files = [source for source, _ in _other_sources(install)] + list(_icon_files(install).values())
     palette = _find(install, PALETTE)
     return [*files, palette] if palette is not None and palette.is_file() else files
 
@@ -280,6 +310,13 @@ class _Linker:
                 self.mode = self.MODES[self.MODES.index(self.mode) + 1]
 
 
+def _write_icons(install: Path, out: Path, raw: bytes, ramp) -> int:
+    from descape import smx_decoder
+
+    palette = smx_decoder.palette_array(legacy_content._jasc_rows(raw))
+    return legacy_content.write_portraits(_LooseIcons(_icon_files(install)), out, palette, smx_decoder.player_shades(ramp))
+
+
 def build_root(install: Path, progress: Progress | None = None) -> Path:
     """Gathers `install` into CACHE_ROOT/<root_key()>/ and returns it. A complete root another build placed first is used."""
     step = progress or (lambda _percent, _caption: None)
@@ -303,9 +340,11 @@ def build_root(install: Path, progress: Progress | None = None) -> Path:
     for source, rel in (*sources["textures"], *sources["other"]):
         linker.place(source, staging / rel)
     legacy_content.write_palettes(staging, raw, ramp)
+    step(90, "building the portraits")
+    portraits = _write_icons(install, staging, raw, ramp)
     meta = {
         "format": ROOT_FORMAT, "key": key, "install": str(install), "graphics": len(graphics),
-        "textures": len(sources["textures"]), "placed_by": linker.mode,
+        "textures": len(sources["textures"]), "portraits": portraits, "placed_by": linker.mode,
     }
     (staging / META_NAME).write_text(json.dumps(meta, indent=1) + "\n", encoding="utf-8")
     step(100, "done")

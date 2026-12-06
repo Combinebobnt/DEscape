@@ -19,7 +19,7 @@ from test_sprite_edit_bbox import CONST, Unit, sprite_install  # noqa: F401 -- f
 from descape import iso_geometry, render_iso, render_paint, render_sloped, render_sprites, unit_kind, unit_sprites
 from descape.render_cache import IsoChunkCache, SlopedChunkCache
 from descape.scenario_io import BLANK_TEMPLATE_PATH, load_map_and_units
-from descape.terrain_palette import FOUNDATION_TERRAIN
+from descape.terrain_palette import BUILDING_TILE_SPANS, FOUNDATION_TERRAIN
 from descape.unit_filter import UnitFilter
 from descape.view_layers import LayerState
 from testkit.render_family import set_render_global
@@ -69,7 +69,10 @@ class _Style:
 
 def _normalized(layer: render_sprites.SpriteLayer):
     by_anchor = {
-        key: [(d.rgba.shape, d.rgba.tobytes(), d.hotspot_x, d.hotspot_y, x, y, rise, order) for d, x, y, rise, order in draws]
+        key: [
+            (type(d), getattr(d, "key", None), d.rgba.shape, d.rgba.tobytes(), d.hotspot_x, d.hotspot_y, x, y, rise, order)
+            for d, x, y, rise, order in draws
+        ]
         for key, draws in layer.by_anchor.items()
     }
     return by_anchor, layer.bboxes, layer.skip_ids, layer.farm_by_tile
@@ -188,8 +191,9 @@ EDITS = {
     "const_change": (_const_change, 1, 1),
     "const_to_farm": (_const_to_farm, 1, 1),
     "reassign": (_reassign, 1, 1),
-    "elevation_under_unit": (_elevation_under_unit, 1, 1),
-    "elevation_beside_unit": (_elevation_beside_unit, 0, 1),
+    # TASK-050: a height-only miss re-anchors the memoized contribution, no resolve.
+    "elevation_under_unit": (_elevation_under_unit, 0, 0),
+    "elevation_beside_unit": (_elevation_beside_unit, 0, 0),
     "player_color": (_player_color, 3, 3),
     "team_index": (_team_index, 2, 2),
     "player_art": (_player_art, 2, 2),
@@ -215,9 +219,12 @@ def test_memo_layer_equals_a_fresh_one_and_resolves_only_the_edited_units(monkey
     assert set(new_memo.entries) == {id(u) for units in _units(scenario) for u in units}
 
 
-def test_a_fold_flip_with_no_corner_change_reresolves_the_unit(monkeypatch):
+@pytest.mark.parametrize("omit_fold", [False, True], ids=["real", "inject-omitted-fold"])
+def test_a_fold_flip_with_no_corner_change_reanchors_the_unit(monkeypatch, omit_fold):
     """TASK-008: lowering (41, 39) flips (40, 40)'s Sloped fold to NW-SE and
-    moves none of its corners, so only the key's fold bit can miss."""
+    moves none of its corners, so only the key's fold bit can miss; TASK-050
+    re-anchors that height-only miss rather than resolving it. The inject
+    re-anchors with no fold, and the layer comparison must catch it."""
     scenario = _scenario()
     hill = [(41, 40), (39, 41), (41, 39)]
     for tile in hill:
@@ -229,10 +236,21 @@ def test_a_fold_flip_with_no_corner_change_reresolves_the_unit(monkeypatch):
     _elevations_after, corners_after, fold_after = style.args()
     assert np.array_equal(corners_before[40:42, 40:42], corners_after[40:42, 40:42]), "the fixture moved a corner"
     assert (bool(fold_before[40, 40]), bool(fold_after[40, 40])) == (False, True), "the fixture did not flip the fold"
+    old_key = memo.entries[id(_units(scenario)[1][0])][1]
+    if omit_fold:
+        real = render_sprites._reanchor_contribution
+        set_render_global(
+            monkeypatch, "_reanchor_contribution",
+            lambda c, unit, proj, elevations, corner_rise, _fold, ctx: real(
+                c, unit, proj, elevations, corner_rise, None, ctx
+            ),
+        )
     counter = _ResolveCounter(monkeypatch)
-    layer, _new_memo = _walk(style, memo)
-    assert counter.calls == 1
-    assert _normalized(layer) == _normalized(_fresh(style))
+    layer, new_memo = _walk(style, memo)
+    assert counter.calls == 0
+    new_key = new_memo.entries[id(_units(scenario)[1][0])][1]
+    assert old_key[-1][-1] != new_key[-1][-1], "the fold bit must be in the height sample"
+    assert (_normalized(layer) == _normalized(_fresh(style))) is not omit_fold
 
 
 def test_the_fixture_draws_real_sprites_and_a_farm():
@@ -306,6 +324,37 @@ def test_a_reused_id_with_a_different_unit_is_a_miss(monkeypatch):
     layer, _ = _walk(style, memo)
     assert counter.calls == 1
     assert _normalized(layer) == _normalized(_fresh(style))
+
+
+def test_a_contribution_keeps_its_anchors_bboxes_and_farms_in_order():
+    """The flat contribution (TASK-031.86) reads back what it was built from, anchor order included."""
+    draws = {(5, 4): [("a", 1, 2, 3, 0.5), ("b", 1, 2, 3, 0.5)], (3, 9): [("c", 4, 5, 6, -1.0)]}
+    boxes = {(5, 4): (0, 0, 8, 8), (3, 9): (1, 2, 3, 4)}
+    farms = {(7, 7): (None, (1, 2, 3), 0)}
+    c = render_sprites._SpriteContribution(skip_id=42, by_anchor=draws, bboxes=boxes, farm_tiles=farms)
+    assert (c.skip_id, c.by_anchor, c.bboxes, c.farm_tiles) == (42, draws, boxes, farms)
+    assert list(c.by_anchor) == list(c.bboxes) == [(5, 4), (3, 9)]
+    farm_only = render_sprites._SpriteContribution(skip_id=1, by_anchor={}, bboxes={}, farm_tiles=farms)
+    assert farm_only.by_anchor == {} and farm_only.farm_tiles == farms
+    assert not render_sprites._SpriteContribution(skip_id=1, by_anchor=draws, bboxes=boxes, farm_tiles={}).farm_tiles
+
+
+def test_the_memo_holds_no_per_unit_containers_and_survives_a_mutated_layer():
+    """Each memo contribution is one flat tuple of shared entries (TASK-031.86: the
+    per-unit dicts and lists were most of what a full collection walked), and changing
+    a merged layer list never reaches the memo."""
+    scenario = _scenario()
+    style = _Style(False, scenario)
+    layer, memo = _walk(style, render_sprites.SpriteMemo())
+    contributions = [c for _unit, _key, c in memo.entries.values() if c is not None]
+    assert any(c.by_anchor for c in contributions) and any(c.farm_tiles for c in contributions)
+    for c in contributions:
+        assert not any(isinstance(x, (dict, list)) for x in c[2:]), c
+        assert c.farm_tiles or c.farm_tiles is render_sprites._NO_ENTRIES
+    for entries in layer.by_anchor.values():
+        entries.clear()
+    rewalked, _ = _walk(style, memo)
+    assert _normalized(rewalked) == _normalized(_fresh(style))
 
 
 def test_no_memo_returns_the_layer_alone():
@@ -510,3 +559,158 @@ def test_a_column_slicing_flip_invalidates_the_memo(monkeypatch):
     set_render_global(monkeypatch, "SPRITE_COLUMN_SLICING", not render_sprites.SPRITE_COLUMN_SLICING)
     _walk(style, memo)
     assert counter.calls == misses
+
+
+def _raise_all(s, by=1):
+    for tile in s.map_manager.terrain:
+        tile.elevation += by
+
+
+def _draws_by_unit(memo, unit):
+    contribution = memo.entries[id(unit)][2]
+    return [e for _key, _bbox, start, stop in contribution.runs() for e in contribution[start:stop]]
+
+
+@pytest.mark.parametrize("sloped", [False, True], ids=["stepped", "sloped"])
+@pytest.mark.parametrize("multi_tile", [False, True], ids=["one_tile", "sliced"])
+def test_a_height_only_edit_reanchors_every_unit_without_resolving(monkeypatch, sloped, multi_tile):
+    """TASK-050: a whole-map raise plus a hill under one unit misses every key
+    in its height sample alone. The walk resolves nothing, matches a fresh
+    layer, moves the sprites, and reuses each draw object (column slices
+    included) rather than an equal copy."""
+    if multi_tile:
+        monkeypatch.setitem(BUILDING_TILE_SPANS, CONST, (3, 3))
+    scenario = _scenario()
+    style = _Style(sloped, scenario)
+    _layer, memo = _walk(style, render_sprites.SpriteMemo())
+    if multi_tile:
+        moved = [e for u in _units(scenario)[1][:1] for e in _draws_by_unit(memo, u)]
+        assert any(type(e[0]) is unit_sprites.MovedSlice for e in moved), "the fixture must slice"
+    _raise_all(scenario)
+    scenario.map_manager.get_tile(60, 60).elevation += 1  # under the fractional-point unit
+    counter = _ResolveCounter(monkeypatch)
+    layer, new_memo = _walk(style, memo)
+    assert counter.calls == 0
+    assert _normalized(layer) == _normalized(_fresh(style))
+    sprite_units = [u for units in _units(scenario) for u in units if memo.entries[id(u)][2] is not None]
+    lifted = 0
+    for unit in sprite_units:
+        old, new = _draws_by_unit(memo, unit), _draws_by_unit(new_memo, unit)
+        assert [o[0] for o in old] == [n[0] for n in new] and all(o[0] is n[0] for o, n in zip(old, new, strict=True))
+        lifted += any(o[2] != n[2] for o, n in zip(old, new, strict=True))
+    assert lifted >= 3, "the edit must actually move the sprites it claims to re-anchor"
+
+
+@pytest.mark.parametrize("look", ["ghost", "wall_override"])
+@pytest.mark.parametrize("sloped", [False, True], ids=["stepped", "sloped"])
+def test_a_height_and_look_change_on_one_unit_still_resolves(monkeypatch, sloped, look):
+    scenario = _scenario()
+    style = _Style(sloped, scenario)
+    overrides: dict = {}
+    set_render_global(monkeypatch, "wall_variant_rotation_overrides", lambda _s: overrides)
+    _layer, memo = _walk(style, render_sprites.SpriteMemo())
+    _elevation_under_unit(scenario)
+    if look == "ghost":
+        _units(scenario)[1][0].status = 7
+    else:
+        overrides[(1, 0)] = 3.0
+    counter = _ResolveCounter(monkeypatch)
+    layer, _ = _walk(style, memo)
+    assert counter.calls == 1
+    assert _normalized(layer) == _normalized(_fresh(style))
+
+
+def test_an_unsampleable_height_resolves(monkeypatch):
+    """A key whose height sample is None (an index the resolver would fail
+    on) never re-anchors: the resolver decides, as before TASK-050."""
+    scenario = _scenario()
+    style = _Style(False, scenario)
+    _layer, memo = _walk(style, render_sprites.SpriteMemo())
+    target = _units(scenario)[1][0]
+    unit, key, contribution = memo.entries[id(target)]
+    memo.entries[id(target)] = (unit, (*key[:-1], None), contribution)
+    _elevation_under_unit(scenario)
+    counter = _ResolveCounter(monkeypatch)
+    layer, _ = _walk(style, memo)
+    assert counter.calls == 1
+    assert _normalized(layer) == _normalized(_fresh(style))
+
+
+def test_reanchor_takes_dy_from_the_rounded_ays_not_the_rise():
+    """dy is the difference of the two rounded screen ys. A paint point whose
+    y lands on a half pixel rounds half-to-even, so an odd rise change moves
+    the rounded y by one more or less than the rise: an `old_rise - new_rise`
+    shortcut lands a pixel off. Uniform Sloped corners give every rise."""
+    scenario = _scenario()
+    style = _Style(True, scenario)
+    elevations, corner_rise, fold = style.args()
+    half_h = style.proj.half_h
+    unit = _units(scenario)[1][0]
+    unit.x, unit.y = 40.0, 40.0 + 1 / (2 * half_h)
+    _, ay = iso_geometry.map_point_to_screen(unit.x, unit.y, 0, style.proj)
+    assert iso_geometry.map_point_to_screen(unit.x, unit.y, 1, style.proj)[1] != ay - 1, "the fixture is no tie"
+
+    ctx = render_sprites.walk_context(scenario, frozenset())
+
+    def resolve(rise):
+        corners = np.full_like(corner_rise, rise)
+        return corners, render_sprites._resolve_unit_sprite(
+            scenario, style.proj, elevations, UnitFilter(), corners, {}, True, 1, 0, unit, fold=np.zeros_like(fold),
+        )
+
+    for old in range(4):
+        _, base = resolve(old)
+        for new in range(4):
+            corners, want = resolve(new)
+            got = render_sprites._reanchor_contribution(
+                base, unit, style.proj, elevations, corners, np.zeros_like(fold), ctx,
+            )
+            assert got == want, (old, new)
+
+
+def test_lifted_moves_only_y_and_rise():
+    draws = {(5, 4): [("a", 1, 2, 3, 0.5), ("b", 7, 8, 3, 0.25)], (3, 9): [("c", 4, 5, 3, -1.0)]}
+    boxes = {(5, 4): (0, 0, 8, 8), (3, 9): (1, 2, 3, 4)}
+    farms = {(7, 7): (None, (1, 2, 3), 0)}
+    c = render_sprites._SpriteContribution(skip_id=42, by_anchor=draws, bboxes=boxes, farm_tiles=farms)
+    lifted = c.lifted(-5, 9)
+    assert type(lifted) is render_sprites._SpriteContribution
+    assert lifted.skip_id == 42 and lifted.farm_tiles is c.farm_tiles
+    assert lifted.by_anchor == {
+        (5, 4): [("a", 1, -3, 9, 0.5), ("b", 7, 3, 9, 0.25)], (3, 9): [("c", 4, 0, 9, -1.0)],
+    }
+    assert lifted.bboxes == {(5, 4): (0, -5, 8, 3), (3, 9): (1, -3, 3, -1)}
+    assert c.by_anchor == draws, "the original must stay untouched"
+
+
+@pytest.mark.parametrize("sloped", [False, True], ids=["stepped", "sloped"])
+def test_the_caches_wholesale_refresh_reanchors_from_the_memo(monkeypatch, sloped):
+    """TASK-050 through the cache: refresh_wholesale() keeps every level's
+    memo, so lowering the whole map rebuilds with no resolve, equal to a
+    fresh walk, at mip 0 and at a nonzero mip."""
+    scenario = _scenario()
+    cache = _cache(sloped, scenario)
+    mip = next(m for m in cache.mip_levels() if m != 0)
+    _cache_layer(cache, sloped)
+    cache._level(mip)
+    _raise_all(scenario, -1)
+    mm = scenario.map_manager
+    assert cache.refresh_wholesale(range(mm.map_width * mm.map_height)) is True
+    counter = _ResolveCounter(monkeypatch)
+    reanchors = [0]
+    real = render_sprites._reanchor_contribution
+
+    def counted(contribution, *args, **kwargs):
+        out = real(contribution, *args, **kwargs)
+        reanchors[0] += out is not contribution
+        return out
+
+    set_render_global(monkeypatch, "_reanchor_contribution", counted)
+    layer = _cache_layer(cache, sloped)
+    at_mip0 = reanchors[0]
+    lvl = cache._level(mip)
+    assert counter.calls == 0
+    assert at_mip0 >= 3 and reanchors[0] >= 2 * at_mip0, "both levels must rebuild by moving their memo's sprites"
+    assert _normalized(layer) == _normalized(_cache_fresh(cache, sloped))
+    # A fresh cache's own level: Sloped keeps per-level corner rises a hand-built walk would have to repeat.
+    assert _normalized(lvl.sprites) == _normalized(_cache(sloped, scenario)._level(mip).sprites)

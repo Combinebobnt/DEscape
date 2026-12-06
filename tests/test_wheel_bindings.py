@@ -624,7 +624,7 @@ def test_one_wheel_notch_turns_the_pasted_region_as_the_rotate_key_does() -> Non
         event = _wheel_xy(view, (0, 120))
         assert event.isAccepted()
         assert _turn(window) == region_transform.ROTATE_CW, "scroll up turns the ghost's way round"
-        assert len(window.edit_history.records) == depth, "a turn is folded into the paste's own record"
+        assert len(window.edit_history.records) == depth + 1, "a notch is one record of its own (TASK-748)"
         assert _scale(view) == scale and _gesture(view) == gesture, "a turn must not zoom or spend the budget"
         assert window._region == (41, 39, 44, 44)
         wheeled = (_tiles(window), _units(window), window._region)
@@ -639,7 +639,7 @@ def test_one_wheel_notch_turns_the_pasted_region_as_the_rotate_key_does() -> Non
         _close(window)
 
 
-def test_wheel_up_then_down_gives_back_the_plain_paste_and_one_undo_clears_it() -> None:
+def test_wheel_up_then_down_gives_back_the_plain_paste_and_each_notch_undoes_alone() -> None:
     window = _select_window()
     try:
         _setup(window)
@@ -649,11 +649,16 @@ def test_wheel_up_then_down_gives_back_the_plain_paste_and_one_undo_clears_it() 
         plain = (_tiles(window), _units(window))
         _bind(window, plain="rotate")
         _wheel_xy(window.map_view, (0, 120))
-        assert (_tiles(window), _units(window)) != plain
+        turned = (_tiles(window), _units(window))
+        assert turned != plain
         _wheel_xy(window.map_view, (0, -120))
         assert _turn(window) == "id"
         assert (_tiles(window), _units(window)) == plain
-        assert len(window.edit_history.records) == depth + 1
+        assert len(window.edit_history.records) == depth + 3
+        window.undo()
+        assert (_tiles(window), _units(window)) == turned and window._paste_armed()
+        window.undo()
+        assert (_tiles(window), _units(window)) == plain and window._paste_armed()
         window.undo()
         assert (_tiles(window), _units(window)) == before
     finally:

@@ -200,7 +200,7 @@ def _load(selected: bool) -> dict[int, object]:
     window.terrain_style_combo.setCurrentText("Stepped")
     window.mode_combo.setCurrentText("Units")
     mv = window.map_view
-    entries = {e.unit.unit_const: e for e in mv._unit_index.entries}
+    entries = {e.unit.unit_const: e for e in mv._unit_index.live()}
     chosen = [entries[c] for c in FISH] if selected else []
     window._selection = [(e.player_id, e.unit.reference_id) for e in chosen]
     mv.set_unit_selection(chosen)

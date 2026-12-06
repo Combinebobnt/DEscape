@@ -43,8 +43,11 @@ _PREFIX_CATEGORIES: tuple[tuple[str, str], ...] = (
     ("RICE", "Farms"),
     ("FOREST", "Forest"),
     ("UNDERBRUSH", "Forest"),
+    # HD Edition's own names for ids 62 and 61, which DE retired as OBSOLETE_UNDERBRUSH_JUNGLE and OBSOLETE_ROAD_JUNGLE.
+    ("JUNGLE_LEAVES", "Forest"),
     ("GRASS", "Grass"),
     ("GRAVEL", "Road & Rock"),
+    ("JUNGLE_ROAD", "Road & Rock"),
     ("ROAD", "Road & Rock"),
     ("ROCK", "Road & Rock"),
     ("ICE", "Snow & Ice"),

@@ -503,6 +503,8 @@ class _ViewerUnitInspectorMixin:
             self.map_view.set_unit_selection(entries)
         if changed and self.mode != "units":
             self._update_tool_enabled()
+        if self.mode == "units":
+            self._push_selection_handles()  # TASK-255: a group's box moves with its units
         return entries
 
     def _refresh_selection_view(self) -> None:
@@ -739,7 +741,7 @@ class _ViewerUnitInspectorMixin:
                 model.set_position(unit, host.x, host.y, getattr(host, "z", 0.0))
                 new_own, new_tiles = self._unit_footprint(unit)
                 splices.append(UnitSplice(entry.player_id, idx, unit, old_own, new_own, old_tiles, new_tiles))
-            # A garrisoned unit leaves the index under the default filter, and no remove patch exists.
+            # A garrisoned unit leaves the index under the default filter: one rebuild beats a patch per unit.
             self._rebuild_unit_index()
         self._log_status(f"{verb} {len(incoming)} unit(s) inside {_unit_name(host.unit_const)}")
         return True

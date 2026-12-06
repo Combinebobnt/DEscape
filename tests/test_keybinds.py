@@ -37,7 +37,8 @@ def test_every_rebindable_action_has_a_matching_keybind_action() -> None:
         # by apply_keybind() (get_keybind() returns "" for an unknown id),
         # not a loud failure -- so a plain subset check above wouldn't catch
         # a stale/orphaned _keybind_actions entry.
-        rebindable_ids = {action_id for action_id, _label, _default in settings.REBINDABLE_ACTIONS}
+        # keybind_rows() adds a row per saved macro; test_macro_keybinds.py checks the same equality with one saved.
+        rebindable_ids = {action_id for action_id, _label, _default in settings.keybind_rows()}
         assert set(window._keybind_actions) == rebindable_ids
     finally:
         window.edit_history.mark_saved()
@@ -1276,7 +1277,7 @@ def _row_widgets(dialog, action_id: str) -> list:
 def test_the_recover_autosave_row_sits_between_save_as_and_exit_blank_and_its_bound_key_opens_the_dialog() -> None:
     """Pass conditions:
     - the File section lists file_save_as, file_convert (GH #307), file_convert_legacy (GH #315),
-      file_recover_autosave, file_exit consecutively;
+      file_import_triggers (GH #318), file_recover_autosave, file_exit consecutively;
     - its key edit starts empty;
     - typing Ctrl+F10 into that edit binds the action, and pressing Ctrl+F10 on the shown,
       active window opens a visible RecoverAutosaveDialog.
@@ -1296,7 +1297,9 @@ def test_the_recover_autosave_row_sits_between_save_as_and_exit_blank_and_its_bo
         try:
             ids = _file_section_ids(dialog)
             at = ids.index("file_recover_autosave")
-            assert ids[at - 3 : at + 2] == ["file_save_as", "file_convert", "file_convert_legacy", "file_recover_autosave", "file_exit"]
+            assert ids[at - 4 : at + 2] == [
+                "file_save_as", "file_convert", "file_convert_legacy", "file_import_triggers", "file_recover_autosave", "file_exit"
+            ]
             edit = dialog._keybind_edits["file_recover_autosave"]
             assert edit.keySequence().isEmpty()
             assert settings.keybind_holder("Ctrl+F10") is None

@@ -56,7 +56,13 @@ LEGACY_EXTRA_KEYS: tuple[str, ...] = (
 # The presets whose palette is exactly the pre-theme app's: `light` is Fusion's
 # standardPalette() untouched, `dark` the old dark-mode recipe.
 LEGACY_PRESETS: tuple[str, ...] = ("light", "dark")
-THEME_DEFAULT = "editor_parchment_red"
+# "System" is a theme id, not a preset: it resolves to SYSTEM_PRESETS by the OS light/dark
+# setting (GH #189), carries no chrome-colour overrides, and stays out of PRESETS.
+SYSTEM_THEME = "system"
+SYSTEM_PRESETS: dict[str, str] = {"light": "editor_parchment_red", "dark": "editor_dark_wood_red"}
+THEME_DEFAULT = SYSTEM_THEME
+# What an unknown preset id draws as.
+FALLBACK_PRESET = "editor_parchment_red"
 
 # Disabled-group derivation: (role, its background role, blend toward it).
 DISABLED_BLENDS: tuple[tuple[str, str, float], ...] = (
@@ -276,8 +282,23 @@ PRESETS["editor_dark_wood_purple"][1].update(
 )
 
 
+THEME_CHOICES: tuple[str, ...] = (SYSTEM_THEME, *PRESETS)
+
+
 def preset_label(preset_id: str) -> str:
     return PRESETS[preset_id][0] if preset_id in PRESETS else preset_id
+
+
+def theme_label(theme_id: str) -> str:
+    """A THEME_CHOICES id's label: "System", else its preset's."""
+    return "System" if theme_id == SYSTEM_THEME else preset_label(theme_id)
+
+
+def resolve_preset(theme_id: str, scheme: str | None) -> str:
+    """The preset a theme id draws as: System's by `scheme` ("dark", else light), any other id itself."""
+    if theme_id != SYSTEM_THEME:
+        return theme_id
+    return SYSTEM_PRESETS["dark" if scheme == "dark" else "light"]
 
 
 def role_label(role_id: str) -> str:

@@ -26,6 +26,17 @@ content, link the doc instead of summarizing it.
 
 ### Added
 
+- **Text tool** (Terrain mode): type a line of text on the Tool Options row and click to write it in the picked terrain, reading left to right in the game's view or along the tile grid, at Scale 1 to 8.
+- **Move a selected region**: Ctrl+drag inside a Select region moves its terrain, elevation and units, which stay the same units; it joins a flip or turn as one undo step.
+- **A key per saved macro**: each macro gets its own row in Settings > Keybinds, which runs it at the hovered tile.
+- **A key per script and addon command**: each gets its own row in Settings > Keybinds, under Scripts or Addons; a key given to one whose file is gone is kept until it returns.
+- **Macro Orientation**: Tools > Macro Orientation runs every macro turned or flipped, so one stamp lays in all eight orientations.
+- **Import Triggers from Scenario** (GH #318): File menu or a trigger's right-click menu. Pick triggers from a file that
+  isn't open and add them below the current one, as a paste from another scenario, in one undo step.
+- **Selection handles** (GH #294): drag a Select region's handles to resize it, a Units-mode group's box
+  handles to spread or contract the units, and a round knob to turn either, or a paste, in quarter turns.
+- **Theme: System** (GH #189) follows your OS light or dark setting. It is the default on a fresh
+  install and for anyone who never picked a theme; a theme you picked stays.
 - **Range with technologies** (GH #49): the Inspector shows a selected building's range with every
   technology its owner's civilization can research, and lists each one in the tooltip.
 - **View > Range Rings > Selected Auras and All Auras** (GH #39) outline the area a hero's aura
@@ -36,8 +47,14 @@ content, link the doc instead of summarizing it.
   `DEscape_launch.aoe2scenario` in the game profile's scenario folder and starts the game through
   Steam (Linux and Windows). A launch copy changed in-game is asked about before it is replaced.
   The game's arguments are the `aoe2de_launch_args` setting; no default key.
-- **Age of Empires (1997) and Rise of Rome scenarios** (GH #312) open view-only, shown with
-  Return of Rome's data: the map, units, players and messages.
+- **Age of Empires (1997) and Rise of Rome scenarios** (GH #312) open view-only: the map, units,
+  players and messages. With your own Age of Empires (Rise of Rome) install set in Settings >
+  Advanced > Game data they show with that game's units, names, art and terrain, and otherwise
+  with Return of Rome's data, each object matched to its Return of Rome counterpart by a table,
+  forests and rocks drawn in varied looks.
+- **Age of Empires: Definitive Edition scenarios** (GH #313): `.aoescn` files open view-only from
+  File > Open or a drop, shown with Return of Rome's data through the same table, which now also
+  covers that game's own shrubs, trees and heroes.
 - **File > Convert to .aoe2scenario…** (GH #315): makes an editable AoE2:DE scenario from an open
   Age of Kings, The Conquerors or HD Edition one, following the game's own editor import as
   measured on The Conquerors files. Triggers are not carried yet; the status log lists everything
@@ -46,7 +63,17 @@ content, link the doc instead of summarizing it.
   lists its triggers, conditions and effects read-only in Triggers mode, named as in the older games.
 - **Macros** (GH #321): Tools > Record Macro records a run of Terrain mode edits, Place Unit clicks and wall drags, Unit Line and Unit Shape, the Unit Brush,
   Convert, Eraser and Cliff strokes, Scatter Units in Region, a region's Flip and Rotate Group, Mirror Map, Find and Replace's object actions, Map Options, Players, Diplomacy and Messages fields, and selections, and Run Macro Here repeats it at the hovered
-  tile (or where it was recorded) as one undo step, re-rolling random trees and scatter. Tools > Manage Macros… renames, deletes and runs them
+  tile (with the mouse off the map, the last tile hovered; or where it was recorded) as one undo step, re-rolling random trees and scatter. Tools > Manage Macros… renames, deletes and runs them
+  ([macros guide](descape/help/macros.md)).
+- **Edit a saved macro**: Manage Macros' Edit Steps… reorders, repeats and removes a macro's steps, and Edit Values… changes a
+  terrain or unit tool step's terrain, Target, Owner and Tool Options ([macros guide](descape/help/macros.md)).
+- **A macro that calls another**: Edit Steps' Add Call… adds a step that runs another saved macro at a chosen tile, so a
+  hill and the cliffs that ring it run as one undo step ([macros guide](descape/help/macros.md)).
+- **Cancel a long macro run**: a macro run that takes more than a moment shows its progress, and its Cancel takes the run back.
+- **Save as Macro from History**: select edits in Edit > History… and press Save as Macro… to save them as a macro
+  without having recorded them ([macros guide](descape/help/macros.md)).
+- **Macros record edits to selected units**: in Units mode, Rotate, Cycle Variant, an arrow-key nudge, Delete, Flip
+  Selection, Rotate Group, a Move drag and a spread of the selected units' box with its handles are recorded, and a run finds the units at the same points where it lands
   ([macros guide](descape/help/macros.md)).
 
 - **Nine more Map Analysis checks** (GH #282), on unit ids, game data, garrisons, players and
@@ -118,10 +145,13 @@ content, link the doc instead of summarizing it.
   show their map, units, players and messages, and nothing can be saved.
   The Conquerors files show their starting ages and
   tree variety as AoE2:DE imports them.
-- **Older scenarios with their own game's data**: Settings > Advanced >
-  Game data takes an optional Age of Kings / The Conquerors install and an
-  optional HD Edition install. Set, those games' older-format scenarios show with
-  that game's own data instead of Age of Empires II's.
+- **Older scenarios with their own game's data** (GH #309, GH #310):
+  Settings > Advanced > Game data takes an optional Age of Kings / The
+  Conquerors install and an optional HD Edition install. Set, those games'
+  older-format scenarios show with that game's own units, names and art
+  instead of Age of Empires II's, each with its own unit, building and
+  technology portraits. HD Edition's newer-format files stay
+  editable with Age of Empires II data and can be shown with HD data by hand.
 - **Undockable panels** (GH #64): the side panel and the status log float
   as their own windows (say on a second monitor) and re-dock on either side,
   View > Panels shows or hides them and resets the layout, and the
@@ -197,6 +227,15 @@ content, link the doc instead of summarizing it.
 
 ### Changed
 
+- **Off-grid, Alt and the arrow nudge keep buildings bigger than 1x1 on the tile grid** (GH #163), where AoE2:DE
+  draws them whatever their stored position, and the Status Log says so; Map Analysis says where the game draws an off-grid building.
+- **Each move, turn and flip of a just-pasted region is its own undo step**: undoing one puts the paste
+  back where it was, still selected and movable, and Redo steps forward the same way.
+- **Perf Trace adds a `viewport paint` figure** after `repaint`: the whole map paint, overlays such as
+  the Select region's ants included, which `repaint` (the map canvas, edge ticks and trigger rings) never
+  counted. The two overlap.
+- **Colour Mood** is now on by default in View > Layers, so the map follows its
+  scenario's colour mood. A saved layer choice still applies.
 - **Sloped has its own elevation height** (GH #288): Settings >
   Appearance's Isometric elevation height is now two sliders, Stepped
   elevation height and Sloped elevation height, each with a Default button.
@@ -213,13 +252,35 @@ content, link the doc instead of summarizing it.
 - **Faster Colour Mood preview**: with View > Layers > Colour Mood on, a
   Desert, Jungle, Winter or Autumn map repaints at about the cost of the row
   off.
+- **Faster unit sprites on zoom**: on unit-heavy maps, Stepped resolves a
+  zoom level's unit sprites about a third faster, Sloped about a quarter.
+- **Shorter idle pauses on unit-heavy maps**: the memory clean-up that runs once the map
+  goes quiet after zooming takes about half as long (about 200 to 100 ms on a large map).
+- **Faster first view of a map**: preparing the opening zoom level's units takes about half
+  as long, about 65 ms less on a 480x480 map.
+- **Smoother first zoom on a fresh map**: terrain blend edges are sized in the background,
+  so the view no longer holds for 20-25 ms at a time while it fills in around the screen.
+- **Faster elevation edits under units**: after an elevation change, Stepped and Sloped move
+  the unit sprites on the changed ground instead of rebuilding them; redoing a large elevation edit is 9-14% faster.
 - **Faster trigger run labels**: trigger run labels and pinned ruler labels
   repaint faster when many are on screen, as at fit-to-view.
+- **Faster unit Delete and undo**: deleting or cutting a single unit, and undoing or redoing
+  a unit edit in Units mode, no longer rebuild the unit pick index: about 65 to 110 ms saved each on a
+  30,000-unit map, about two thirds of a Delete's time.
+- **Faster undo of wall-joining pastes**: undo and redo of a pasted region or a
+  wall run that reshapes walls beside it are faster on unit-heavy maps.
 - **Faster shared-tile unit edits**: nudging or moving a unit that shares a
   tile with another is faster on unit-heavy maps.
 - **Faster top-down Flat unit edits**: unit edits, walls most of all, no
   longer repaint every cached zoom level; moving or deleting a wall on a large
   map is about twice as fast.
+- **Faster top-down Flat wall edits**: moving, placing or deleting a wall, moving or
+  placing a gate, and undoing a GAIA unit's Delete no longer rebuild every unit icon.
+- **Faster undo of deleting units**: undo and redo of deleting one or more of a player's units (in
+  Stepped or Sloped, not when a wall is among them) no longer repaint the whole map. In top-down Flat the same
+  holds for a player's Place, a Paste Region, a wall run and a wall Delete that reshaped its neighbours.
+- **Faster view changes on large maps**: re-rendering an unchanged map reuses
+  its terrain texture list instead of scanning all tiles and units again.
 - **Open and Save As start in the game's scenario folder**: Open with no
   scenario open, Save As on a new map, and Save or Save As on a scenario from
   a subscribed mod, where Save now asks for a new name instead of refusing.
@@ -252,6 +313,8 @@ content, link the doc instead of summarizing it.
   does not speckle.
 - **Zooming**: zooming through a level for the first time no longer waits
   behind a slow background chunk.
+- **Zooming in to the closest levels** no longer pauses on maps with blockers
+  and similar editor-only markers (Stepped, Sloped and isometric Flat).
 - **Map Options Victory condition**: a file with no Secondary game mode row
   (older than 1.42, or 1.49) no longer offers "Secondary game mode", unless
   the file already stores it.
@@ -288,6 +351,19 @@ content, link the doc instead of summarizing it.
 
 ### Fixed
 
+- **Zooming back out on a busy machine**: zooming back out right after changing zoom level no
+  longer hitches while the CPU is heavily loaded.
+- **Closing the app**: DEscape no longer risks a rare crash after its window closes.
+- **Return of Rome without its DLC**: the status log now says that Return of Rome's own units and
+  buildings draw as coloured marks because its art is not installed.
+- **Triggers mode on a short window**: the trigger panel's buttons no longer draw over the Trigger
+  Details title bar. The editor panel scrolls when its column is too short for both.
+- **Objectives panel on a small window or dock**: its wrapped buttons no longer draw over the list.
+  The panel scrolls instead, and its tab grows tall enough for the wrapped rows.
+- **Top-down Flat: moving a wall next to an off-centre wall whose drawn shape changes** no longer
+  leaves a strip of its old shape in the next tile.
+- **Top-down Flat: Age of Empires thin cliff runs** span their whole footprint; they were drawn
+  about two thirds long.
 - **Mod `.smx` art draws player colours from the game's player palettes**, as the
   game does, instead of a darkened tint: a blue player's areas were about half
   as bright as in the game.

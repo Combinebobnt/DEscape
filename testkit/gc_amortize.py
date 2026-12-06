@@ -13,8 +13,9 @@ of the quick suite's summed time.
   marked `real_gc_freeze` gets the real `gc`. `gc` itself is never patched.
 - `after_test()`, from `tests/conftest.py`'s teardown after the window
   reaper, runs one full collection every `COLLECT_EVERY` tests instead,
-  which frees the reaped windows' graphs. Freeze and collect go together:
-  freezing without that collect would keep each reaped window alive.
+  which frees the reaped windows' graphs; their render buffers already went
+  at reap time. Freeze and collect go together: freezing without that
+  collect would keep each reaped window alive.
 - `drop_data_mod_caches()` drops every `game_dataset.cache()` entry kept for
   a data mod. Each data-mod test keys its own tables by its `tmp_path`
   install, so they would otherwise pile up for the rest of the worker.

@@ -8,7 +8,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from PyQt5.QtCore import QRect, QUrl
+from PyQt5.QtCore import QObject, QRect, QUrl, pyqtSignal
 from PyQt5.QtGui import (
     QColor,
     QDesktopServices,
@@ -38,6 +38,7 @@ from descape import (
     debug_log,
     gc_hold,
     settings,
+    system_theme,
     themes,
 )
 
@@ -103,10 +104,10 @@ def build_theme_palette(base: QPalette, preset_id: str, overrides: dict[str, str
     """The app palette, or with `push_button` the QPushButton class palette:
     one build, run on that palette's own Button pair, so the two cannot drift.
     `base` is Fusion's standard palette. An unknown preset id is treated as
-    themes.THEME_DEFAULT. See the plan-level rules in this module's
-    apply_theme() docstring for what is derived."""
+    themes.FALLBACK_PRESET (System included: resolve it first). See the
+    plan-level rules in this module's apply_theme() docstring for what is derived."""
     if preset_id not in themes.PRESETS:
-        preset_id = themes.THEME_DEFAULT
+        preset_id = themes.FALLBACK_PRESET
     legacy = preset_id in themes.LEGACY_PRESETS
     preset = _palette_view(themes.PRESETS[preset_id][1], push_button)
     overrides = {role_id: hex_str for role_id, hex_str in _palette_view(overrides, push_button).items() if role_id in _ROLE_ENUMS}
@@ -147,9 +148,9 @@ def apply_theme(app: QApplication, preset_id: str, overrides: dict[str, str] | N
     """App chrome only -- menus, dialogs, toolbars, the status bar. MapView's
     own colors (real per-tile terrain textures, unit dots, hover highlights)
     are untouched: they represent game data or are already dark, not UI
-    styling that should shift with the theme. Called once at startup
-    (main(), from settings.get_theme()/get_theme_colors()) and live from the
-    Appearance settings tab -- safe to call repeatedly, setStyle("Fusion")
+    styling that should shift with the theme. Called through
+    apply_saved_theme() once at startup and live from the Appearance
+    settings tab and the System theme's watcher -- safe to call repeatedly, setStyle("Fusion")
     is idempotent and _LIGHT_PALETTE is only ever captured once.
 
     Two palettes are set on every call: the app palette, then a QPushButton
@@ -185,6 +186,66 @@ def apply_theme(app: QApplication, preset_id: str, overrides: dict[str, str] | N
         app.setPalette(push_button_palette, "QPushButton")
 
 
+class _SystemThemeApplier(QObject):
+    """Emits applied(preset id) once _on_scheme_changed() has re-applied the
+    System theme, so a widget showing the palette reads the new one."""
+
+    applied = pyqtSignal(str)
+
+
+_applier: _SystemThemeApplier | None = None
+
+
+def system_theme_applier() -> _SystemThemeApplier:
+    """The one applier, connected to the watcher before anything else is."""
+    global _applier
+    if _applier is None:
+        _applier = _SystemThemeApplier()
+        system_theme.watcher().scheme_changed.connect(_on_scheme_changed)
+    return _applier
+
+
+def _on_scheme_changed(scheme: str) -> None:
+    app = QApplication.instance()
+    if app is None or settings.get_theme() != themes.SYSTEM_THEME:
+        return
+    preset_id = apply_saved_theme(app)
+    debug_log.log(f"System theme: {scheme} ({system_theme.watcher().source()}) -> {themes.preset_label(preset_id)}")
+    system_theme_applier().applied.emit(preset_id)
+
+
+def current_preset() -> str:
+    """The preset the saved theme draws as now (System resolved by the watcher's answer)."""
+    return themes.resolve_preset(settings.get_theme(), system_theme.watcher().current())
+
+
+def apply_saved_theme(app: QApplication) -> str:
+    """apply_theme() for the saved theme, System resolved; starts the watcher
+    under System and stops it otherwise. Returns the preset applied."""
+    system_theme_applier()
+    watcher = system_theme.watcher()
+    if settings.get_theme() == themes.SYSTEM_THEME:
+        watcher.start()
+    else:
+        watcher.stop()
+    preset_id = current_preset()
+    apply_theme(app, preset_id, settings.get_theme_colors())
+    return preset_id
+
+
+def detect_system_theme_at_startup(portal_line: str | None) -> None:
+    """Under System, one short synchronous detect before the first apply, so
+    the first frame is right. `portal_line` is qt_platform.apply_default_theme()'s:
+    a portal probe that just timed out is not asked again. Its own dead-tool
+    set: a tool slow at startup only is still asked by the polls."""
+    if settings.get_theme() != themes.SYSTEM_THEME:
+        return
+    portal_hung = portal_line is not None and "timed out" in portal_line
+    result = system_theme.detect(skip_portal=portal_hung, timeout=system_theme.STARTUP_TIMEOUT_S, dead_tools=set())
+    system_theme.watcher().prime(result)
+    debug_log.log(f"System theme: {result[0] or 'no answer, light'} ({result[1]})")
+
+
 def painted_tab_page(palette: QPalette) -> str:
     """The colour the app style fills a QTabWidget page with under `palette`,
     which Fusion derives from Button rather than using Window. Painted and
@@ -204,7 +265,7 @@ def painted_tab_page(palette: QPalette) -> str:
 
 def status_contrast_floor() -> float:
     """The live theme's contrast floor for status text: 4.5:1, or 7:1 on a high-contrast preset."""
-    return 7.0 if settings.get_theme() in themes.HIGH_CONTRAST_PRESETS else 4.5
+    return 7.0 if current_preset() in themes.HIGH_CONTRAST_PRESETS else 4.5
 
 
 def legible_status_color(hex_str: str, background: str) -> str:

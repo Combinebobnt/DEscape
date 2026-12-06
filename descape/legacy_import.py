@@ -3,7 +3,8 @@
 A legacy file shown with DE data stores two values in an older encoding:
 starting age and tree variants. DEscape reads them the way AoE2:DE's own
 importer rewrites them, for the bands with a measured DE-import pair only
-(a legacy file next to the game's own resave of it). Stored values never
+(a legacy file next to the game's own resave of it), plus Age of Empires'
+starting ages (AGE_BANDS). Stored values never
 change: ages are translated at read (player_fields.shown_value()), trees
 through a draw-only rotation override beside the wall shapes
 (render_units.wall_variant_rotation_overrides()). The one write path that
@@ -14,13 +15,18 @@ MEASURED_BANDS as unmeasured.
 
 from __future__ import annotations
 
-from descape import scenario_format
+from descape import game_dataset, scenario_format
 
 # ScenarioFormat.game bands whose import pair has been measured. A band joins
 # only alongside its pair in tests/test_legacy_oracle.py's PAIRS:
 # AOC: examples/atilla_1.scn and ring75_v0.scx against their
 # *_resaved.aoe2scenario (2026-11-23).
 MEASURED_BANDS = frozenset({scenario_format.AOC})
+# Bands whose starting age displays in DE's encoding: the measured ones, plus
+# Age of Empires 1.15, whose editor lists Stone .. Post-Iron Age stored 0..4
+# (0 and 4 seen in its editor) against Return of Rome's 2..6. Ages only: no
+# tree remap and no import pair, so it stays out of MEASURED_BANDS.
+AGE_BANDS = MEASURED_BANDS | {scenario_format.AOE1}
 
 U32_MINUS_ONE = 0xFFFFFFFF
 LEGACY_AGES = range(5)  # Dark .. Post-Imperial
@@ -36,6 +42,21 @@ def applies(loaded) -> bool:
     """Whether `loaded` is a legacy file of a measured band."""
     fmt = getattr(loaded, "source_format", None)
     return bool(fmt is not None and fmt.legacy and fmt.game in MEASURED_BANDS)
+
+
+def shows_age_in_de(loaded) -> bool:
+    """Whether `loaded` is a legacy file whose starting age displays in DE's
+    encoding (starting_age_to_de()): a band in AGE_BANDS."""
+    fmt = getattr(loaded, "source_format", None)
+    return bool(fmt is not None and fmt.legacy and fmt.game in AGE_BANDS)
+
+
+def remaps_trees(loaded) -> bool:
+    """Whether `loaded`'s trees draw the variants AoE2:DE's importer gives
+    them: applies(), unless the active game's own art holds the stored
+    variants (Game.legacy_tree_variants: the 1999 tree graphics' 14 frames).
+    The active game, not the file's: DE art shows the same file remapped."""
+    return applies(loaded) and not game_dataset.game().legacy_tree_variants
 
 
 def starting_age_to_de(raw):
@@ -79,8 +100,8 @@ def tree_variant(rotation, reference_id: int) -> float | None:
 
 def drawn_rotation_overrides(scenario) -> dict[tuple[int, int], float]:
     """Per-(player_id, index) drawn rotation for every legacy tree, keyed like
-    the wall overrides. {} unless applies()."""
-    if not applies(scenario):
+    the wall overrides. {} unless remaps_trees()."""
+    if not remaps_trees(scenario):
         return {}
     overrides: dict[tuple[int, int], float] = {}
     for player_id, units in enumerate(scenario.unit_manager.units):

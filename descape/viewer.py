@@ -5,7 +5,7 @@ descape.scenario_write for the write path itself.
 
 This module is the main window. ViewerWindow owns the menus, toolbar, mode
 switching, the render pipeline and every edit callback, and is this module's
-class plus 25 mixins, one module per area:
+class plus 31 mixins, one module per area:
 
 - viewer.py: the class head, __init__, mode switching, the title, the Qt
   event overrides and icon re-ink, the status log, the info-tree and combo
@@ -36,10 +36,13 @@ class plus 25 mixins, one module per area:
 - viewer_strokes.py: terrain strokes, shape commit, Convert, the Unit Brush
   and the Eraser.
 - viewer_clone_stamp.py: the Clone Stamp's source, marker query and stroke.
+- viewer_text_tool.py: the Text tool's row, ghost query and click.
 - viewer_region.py: region select, the clipboard and its dialogs, paste,
   lift and transform, fill, the eyedropper and mirror.
+- viewer_paste_steps.py: the armed paste's moves, turns and flips, and its re-arm on undo.
 - viewer_prefabs.py: Save as Prefab and the Prefabs tab's operations.
 - viewer_macros.py: macro recording hooks, replay and its session restore.
+- viewer_macro_turn.py: a macro run turned or flipped (Tools > Macro Orientation).
 - viewer_render.py: _apply_dirty, warms, placeholders, reach, the viewport,
   _render_current and refresh_map.
 - viewer_triggers.py: trigger editing, from _ensure_trigger_edits to
@@ -52,6 +55,8 @@ class plus 25 mixins, one module per area:
 - viewer_info.py: the Info page, player stats and hover text.
 - viewer_objectives.py: the Objectives dock's refresh, writes, selection
   sync and on-map preview (GH #391).
+- viewer_handles.py: the selection handles' spec, the rotate knob and a
+  unit group's spread (TASK-255).
 
 The widgets and dialogs it drives live beside it: map_view*.py,
 trigger_panel*.py, map_options_panel.py, viewer_canvas.py, viewer_dialogs.py,
@@ -62,7 +67,7 @@ Rules of the split (tests/test_viewer_split.py checks them):
 
 - A mixin defines no __init__, no Qt event override and no signal: all
   instance state is created in ViewerWindow.__init__.
-- No name is defined by two of the 26 classes.
+- No name is defined by two of the 27 classes.
 - The mixins precede QMainWindow in ViewerWindow's bases.
 - A mixin module never imports this one at runtime. A module-level name two
   modules need lives in viewer_common.py.
@@ -118,9 +123,9 @@ from descape import (
     __version__,
     addon_menu,
     ai_scripts,
+    app_shutdown,
     asset_source,
     autosave,
-    catalog_thumbs,
     civ_art,
     cliff_chain,
     clipboard_history,
@@ -133,6 +138,7 @@ from descape import (
     garrison,
     gc_hold,
     help_window,
+    id_map,
     iso_geometry,
     level_warm,
     library_compat,
@@ -148,9 +154,9 @@ from descape import (
     settings,
     settings_file,
     spray,
-    sprite_prefetch,
     terrain_replace,
     terrain_target,
+    themes,
     tool_option_bindings,
     trigger_clipboard,
     trigger_geometry,
@@ -172,6 +178,8 @@ from descape.edit_history import (
 from descape.favorites_dialog import UnitFavoritesDialog
 from descape.find_dialog import FindDialog
 from descape.history_dialog import EditHistoryDialog
+from descape.hover_memory import HoverMemory
+from descape.macro_provenance import StepTagger
 from descape.macro_recorder import MacroRecorder
 from descape.map_options_panel import MapOptionsPanel
 from descape.map_view import MapView
@@ -218,23 +226,29 @@ from descape.viewer_common import (
     _sync_hi_res,
     _team_colors,
 )
-from descape.viewer_dialogs import CrashReportDialog, apply_theme, apply_ui_font
+from descape.viewer_dialogs import CrashReportDialog, apply_saved_theme, apply_ui_font, detect_system_theme_at_startup, system_theme_applier
 from descape.viewer_file import _ViewerFileMixin
 from descape.viewer_find import _ViewerFindMixin
 from descape.viewer_game_launch import _ViewerGameLaunchMixin
+from descape.viewer_handles import _ViewerHandlesMixin
 from descape.viewer_history import _ViewerHistoryMixin
 from descape.viewer_info import _ViewerInfoMixin
 from descape.viewer_legacy_convert import _ViewerLegacyConvertMixin
+from descape.viewer_macro_turn import _ViewerMacroTurnMixin
+from descape.viewer_macro_units import _ViewerMacroUnitsMixin
 from descape.viewer_macros import _ViewerMacrosMixin
 from descape.viewer_menus import _ViewerMenusMixin
 from descape.viewer_objectives import _ViewerObjectivesMixin
 from descape.viewer_options import _ViewerOptionsMixin
+from descape.viewer_paste_steps import _ViewerPasteStepsMixin
 from descape.viewer_prefabs import _ViewerPrefabsMixin
 from descape.viewer_region import _ViewerRegionMixin
 from descape.viewer_render import _ViewerRenderMixin
 from descape.viewer_strokes import _ViewerStrokesMixin
+from descape.viewer_text_tool import _ViewerTextToolMixin
 from descape.viewer_tool_state import _ViewerToolStateMixin
 from descape.viewer_toolbar import _ViewerToolbarMixin
+from descape.viewer_trigger_import import _ViewerTriggerImportMixin
 from descape.viewer_trigger_overlay import _ViewerTriggerOverlayMixin
 from descape.viewer_triggers import _ViewerTriggersMixin
 from descape.viewer_unit_edit import _ViewerUnitEditMixin
@@ -429,10 +443,11 @@ class ViewerWindow(
     _ViewerMenusMixin, _ViewerToolbarMixin, _ViewerUnitInspectorMixin,
     _ViewerUnitMoveMixin, _ViewerUnitPlaceMixin, _ViewerUnitOpsMixin,
     _ViewerUnitEditMixin, _ViewerHistoryMixin, _ViewerViewMixin,
-    _ViewerTriggerOverlayMixin, _ViewerOptionsMixin, _ViewerToolStateMixin,
-    _ViewerStrokesMixin, _ViewerCloneStampMixin, _ViewerRegionMixin, _ViewerPrefabsMixin, _ViewerMacrosMixin, _ViewerRenderMixin,
+    _ViewerTriggerOverlayMixin, _ViewerOptionsMixin, _ViewerToolStateMixin, _ViewerPasteStepsMixin,
+    _ViewerStrokesMixin, _ViewerCloneStampMixin, _ViewerTextToolMixin, _ViewerRegionMixin, _ViewerPrefabsMixin,
+    _ViewerMacrosMixin, _ViewerRenderMixin,
     _ViewerTriggersMixin, _ViewerLegacyConvertMixin, _ViewerGameLaunchMixin, _ViewerFileMixin, _ViewerFindMixin, _ViewerInfoMixin,
-    _ViewerObjectivesMixin, QMainWindow,
+    _ViewerObjectivesMixin, _ViewerHandlesMixin, _ViewerMacroUnitsMixin, _ViewerMacroTurnMixin, _ViewerTriggerImportMixin, QMainWindow,
 ):
     # File > Open Recent's Clear entry, None while the list is empty.
     clear_recent_action: QAction | None = None
@@ -539,7 +554,11 @@ class ViewerWindow(
         self._busy = False
         # TASK-261: the macro recording, a replay's flag and its commit signal, the status-bar label (macro_menu.py).
         self._macro_recorder = MacroRecorder()
+        # TASK-733: every gesture's steps tag its records, recording or not; the epoch counts game-data switches.
+        self._macro_tagger = StepTagger()
+        self._macro_data_epoch = 0
         self._replaying = self._macro_hit = False
+        self._macro_progress = None
         # A Unit Line or Unit Shape press's tool fields, for the step its release records.
         self._macro_press_fields = None
         self.macro_status_label = None
@@ -605,6 +624,8 @@ class ViewerWindow(
         self._warm_set: list[int] = []
         # The terrain ids the last render's texture prefetch named; a level warm prefetches its levels' sizes (GH #326).
         self._texture_ids: list[int] = []
+        self._layer_mask_names: tuple[str, ...] = ()  # and the layer masks those blend through (TASK-031.94)
+        self._texture_ids_key: tuple[int, int, int, int, bool, bool] | None = None
         # The zoom-out reach (TASK-031.11): allowed per process (D9). Its (mip, range) entries
         # run on _load_warmer below every load entry (D3); _reach_keys is the last arm's set (D6).
         self._reach_warm_allowed = REACH_WARM
@@ -613,6 +634,7 @@ class ViewerWindow(
         self._reach_keys: tuple = ()
         # Placeholder paints (TASK-031.25): allowed per process (D8), and live only with preload on.
         self._placeholders_allowed = LIVE_PLACEHOLDERS
+        self._marker_primer = None  # App and zoom benchmark opt in; test windows do not.
         # The canvas item that last reported a new pending level; both timers no-op for any other.
         self._placeholder_item = None
         # (mip, margin_warm._now()) when that level became pending: its deferral's clock (TASK-031.82 D7).
@@ -745,11 +767,10 @@ class ViewerWindow(
         # Every EditHistory mutation repaints the History window, rather than
         # the ~30 push sites each growing a refresh call of their own.
         self.edit_history.on_change = self._on_history_changed
-        # Armed by a paste that actually wrote something; while it is set, the
-        # committed region can be dragged to re-place that same snapshot
-        # somewhere else. Always assigned through _set_paste_move(), never
-        # directly, so MapView's own flag cannot drift from it.
+        # The paste that can still move and turn, and (TASK-748) each of its steps' states by
+        # id(record) for undo's re-arm: only through _set_paste_move()/_arm_paste() (viewer_paste_steps.py).
         self._paste_move: region_clipboard.PasteMove | None = None
+        self._paste_chain: dict[int, tuple[object, region_clipboard.PasteMove]] = {}
         # TASK-256: a unit selection or Select region being flipped or turned
         # in place, so the run stays one undo record. Assigned only through _set_lift().
         self._lift: region_clipboard.Lift | None = None
@@ -772,6 +793,7 @@ class ViewerWindow(
         # now" captured at hover time rather than at the moment the key is
         # pressed (MapView has no notion of "current tile" itself).
         self._hover_tile: tuple[int, int] | None = None
+        self._hover_memory = HoverMemory()  # where a menu-picked Run Macro Here lands (TASK-726)
         # A collection from day one, though phase 3 only ever holds 0 or 1 --
         # see on_click_select() for why. Holds (player_id, reference_id)
         # keys, never entries or list positions.
@@ -863,6 +885,8 @@ class ViewerWindow(
         self._clone = clone_stamp.CloneSource()
         self._stroke_clone: tuple[bool, bool] | None = None
         self._clone_stroke: clone_stamp.CloneStroke | None = None
+        # GH #297: the Text tool's last layout() and ghost, each as (key, value).
+        self._text_cache: dict = {"layout": (None, None), "preview": (None, ())}
         # GH #184's Eraser: the open drag's state (None outside one) and its repaint throttle.
         self._erase: eraser.EraseStroke | None = None
         self._erase_refresh_timer = QTimer(self)
@@ -935,6 +959,7 @@ class ViewerWindow(
             on_tag_remove=self.remove_trigger_tag,
             on_copy_triggers=self.copy_triggers,
             on_cut_triggers=self.cut_triggers,
+            on_import_triggers=self.import_triggers_from_scenario,
             on_copy_entries=self.copy_entries_to_clipboard,
             on_tag_add=self.add_trigger_tag,
             on_tag_remove_selected=self.remove_trigger_tag_from,
@@ -1044,6 +1069,7 @@ class ViewerWindow(
             codec_field_supported=lambda name: self.scenario is None or unit_field_supported(self.scenario, name),
             # GH #372: pulled too, so an unsaved Players edit shows at once.
             portrait_civ_for=lambda player_id: civ_art.player_portrait_civ(self.scenario, player_id),
+            stored_const_text=lambda pairs: id_map.stored_text(self.scenario, pairs),
             on_favorites_changed=self._refresh_unit_favorites,
             on_placing_art=self._on_favorites_placing_art,
         )
@@ -1094,6 +1120,7 @@ class ViewerWindow(
         self.map_view.set_place_shape_query(self._place_shape)
         # TASK-086: Create Objects' hover highlight steps a multi-tile template by its footprint.
         self.map_view.set_stamp_step_query(self._create_objects_step)
+        self.map_view.set_text_tiles_query(self._text_preview)  # GH #297: the Text tool's ghost
         # GH #124, TASK-328: the wall drag preview leaves occupied and refused-terrain tiles out.
         self.map_view.set_place_blocked_query(self._wall_drag_gaps)
         # GH #365: Unit Line and Unit Shape read the pick and options once, at the press.
@@ -1143,6 +1170,10 @@ class ViewerWindow(
         self.map_view.set_unit_escape_hook(self._units_escape)
         # TASK-256: Enter keeps a live flip or turn, Escape reverts it, ahead of the two clears.
         self.map_view.set_lift_hooks(self._apply_lift_key, self.on_lift_revert)
+        # TASK-255: the selection knob's turn and outline, and a unit group box's spread.
+        self.map_view.set_selection_handle_hooks(
+            self.on_rotate_handle, self._turned_handle_rect, self.on_group_spread_preview, self.on_group_spread
+        )
 
         # Always-visible short status history, distinct from both the
         # transient single-line QMainWindow.statusBar() message and the
@@ -1428,6 +1459,10 @@ class ViewerWindow(
         self._apply_toolbar_overflow()
 
     def closeEvent(self, event) -> None:
+        # A run's modal dialog should block this; if a close lands anyway it asks the run to cancel (TASK-730).
+        if self.macro_close_refused():
+            event.ignore()
+            return
         # A recording's save prompt comes after the discard check, and its Cancel cancels the quit.
         if not self._confirm_discard_changes() or not self.macro_stop_and_prompt(cancellable=True):
             event.ignore()
@@ -1699,6 +1734,8 @@ def _app_window() -> ViewerWindow:
     window.set_placeholders_allowed(True)
     window.set_reach_warm_allowed(True)
     window.map_view.set_preframes_allowed(True)
+    window.enable_marker_prime()
+    window.enable_live_masks()
     return window
 
 
@@ -1736,11 +1773,13 @@ def main() -> None:
     # Wayland's app_id, matching packaging/DEscape.desktop (StartupWMClass is X11-only).
     app.setDesktopFileName("DEscape")
     app.setWindowIcon(QIcon(str(Path(__file__).resolve().parent / "app_icon.png")))
-    apply_theme(app, settings.get_theme(), settings.get_theme_colors())
+    detect_system_theme_at_startup(theme_line)
+    apply_saved_theme(app)
     # Before ViewerWindow(), so every widget is built at the final font and
     # nothing has to be re-measured after the fact.
     apply_ui_font(app, settings.get_ui_font_family(), settings.get_ui_font_size())
     window = _app_window()
+    system_theme_applier().applied.connect(lambda p: window._log_status(f"Theme: System, now {themes.preset_label(p)}"))
     if import_line is not None:
         window.status_log.appendPlainText(import_line)  # debug_log has it already
     window.show()
@@ -1760,10 +1799,11 @@ def main() -> None:
     code = app.exec_()
     # Before interpreter shutdown, where Qt may still print through a Python handler (GH #236).
     qt_messages.uninstall()
-    asset_source.shutdown_prefetch_pool()
-    sprite_prefetch.shutdown_pool()
-    catalog_thumbs.shutdown_thumb_pool()
-    sys.exit(code)
+    # While the QApplication lives: PyQt's exit cleanup can crash on a leftover window graph (TASK-031.100).
+    try:
+        app_shutdown.shutdown(window)
+    finally:
+        sys.exit(code)
 
 
 if __name__ == "__main__":

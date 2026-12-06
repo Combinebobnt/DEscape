@@ -24,7 +24,7 @@ from AoE2ScenarioParser.datasets.effects import EffectId
 from AoE2ScenarioParser.objects.managers.trigger_manager import get_trigger_referencing_ce
 
 from descape import library_compat, object_catalog, placement_rules, trigger_geometry, trigger_organize, trigger_status
-from descape.map_analysis_types import _TRIGGERS_UNAVAILABLE, CheckResult, Finding, Severity, _capped, _read, _trigger_label
+from descape.map_analysis_types import CheckResult, Finding, Severity, _capped, _read, _trigger_label, triggers_unavailable
 from descape.player_fields import defined_player_ids
 from descape.scenario_io import LoadedScenario, parse_triggers
 from descape.trigger_model import entry_display_order
@@ -42,7 +42,7 @@ def _manager_and_vocabulary(loaded: LoadedScenario, label: str):
     """(manager, vocabulary, None), or (None, None, the unavailable CheckResult)."""
     manager = parse_triggers(loaded)
     if manager is None:
-        return None, None, CheckResult(label, unavailable=_TRIGGERS_UNAVAILABLE)
+        return None, None, CheckResult(label, unavailable=triggers_unavailable(loaded))
     if not library_compat.vocabulary_is_available(loaded.vocabulary_version):
         return None, None, CheckResult(label, unavailable=_NO_VOCABULARY)
     return manager, library_compat.load_vocabulary(loaded.vocabulary_version), None
@@ -220,7 +220,7 @@ def check_never_started_triggers(loaded: LoadedScenario) -> CheckResult:
     label = "Triggers that never start"
     manager = parse_triggers(loaded)
     if manager is None:
-        return CheckResult(label, unavailable=_TRIGGERS_UNAVAILABLE)
+        return CheckResult(label, unavailable=triggers_unavailable(loaded))
     activated = {
         target
         for trigger in manager.triggers

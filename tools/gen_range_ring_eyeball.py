@@ -113,7 +113,7 @@ def _select(window, unit_const: int):
     window.mode_combo.setCurrentText("Units")
     QApplication.processEvents()
     entry = next(
-        e for e in window.map_view._unit_index.entries if e.unit.unit_const == unit_const
+        e for e in window.map_view._unit_index.live() if e.unit.unit_const == unit_const
     )
     window._selection = [(entry.player_id, entry.unit.reference_id)]
     window.map_view.set_unit_selection([entry])

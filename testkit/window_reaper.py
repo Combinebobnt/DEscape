@@ -9,6 +9,10 @@ widgets, each live window re-inked its icons on every palette change, and
 per-test cost grew about 10x with a worker's age. tests/conftest.py's
 pytest_runtest_teardown calls reap() after every test's own finalizers.
 
+The Python graph can survive until gc_amortize's periodic collection. Empty
+its render stores before deleting the widget so the buffers do not wait for
+that collection. Add new large per-window render stores to this cleanup.
+
 Deletion only, never close(): by teardown _isolated_settings is undone, and
 closeEvent() writes the window size to whatever CONFIG_PATH is then, which
 would be the developer's real config.yaml.
@@ -70,15 +74,32 @@ def protected_ids() -> set[int]:
     return ids
 
 
+def drop_render_buffers(window, protected: set[int]) -> int:
+    """Empty a doomed window's unprotected chunk stores; return their accounted bytes."""
+    cache = getattr(window, "_cache", None)
+    if cache is None or id(cache) in protected:
+        return 0
+
+    dropped = cache._cache_bytes + cache._reduced_bytes
+    # Reject results from chunk or rect jobs prepared before the reap.
+    cache._mutation_epoch += 1
+    cache._cache.clear()
+    cache._reduced.clear()
+    cache._chunk_stamp.clear()
+    cache._cache_bytes = cache._reduced_bytes = 0
+    return dropped
+
+
 def reap(protected: set[int]) -> int:
-    """deleteLater()s every live ViewerWindow not in `protected` and flushes the
-    deferred deletes. Returns how many it deleted."""
+    """Drop render buffers and delete every unprotected live ViewerWindow.
+    Flush deferred deletes and return how many windows were deleted."""
     doomed = [w for w in live_viewer_windows() if id(w) not in protected]
     if not doomed:
         return 0
     from PyQt5.QtCore import QCoreApplication, QEvent
 
     for window in doomed:
+        drop_render_buffers(window, protected)
         window.deleteLater()
     QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
     return len(doomed)

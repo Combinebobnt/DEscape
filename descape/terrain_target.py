@@ -29,6 +29,8 @@ LAYER_STROKE_LABELS: dict[tuple[str, str], str] = {
     ("draw_rect", CLEAR): "Clear layer (rectangle)",
     ("replace_brush", LAYER): "Replace layer",
     ("replace_brush", CLEAR): "Clear layer (replace)",
+    ("text", LAYER): "Write layer text",
+    ("text", CLEAR): "Clear layer (text)",
 }
 
 

@@ -157,7 +157,8 @@ _HOUSE_CONST = 70  # 2x2: the snapped anchor takes the whole number nearest the 
     ids=["snapped", "off_grid", "alt"],
 )
 def test_a_house_ghost_is_exactly_the_house_the_click_places(off_grid, modifiers) -> None:
-    """GH #206: the ghost and the click resolve one point for a building too."""
+    """GH #206: the ghost and the click resolve one point for a building too,
+    and GH #163: Off-grid and Alt keep a building bigger than 1x1 on the grid."""
     window = _window(const=_HOUSE_CONST)
     try:
         window.off_grid_check.setChecked(off_grid)
@@ -167,13 +168,7 @@ def test_a_house_ghost_is_exactly_the_house_the_click_places(off_grid, modifiers
         ghost_polygons = _mark_polygons(item)
 
         entry = _place_at(window, scene, modifiers)
-        tp = window.map_view._tile_pixels
-        if off_grid or modifiers != Qt.NoModifier:
-            # The resolved scene pixel, which the zoomed-out viewport quantizes coarsely.
-            assert abs(entry.unit.x - scene.x() / tp) <= 1 / tp and abs(entry.unit.y - scene.y() / tp) <= 1 / tp
-            assert (entry.unit.x, entry.unit.y) != (40.0, 41.0), "off-grid placement must not snap"
-        else:
-            assert (entry.unit.x, entry.unit.y) == (40.0, 41.0)
+        assert (entry.unit.x, entry.unit.y) == (40.0, 41.0)
         assert ghost_polygons == _expected_mark(window, entry)[0]
     finally:
         _close(window)

@@ -331,7 +331,7 @@ class _ViewerInfoMixin:
         if supported is None:
             rows.append(("Triggers", "", "not counted yet (enter Triggers mode or run Map Analysis)", ""))
         elif supported is False:
-            rows.append(("Triggers", "", map_analysis._TRIGGERS_UNAVAILABLE, ""))
+            rows.append(("Triggers", "", map_analysis.triggers_unavailable(self.scenario), ""))
         else:
             summary = player_stats.trigger_summary(self.scenario)
             if summary is None:
@@ -375,6 +375,7 @@ class _ViewerInfoMixin:
 
     def on_hover(self, tile: tuple[int, int] | None) -> None:
         self._hover_tile = tile
+        self._hover_memory.move(tile)
         self._refresh_hover_text()
 
     def _refresh_hover_text(self) -> None:

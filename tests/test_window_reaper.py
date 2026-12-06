@@ -4,6 +4,9 @@ holds survives, and deletion never runs closeEvent()."""
 
 from __future__ import annotations
 
+import gc
+import weakref
+
 import pytest
 
 from testkit import window_reaper
@@ -31,6 +34,12 @@ def _deleted(window) -> bool:
     from PyQt5 import sip
 
     return sip.isdeleted(window)
+
+
+def _loaded_window():
+    window = conftest.blank_window()
+    window._cancel_warms()  # don't let a load timer reach a deleted MapView
+    return window
 
 
 def test_a_test_leaves_a_window_open() -> None:
@@ -74,3 +83,54 @@ def test_reaping_deletes_without_running_close_event(monkeypatch) -> None:
     assert window_reaper.reap(set()) >= 1
     assert _deleted(window)
     assert closed == []
+
+
+def test_reaping_drops_render_buffers_without_a_collection(monkeypatch) -> None:
+    import numpy as np
+
+    from descape.render_cache_common import ChunkJob
+
+    window = _loaded_window()
+    cache = window._cache
+    cache.render_reduced_rect(0, 0, 1, 1, mip=0, k=1)
+    chunk = weakref.ref(cache._cache[(0, 0, 0)])
+    reduced = weakref.ref(cache._reduced[(0, 1, 0, 0)].pixels)
+    assert chunk() is not None and reduced() is not None
+    assert cache._cache_bytes > 0 and cache._reduced_bytes > 0
+    job = ChunkJob((0, 0, 0), cache._mutation_epoch, None, np.zeros((1, 1, 3), dtype=np.uint8), ())
+
+    def unexpected_collect(*args, **kwargs):
+        pytest.fail("reap must release the buffers without a collection")
+
+    enabled = gc.isenabled()
+    gc.disable()
+    try:
+        with monkeypatch.context() as mp:
+            mp.setattr(gc, "collect", unexpected_collect)
+            window_reaper.reap(window_reaper.protected_ids())
+    finally:
+        if enabled:
+            gc.enable()
+
+    assert _deleted(window)
+    assert chunk() is None and reduced() is None
+    assert not cache._cache and not cache._reduced and not cache._chunk_stamp
+    assert cache._cache_bytes == cache._reduced_bytes == 0
+    assert not cache.install_chunk(job, painted=True), "an old render job repopulated the reaped cache"
+
+
+@pytest.mark.parametrize("protect_cache", [False, True], ids=["window", "cache"])
+def test_reaping_preserves_protected_render_buffers(protect_cache) -> None:
+    window = _loaded_window()
+    cache = window._cache
+    chunk = weakref.ref(cache.get_chunk(0, 0, 0))
+    assert chunk() is not None
+    protected = window_reaper.protected_ids()
+
+    window_reaper.reap(protected | {id(cache if protect_cache else window)})
+
+    assert _deleted(window) == protect_cache
+    assert chunk() is not None and cache._cache[(0, 0, 0)] is chunk()
+    if not protect_cache:
+        window_reaper.reap(protected)
+        assert _deleted(window)

@@ -783,6 +783,86 @@ def test_a_restyle_rebuilds_every_memo_ring_and_close_drops_them() -> None:
         conftest.close_window(window)
 
 
+# -- TASK-649: a bucket keeps its RingSet while its geometries are unchanged -----------
+
+
+def _ring_sets(view):
+    return {role: item.ring_set() for role, item in _items_by_role(view).items() if hasattr(item, "ring_set")}
+
+
+@pytest.mark.parametrize("style", ["Stepped", "Sloped"])
+def test_an_unchanged_union_and_a_colour_change_reuse_every_ring_set(style: str) -> None:
+    from descape import settings
+
+    window = _window(style=style)
+    try:
+        view = window.map_view
+        first = _ring_sets(view)
+        assert {"fill_strong", "outline_strong", "units_strong"} <= set(first)
+        window._refresh_trigger_overlay()
+        assert all(_ring_sets(view)[role] is s for role, s in first.items())
+        settings.set_overlay_color("trigger_area_outline", "#ff00ff")
+        view.apply_overlay_colors()
+        assert _items_by_role(view)["outline_strong"].pen().color().name() == "#ff00ff"
+        assert all(_ring_sets(view)[role] is s for role, s in first.items())
+    finally:
+        conftest.close_window(window)
+
+
+@pytest.mark.parametrize("style", ["Stepped", "Sloped"])
+def test_a_border_elevation_edit_builds_a_new_set_that_paints_as_a_cold_rebuild(style: str) -> None:
+    window = _window(style=style)
+    try:
+        view = window.map_view
+        window.trigger_panel.select_entry(*CONDITION_AREA)
+        before = _ring_sets(view)["fill_strong"]
+        x1, y1, _x2, _y2 = _gen().GEOMETRY_CONDITION_AREA
+        _raise_tiles(window, [(x1, y1)])
+        window.mode_combo.setCurrentText("Triggers")
+        after = _ring_sets(view)["fill_strong"]
+        assert after is not before, "a changed ring must not reuse its bucket's set"
+        warm = _grab_array(view)
+        view._clear_trigger_ring_caches()
+        view._rebuild_trigger_overlay()
+        assert _ring_sets(view)["fill_strong"] is not after
+        assert np.array_equal(_grab_array(view), warm)
+    finally:
+        conftest.close_window(window)
+
+
+def test_a_selection_change_rebuilds_its_bucket_and_drops_an_undrawn_one() -> None:
+    window = _window(style="Sloped")
+    try:
+        view = window.map_view
+        assert ("unit", True) in view._trigger_ring_sets
+        first = view._trigger_ring_sets[("area", True)]
+        (area,) = [s for s in view._trigger_shapes if s.shape == "area" and s.entry_ref == CONDITION_AREA]
+        view.show_trigger_overlay([area], None)
+        assert set(view._trigger_ring_sets) == {("area", True)}
+        assert view._trigger_ring_sets[("area", True)] is not first
+        assert _ring_sets(view)["fill_strong"] is view._trigger_ring_sets[("area", True)]
+    finally:
+        conftest.close_window(window)
+
+
+def test_set_source_and_clear_image_drop_the_ring_sets_while_deselected() -> None:
+    window = _window(style="Sloped")
+    try:
+        view = window.map_view
+        view.clear_trigger_overlay()
+        assert view._trigger_ring_sets, "deselecting keeps the sets, as it keeps the memo"
+        window.terrain_style_combo.setCurrentText("Stepped")
+        assert view._trigger_ring_sets == {} and view._trigger_ring_memo == {}
+        window._refresh_trigger_overlay()
+        assert view._trigger_ring_sets
+        view.clear_trigger_overlay()
+        assert view._trigger_ring_sets
+        view.clear_image()
+        assert view._trigger_ring_sets == {}
+    finally:
+        conftest.close_window(window)
+
+
 @pytest.mark.parametrize("style", ["Stepped", "Sloped"])
 def test_ring_fingerprints_follow_real_border_corner_neighbour_and_interior_strokes(style: str) -> None:
     window = _window(style=style)

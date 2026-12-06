@@ -448,7 +448,7 @@ class _SettingsDialogApplyMixin:
 
     def _apply_keybinds(self) -> None:
         # Pan directions route through apply_keybind() to their MapView bindings.
-        for action_id, _label, _default in settings.REBINDABLE_ACTIONS:
+        for action_id, _label, _default in settings.keybind_rows():
             self._window.apply_keybind(action_id)
 
     def _apply_wheel_bindings(self) -> None:

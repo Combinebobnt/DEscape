@@ -96,7 +96,7 @@ def test_an_aoe1_terrain_without_an_slp_draws_its_terrain_to_draws():
         "one step only: a terrain drawing through one that has no SLP of its own gets none"
     )
     assert gen._classic_texture_mapping(terrains, {15000}) == ({"0": "slp_15000.png"}, [(5, "Lost", "slp_15009")])
-    assert set(gen._DRAWS_THROUGH) == {_game_root.AOE1}, "AoC's tables stay as they are until TASK-430.04"
+    assert set(gen._DRAWS_THROUGH) == {_game_root.AOE1, _game_root.AOC}, "the 1999 forests draw as Forest (TASK-430.04)"
 
 
 def test_the_aoe1_ship_check_passes_no_beach_and_skips_water_impass():
@@ -132,17 +132,17 @@ def test_the_1997_dats_missing_fields_read_as_every_civs_standard_and_no_hero():
     assert not render._is_glowing_hero(NS(creatable=NS(hero_mode=None, hero_glow_graphic=12218)))
 
 
-def test_the_unregistered_aoe1_descriptor_agrees_with_the_generators(tmp_path):
-    """C registers games.AOE1: its tables, .dat and stand-in are already what the generators and registry expect."""
+def test_the_aoe1_descriptor_agrees_with_the_generators(tmp_path):
+    """TASK-515.03 registered games.AOE1: its tables, .dat and stand-in are what the generators and registry expect."""
     game = games.AOE1
-    assert game.id == _game_root.AOE1 and game not in games.GAMES and game.id in _game_root.PENDING
+    assert game.id == _game_root.AOE1 and game in games.GAMES and game.id in _game_root.DATASETS and not _game_root.PENDING
     assert tuple(map(Path, game.dat_subpaths)) == _game_root.dat_subpaths(game.id)
     assert _game_root.game_root(tmp_path, game.id) == game.root(tmp_path)
     assert [name for name in dat_derive.TABLE_NAMES if not (game.tables_dir / name).is_file()] == []
     assert game.stand_in == games.ROR.id and games.ROR.stand_in is None
     assert not game.writable and game.art in games.IMPLEMENTED_ART and game.reader in games.IMPLEMENTED_READERS
-    assert game.install not in games.IMPLEMENTED_INSTALLS, "C implements its install kind, then registers it"
-    assert game.stamp_key not in {other.stamp_key for other in games.GAMES}
+    assert game.install in games.IMPLEMENTED_INSTALLS and games.for_format("aoe1-1.15") is game
+    assert [other.id for other in games.GAMES if other.stamp_key == game.stamp_key] == [game.id]
 
 
 @pytest.mark.corpus

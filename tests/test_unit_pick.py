@@ -2205,3 +2205,41 @@ def test_merging_the_same_farm_again_reuses_the_ring(monkeypatch) -> None:
     assert segment_calls == 9
     assert unit_pick.merge_footprint_polygons(_draped_farm_polygons(_FARM_ONE_LEVEL_RISE)) == first
     assert len(calls) == segment_calls
+
+
+def _key(entry) -> tuple[int, int] | None:
+    return None if entry is None else unit_pick.unit_key(entry.player_id, entry.unit)
+
+
+def test_every_query_on_a_tombstoned_index_matches_a_fresh_build() -> None:
+    """TASK-764: after patch_index_for_remove() leaves a hole, every reader
+    answers as a rebuild of the edited scenario does, for each unit removed."""
+    tile_px = _tile_px()
+    base = _scenario(elevated=True)
+    for player_id, units in enumerate(base.unit_manager.units):
+        for at in range(len(units)):
+            scn = _scenario(elevated=True)
+            index = build_index(scn)
+            victim = scn.unit_manager.units[player_id].pop(at)
+            indexed = unit_pick.unit_key(player_id, victim) in index.by_key
+            unit_pick.patch_index_for_remove(index, player_id, victim)
+            fresh = build_index(scn)
+            assert index.tombstones == int(indexed)
+
+            for ty in range(MAP_H):
+                for tx in range(MAP_W):
+                    sx, sy = tx * tile_px + tile_px // 2, ty * tile_px + tile_px // 2
+                    got = pick_unit(index, "flat", sx, sy, tile_px, MAP_W, MAP_H)
+                    want = pick_unit(fresh, "flat", sx, sy, tile_px, MAP_W, MAP_H)
+                    assert _key(got) == _key(want), (player_id, at, tx, ty)
+            scan = {t: ([_key(e) for e in m], h) for t, (m, h) in unit_pick.stack_scan(index).items()}
+            assert scan == {t: ([_key(e) for e in m], h) for t, (m, h) in unit_pick.stack_scan(fresh).items()}
+            for scope in unit_pick.FOOTPRINT_SCOPES:
+                got_keys = [_key(e) for e in unit_pick.footprint_entries(index, scope)]
+                assert got_keys == [_key(e) for e in unit_pick.footprint_entries(fresh, scope)]
+            assert {_key(e) for e in units_in_rect(index, 0, 0, MAP_W, MAP_H)} == set(fresh.by_key)
+            elevations, proj = render_iso.elevations_and_proj(scn)
+            rect = (0, 0, proj.canvas_w, proj.canvas_h)
+            got = units_in_screen_rect(index, "stepped", *rect, elevations=elevations, proj=proj)
+            want = units_in_screen_rect(fresh, "stepped", *rect, elevations=elevations, proj=proj)
+            assert [_key(e) for e in got] == [_key(e) for e in want]

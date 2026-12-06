@@ -10,8 +10,10 @@ Every record is one of `_dat57`'s classes, under genieutils-py's field names,
 so a generator written against genieutils-py (or `_dat57`) reads the same
 attribute here. A field the 1997 record does not store reads as None, as
 `_dat57` does for Age of Kings, except where `_dat57` already answers with a
-DE property (`Terrain.string_id` and the like). Four shapes differ:
+DE property (`Terrain.string_id` and the like). Five shapes differ:
 
+- `civs[0].units` (GAIA) also holds each unit only the player civs store
+  (`_fill_master_units()`), so it is the master list it is in every later .dat.
 - `Unit.standing_graphic` is `(graphic, -1)`: the record stores one.
 - Tasks are stored inline in each type 40+ unit, per civ.
   `DatFile.unit_headers[i]` holds the first civ's copy that has unit i; the
@@ -393,6 +395,19 @@ def _unit_headers(civs: list[Civ], civ_tasks: list[dict[int, list[Task]]]) -> li
     return headers
 
 
+def _fill_master_units(civs: list[Civ]) -> None:
+    """Gives GAIA's table, the master list every generator reads, each unit only the player civs hold:
+    the first such civ's record. The shipped files keep 31 from GAIA (the campaign heroes, the villager
+    task units, the trained lion, the fences), each present in every other civ."""
+    if not civs:
+        return
+    master = civs[0].units
+    for civ in civs[1:]:
+        for unit_id, unit in enumerate(civ.units[: len(master)]):
+            if unit is not None and master[unit_id] is None:
+                master[unit_id] = unit
+
+
 def parse_bytes(inflated: bytes) -> DatFile:
     """Parse an inflated `VER 3.7` .dat, raising ValueError on any layout or self-check failure."""
     r = _Reader(bytes(inflated))
@@ -418,6 +433,7 @@ def parse_bytes(inflated: bytes) -> DatFile:
         civs.append(civ)
         civ_tasks.append(tasks)
     techs = [read_tech(r) for _ in range(r.one(_U16))]
+    _fill_master_units(civs)
     if r.pos != len(r.data):
         raise ValueError(f"{VERSION} .dat parse ended at offset {r.pos} of {len(r.data)}: "
                          f"{len(r.data) - r.pos} trailing bytes, so some record width is wrong")

@@ -147,7 +147,27 @@ def test_building_off_the_half_tile_grid_is_one_warning() -> None:
     _place(loaded, 200, _HOUSE, 10.3, 10.5)  # off the half grid on x, wrong parity on y
     result = map_analysis.check_off_grid_buildings(loaded)
     assert [(f.unit_key, f.severity) for f in result.findings] == [((1, 200), "warning")]
-    assert "is off the half-tile grid; no game-made building sits there" in result.findings[0].message
+    assert "is off the half-tile grid; AoE2:DE keeps the value but draws it at (11, 11)" in result.findings[0].message
+
+
+@pytest.mark.parametrize(
+    ("const", "x", "y", "clause"),
+    [
+        # GH #163: the game's editor drew a House stored at 28.4 on tile 28, centred at 29.
+        (_HOUSE, 28.4, 22.0, "draws it at (29, 22)"),
+        (_BARRACKS, 26.37, 27.71, "draws it at (26.5, 27.5)"),
+        # A gate's 1-wide axis was never measured, so only its long axis is claimed, and only when it is the one off.
+        (_STONE_GATE_4X1, 10.3, 12.5, "draws its x at 11"),
+        (_STONE_GATE_4X1, 10.0, 12.3, "no game-made building sits there"),
+        (_WATCH_TOWER, 10.3, 12.5, "no game-made building sits there"),
+    ],
+)
+def test_off_grid_warning_says_where_the_game_draws_it(const, x, y, clause) -> None:
+    loaded = load_map_and_units(UNITS_FIXTURE)
+    _place(loaded, 200, const, x, y)
+    severity, message = _building_findings(loaded)[(1, 200)]
+    assert severity == "warning"
+    assert message.endswith(clause)
 
 
 def test_a_later_warning_survives_the_cap_ahead_of_info(monkeypatch) -> None:

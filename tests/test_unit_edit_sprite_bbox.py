@@ -1163,7 +1163,7 @@ def _lone_radian_wall(window):
     file's only non-literal wall), far from a literal run (60..62, 56)
     storing 1, whose middle draws 0 while the file is radian and its stored
     1 once it is integer. GAIA-owned, so its removal's undo is the scoped
-    membership shape (_gaia_membership_diff())."""
+    membership shape (_ordered_membership_diff())."""
     lone = _add(window, 0, PALISADE, 50.5, 50.5)
     lone.rotation = 2 * math.pi / 5  # _literal_walls() bumps unit_gen after it
     middle = _literal_walls(window, {(60, 56): 1, (61, 56): 1, (62, 56): 1})[(61, 56)]

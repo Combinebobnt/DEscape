@@ -71,6 +71,11 @@ what each check actually covers is recorded rather than hoped for:
   fixture's blocks were shaded by column (with a uniform band only the
   right-edge case went red). Drop `clip` from `_flat_unit_icon()` alone: RED,
   3 of 3, on the layer path. Recorded 2026-11-26.
+- Drop `_art_scale()` from `_deprojected_icon()`'s scale (TASK-760): RED, 1 of
+  33, via the art_scale check (run 95 px, want 50). Drop it from the de-project
+  cache-key tag alone: RED, the same check and numbers, the scaled draw served
+  the unscaled icon. Keep the x2 threshold unscaled (`tile > NATIVE_TILE_W / 2`):
+  RED, 1 of 33, the same check's Enhanced draw. Recorded 2026-12-04.
 """
 
 from __future__ import annotations
@@ -666,6 +671,36 @@ def test_a_thin_cliff_straight_lies_along_its_flat_footprint(cliff_install, cons
     assert abs(got_x - want_x) <= 1.5 and abs(got_y - want_y) <= 1.5, (
         f"ink centred at ({got_x:.1f}, {got_y:.1f}), the native de-projection at ({want_x:.1f}, {want_y:.1f})"
     )
+
+
+def test_a_de_projected_cliff_scales_by_its_entry_art_scale(cliff_install, monkeypatch):
+    """TASK-760: an entry whose tiles are not DE's (Age of Empires' art_scale
+    1.5) de-projects at that scale, as sprite_for() draws it. At 0.5 the run
+    is half its native length and stays centred. The unscaled icon is drawn
+    first, so a cache key without the scale serves it to the scaled draw."""
+    full = unit_sprites.icon_for(CLIFF_X, 10.0, 0, 96, 32)
+    table = unit_sprites.graphic_map()
+    monkeypatch.setitem(table, CLIFF_X, {**table[CLIFF_X], "art_scale": 0.5})
+    half = unit_sprites.icon_for(CLIFF_X, 10.0, 0, 96, 32)
+    assert full is not None and half is not None
+    s = 32 * 0.5 / (unit_sprites.NATIVE_TILE_W / 2)
+    native = _native_deprojection(CLIFF_X, 10, (5, 1))  # wide enough that nothing clips
+    cx, cy = _centroid(native)
+    want_x, want_y = 48 + (cx - native.shape[1] / 2) * s, 16 + (cy - native.shape[0] / 2) * s
+    alpha = half.rgba[..., 3]
+    got_x, got_y = _centroid(alpha)
+    assert abs(got_x - want_x) <= 1.5 and abs(got_y - want_y) <= 1.5, (
+        f"ink centred at ({got_x:.1f}, {got_y:.1f}), want ({want_x:.1f}, {want_y:.1f})"
+    )
+    want_len = np.ptp(np.flatnonzero((native > 0).any(axis=0))) * s
+    got_len = np.ptp(np.flatnonzero((alpha > 0).any(axis=0)))  # extent: a nearest shrink stipples the run
+    assert abs(got_len - want_len) <= 2, f"the run covers {got_len} px, want {want_len:.1f}"
+    # x2 only where the scaled art enlarges: 64 px tiles at 0.5 shrink x1's 48 px half diamond, so Enhanced draws x1.
+    x1 = unit_sprites.icon_for(CLIFF_X, 10.0, 0, 3 * 64, 64)
+    unit_sprites.set_hi_res(True)
+    enhanced = unit_sprites.icon_for(CLIFF_X, 10.0, 0, 3 * 64, 64)
+    assert x1 is not None and enhanced is not None
+    assert np.array_equal(x1.rgba, enhanced.rgba), "Enhanced drew x2 art for a frame its scale shrinks"
 
 
 def _native_deprojection(const: int, frame: int, span: tuple[int, int]) -> np.ndarray:

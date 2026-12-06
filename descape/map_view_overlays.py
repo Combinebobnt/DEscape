@@ -299,12 +299,20 @@ class _MapViewOverlaysMixin:
         self._region = region
         self._update_region_overlay()
 
-    def set_region_movable(self, movable: bool) -> None:
-        """The window's word on whether the committed region is the result of
-        a paste that can still be re-placed. MapView never decides this
-        itself -- it only turns the flag into press-inside vs press-outside."""
+    def set_region_movable(self, movable: bool, ctrl: bool = False) -> None:
+        """The window's word on whether a press inside the committed region
+        drags it: `movable` for any press (a paste that can still be
+        re-placed, or a lifted region), `ctrl` for a Ctrl+press (a region whose
+        contents can move, TASK-448). MapView never decides this itself: it
+        only turns the flags into press-inside vs press-outside. A live move
+        drag ends when the flag that armed it drops, so a paste or lift that
+        lapses mid-drag never turns its release into a Ctrl move."""
+        if (self._region_movable, self._region_ctrl_movable) == (bool(movable), bool(ctrl)):
+            return  # pushed after every edit (_update_edit_actions()), so an unchanged pair rebuilds nothing
         self._region_movable = bool(movable)
-        if not self._region_movable and self._move_anchor is not None:
+        self._region_ctrl_movable = bool(ctrl)
+        armed = self._region_ctrl_movable if self._move_by_ctrl else self._region_movable
+        if not armed and self._move_anchor is not None:
             self._move_anchor = None
             self._move_current = None
             # Only a move drag ends here: a paste disarmed mid-select-drag keeps that drag's trace.
@@ -373,7 +381,10 @@ class _MapViewOverlaysMixin:
         preview during a drag, else the committed region -- so starting a new
         drag previews without disturbing self._region until the drag actually
         commits (Escape-cancel then just re-renders the untouched committed
-        value)."""
+        value). A live handle resize (TASK-255) previews the same way."""
+        resized = self._handle_drag_rect("region")
+        if resized is not None:
+            return resized
         if self._move_anchor is not None and self._move_current is not None and self._region is not None:
             return region_clipboard.translated_region(
                 self._region,
@@ -407,6 +418,7 @@ class _MapViewOverlaysMixin:
         tinted if extreme elevation makes the ring cross itself."""
         rect = self._region_render_rect()
         boundary_path = QPainterPath() if rect is None else self._rect_ring_path(rect)
+        self._layout_handles()
         if boundary_path.isEmpty():
             self._clear_region_overlay()
             return

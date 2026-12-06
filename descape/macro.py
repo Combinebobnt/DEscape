@@ -18,6 +18,11 @@ recorded. A map-wide step never shifts.
 **Loading refuses a malformed file, never an unknown step kind**, which a
 later build or an addon may own and which refuses when the macro runs.
 
+**A call step runs another saved macro** by file stem, so a Rename keeps it
+working. Its `at` is where the called macro's extent low corner lands, in the
+caller's recorded tiles, so it moves with the caller's anchor. A run expands
+every call first (`expand()`) and everything after reads the flat list.
+
 **Values are canonicalised on construction**: every list becomes a tuple, all
 the way down, so a macro read back from its own file compares equal to the
 one saved.
@@ -26,7 +31,7 @@ one saved.
 from __future__ import annotations
 
 import math
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -77,15 +82,7 @@ def _json_ready(value: Any) -> Any:
     return value
 
 
-def valid_name(name: Any) -> bool:
-    """Whether `name` can be a macro's file stem: text naming a file directly in
-    the macros folder, never a path out of it or a dotfile."""
-    return (
-        isinstance(name, str)
-        and bool(name.strip())
-        and not name.startswith(".")
-        and not any(c in name for c in "/\\\0")
-    )
+valid_name = macro_steps.valid_stem
 
 
 @dataclass(frozen=True)
@@ -238,12 +235,12 @@ def shifted(macro: Macro, dx: int, dy: int, keep_kinds: frozenset[str] = frozens
     return Macro(macro.name, macro.title, macro.anchor, macro.game, macro.legacy, macro.map_size, steps)
 
 
-def offset_for(macro: Macro, anchor_tile: tuple[int, int] | None) -> tuple[int, int] | None:
+def offset_for(box: tuple[int, int, int, int] | None, anchor: str, anchor_tile: tuple[int, int] | None) -> tuple[int, int] | None:
     """The (dx, dy) a run moves every tile by: (0, 0) for `recorded` or a macro
-    with no tiles, else the hovered `anchor_tile` less the extent's low corner.
-    None when a `cursor` macro has no anchor tile (the run refuses)."""
-    box = extent(macro)
-    if macro.anchor == ANCHOR_RECORDED or box is None:
+    with no tiles (`box`, its expanded extent, None), else the hovered
+    `anchor_tile` less the extent's low corner. None when a `cursor` macro has
+    no anchor tile (the run refuses)."""
+    if anchor == ANCHOR_RECORDED or box is None:
         return 0, 0
     if anchor_tile is None:
         return None
@@ -280,39 +277,207 @@ def describe_steps(
 ) -> list[str]:
     """One line per step for a reader. `tool_label(tool_id)` names a tool;
     `pick_name(key, value)` names a pick ("Grass 1") or returns None."""
-    return [
-        f"{index + 1}. {macro_steps.describe(step.kind, step.data, tool_label, pick_name)}"
-        for index, step in enumerate(macro.steps)
-    ]
+    return [step_text(index, step, tool_label, pick_name) for index, step in enumerate(macro.steps)]
 
 
-def anchor_text(macro: Macro) -> str:
-    """Where a run of `macro` lands, in words."""
-    if extent(macro) is None:
+def step_text(
+    index: int,
+    step: MacroStep,
+    tool_label: Callable[[str], str] | None = None,
+    pick_name: Callable[[str, Any], str | None] | None = None,
+) -> str:
+    """Step `index`'s line, as `describe_steps()` lists it."""
+    return f"{index + 1}. {macro_steps.describe(step.kind, step.data, tool_label, pick_name)}"
+
+
+def anchor_text(box: tuple[int, int, int, int] | None, anchor: str) -> str:
+    """Where a run lands, in words, from its expanded extent `box` and its `anchor`."""
+    if box is None:
         return "Runs on the whole map"
-    if macro.anchor == ANCHOR_RECORDED:
+    if anchor == ANCHOR_RECORDED:
         return "Runs where it was recorded"
     return "Runs at the hovered tile"
 
 
 def prepare(
-    macro: Macro,
+    source: Macro | Expanded,
     option_names_for: Callable[[str], Any],
     tool_label: Callable[[str], str] | None = None,
 ) -> tuple[list[macro_steps.PreparedStep] | None, int | None, str]:
-    """Every step prepared (`macro_steps.prepare()`), or `(None, index, reason)`
-    for the first that refuses. `option_names_for(tool_id)` gives the Tool
-    Options rows a tool reads, or None for a tool this build does not have.
-    Nothing touches a document here."""
+    """Every step prepared (`macro_steps.prepare()`), or `(None, index,
+    reason)` for the first that refuses. A run prepares an expansion, whose
+    steps carry their own labels; a macro's call step, unexpanded, refuses as
+    an older build would. `option_names_for(tool_id)` gives the Tool Options
+    rows a tool reads, or None for a tool this build does not have. Nothing
+    touches a document here."""
+    if isinstance(source, Expanded):
+        steps: Iterable[tuple[MacroStep, str]] = source.labelled()
+    else:
+        steps = [(step, step_label(index, step, tool_label)) for index, step in enumerate(source.steps)]
     prepared = []
-    for index, step in enumerate(macro.steps):
-        known = macro_steps.STEP_KINDS.get(step.kind)
-        where = step_label(index, step, tool_label)
-        names = option_names_for(step.data["tool"]) if known is not None and known.tool_step else ()
-        if names is None:
-            return None, index, f"{where} uses a tool this program does not have"
-        ready, reason = macro_steps.prepare(step.kind, step.data, names, where)
+    for index, (step, where) in enumerate(steps):
+        ready, reason = _prepare_at(step, where, option_names_for)
         if ready is None:
             return None, index, reason
         prepared.append(ready)
     return prepared, None, ""
+
+
+def prepare_step(
+    index: int,
+    step: MacroStep,
+    option_names_for: Callable[[str], Any],
+    tool_label: Callable[[str], str] | None = None,
+) -> tuple[macro_steps.PreparedStep | None, str]:
+    """`step`, at `index`, prepared as `prepare()` prepares it, or `(None, reason)`."""
+    return _prepare_at(step, step_label(index, step, tool_label), option_names_for)
+
+
+def _prepare_at(step: MacroStep, where: str, option_names_for) -> tuple[macro_steps.PreparedStep | None, str]:
+    known = macro_steps.STEP_KINDS.get(step.kind)
+    if known is not None and known.option_names is not None:
+        names = known.option_names(step.data)
+    else:
+        names = option_names_for(step.data["tool"]) if known is not None and known.tool_step else ()
+    if names is None:
+        return None, f"{where} uses a tool this program does not have"
+    return macro_steps.prepare(step.kind, step.data, names, where)
+
+
+# -- Calls ------------------------------------------------------------------
+
+MAX_EXPANDED_STEPS = 10000
+MAX_CALL_DEPTH = 32
+
+
+@dataclass(frozen=True)
+class FlatStep:
+    """One step of an expanded run. `step` is as `owner` stores it, moved by
+    `offset` (the call offsets summed through nesting) except a shape step,
+    whose runner moves it itself on its owner's recorded map (`map_size`).
+    `label` is its path for a reader: 'Step 3 (Macro "Hill"), its step 2 (Draw)'."""
+
+    step: MacroStep
+    offset: tuple[int, int]
+    owner: Macro
+    label: str
+
+    @property
+    def map_size(self) -> tuple[int, int]:
+        return self.owner.map_size
+
+
+@dataclass(frozen=True)
+class Expanded:
+    """A macro with every call step replaced by the called macro's steps. A
+    macro with no call expands to its own steps, offsets (0, 0)."""
+
+    macro: Macro
+    steps: tuple[FlatStep, ...]
+
+    def labelled(self) -> list[tuple[MacroStep, str]]:
+        return [(flat.step, flat.label) for flat in self.steps]
+
+    def moved(self, dx: int, dy: int) -> Expanded:
+        """Every step moved by a run's offset as by a call's: a shape step's
+        `offset` grows, any other's fields move. MacroError if a tile would go negative."""
+        if (dx, dy) == (0, 0):
+            return self
+        steps = []
+        for flat in self.steps:
+            step = flat.step
+            if step.kind != "shape":
+                step = MacroStep(step.kind, macro_steps.shifted(step.kind, step.data, dx, dy))
+            steps.append(FlatStep(step, (flat.offset[0] + dx, flat.offset[1] + dy), flat.owner, flat.label))
+        return Expanded(self.macro, tuple(steps))
+
+    def macros(self) -> list[Macro]:
+        """Every distinct macro whose steps run, the outer one first."""
+        owners = {self.macro.name: self.macro}
+        for flat in self.steps:
+            owners.setdefault(flat.owner.name, flat.owner)
+        return list(owners.values())
+
+    def extent(self) -> tuple[int, int, int, int] | None:
+        """`(x0, y0, x1, y1)`, inclusive, over every tile the run names before its own offset, or None."""
+        return _flat_box((flat.step, flat.offset if flat.step.kind == "shape" else (0, 0), flat.owner) for flat in self.steps)
+
+
+def _flat_box(entries) -> tuple[int, int, int, int] | None:
+    """The box over `(step, offset, owner)` entries' points, each moved by its offset."""
+    box = None
+    for step, (dx, dy), owner in entries:
+        for px, py in macro_steps.points(step.kind, step.data, owner.map_size):
+            x, y = px + dx, py + dy
+            box = (x, y, x, y) if box is None else (min(box[0], x), min(box[1], y), max(box[2], x), max(box[3], y))
+    return box
+
+
+class _Refused(Exception):
+    pass
+
+
+def expand(
+    mac: Macro,
+    resolve: Callable[[str], Macro | str | None],
+    tool_label: Callable[[str], str] | None = None,
+) -> tuple[Expanded | None, str]:
+    """`(Expanded, "")`, or `(None, reason)` for a call to a macro file that is
+    missing or unreadable, a cycle, a call chain past `MAX_CALL_DEPTH` or more
+    than `MAX_EXPANDED_STEPS` steps. `resolve(stem)` is the called macro, why its
+    file could not be read, or None. A call lands its callee's own expanded
+    extent's low corner on its `at`; the callee's anchor plays no part."""
+    entries: list[list] = []
+    try:
+        _expand_into(mac, resolve, tool_label, "", ((mac.name, mac.title),), entries)
+    except _Refused as e:
+        return None, str(e)
+    flat = []
+    for stored, offset, owner, label in entries:
+        step = stored
+        if offset != (0, 0) and step.kind != "shape":
+            try:
+                step = MacroStep(step.kind, macro_steps.shifted(step.kind, step.data, *offset))
+            except MacroError as e:
+                return None, f"{label}: {e}"
+        flat.append(FlatStep(step, offset, owner, label))
+    return Expanded(mac, tuple(flat)), ""
+
+
+def _expand_into(mac: Macro, resolve, tool_label, prefix: str, path: tuple[tuple[str, str], ...], out: list) -> None:
+    """Appends `mac`'s steps, its calls expanded, to `out` as `[step, offset, owner, label]`, offsets in `mac`'s own frame."""
+
+    def nested(text: str) -> str:
+        return prefix + (text[0].lower() + text[1:] if prefix else text)
+
+    for index, step in enumerate(mac.steps):
+        if step.kind != macro_steps.CALL:
+            # Checked as each step lands, so a call tree doubling at every level stops here, not after building it.
+            if len(out) >= MAX_EXPANDED_STEPS:
+                raise _Refused(f"it has more than {MAX_EXPANDED_STEPS} steps once its calls are expanded")
+            out.append([step, (0, 0), mac, nested(step_label(index, step, tool_label))])
+            continue
+        where = nested(f"Step {index + 1}")
+        stem = step.data["macro"]
+        stems = [name for name, _title in path]
+        if stem in stems:
+            loop = path[stems.index(stem) :]
+            middle = ", ".join('"' + title + '"' for _name, title in loop[1:])
+            through = f" through {middle}" if middle else ""
+            raise _Refused(f'macro "{loop[0][1]}" calls itself{through}')
+        if len(path) > MAX_CALL_DEPTH:
+            raise _Refused(f"{where} calls macros more than {MAX_CALL_DEPTH} deep")
+        callee = resolve(stem)
+        if callee is None:
+            raise _Refused(f'{where} calls macro file "{stem}", which is not saved')
+        if isinstance(callee, str):
+            raise _Refused(f'{where} calls macro file "{stem}", which cannot be read: {callee}')
+        start = len(out)
+        label = nested(f'Step {index + 1} (Macro "{callee.title}")')
+        _expand_into(callee, resolve, tool_label, f"{label}, its ", (*path, (stem, callee.title)), out)
+        corner = _flat_box((entry[0], entry[1], entry[2]) for entry in out[start:])
+        if corner is None:
+            continue
+        cdx, cdy = step.data["at"][0] - corner[0], step.data["at"][1] - corner[1]
+        for entry in out[start:]:
+            entry[1] = (entry[1][0] + cdx, entry[1][1] + cdy)

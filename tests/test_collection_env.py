@@ -51,6 +51,8 @@ def sanitized_env(tmp_path: Path) -> dict[str, str]:
     env["HOME"] = str(home)
     env["USERPROFILE"] = str(home)
     env["XDG_CONFIG_HOME"] = str(config)
+    # A worker env naming xcb must not reach the child (TASK-753 flake): this checks collection, not a platform.
+    env["QT_QPA_PLATFORM"] = "offscreen"
     return env
 
 

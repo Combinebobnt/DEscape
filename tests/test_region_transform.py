@@ -11,6 +11,7 @@ four quarter turns back to the first anchor.
 
 from __future__ import annotations
 
+import dataclasses
 import itertools
 import math
 
@@ -406,6 +407,40 @@ def test_plan_in_place_plans_nothing_for_the_identity():
     assert (plan.images, plan.rect, plan.block, plan.kept_orientation) == ((), _RECT, None, 0)
     with pytest.raises(ValueError):
         plan_in_place(_firsts(), "rot60", _RECT, False)
+
+
+def _tiles_block(rect) -> RegionBlock:
+    w, h = rect[2] - rect[0], rect[3] - rect[1]
+    return RegionBlock(w, h, tuple(range(w * h)), tuple(range(w * h)), tuple(range(w * h)), ())
+
+
+def test_the_identity_with_an_offset_translates_every_unit_verbatim_and_carries_the_tiles():
+    """TASK-448's pure move."""
+    firsts, tiles = _firsts(), _tiles_block(_RECT)
+    plan = plan_in_place(firsts, "id", _RECT, False, tiles=tiles, offset=(3, -2))
+    assert plan.rect == (43, 28, 55, 40)
+    assert plan.block is tiles and plan.kept_orientation == 0
+    assert [(i.key, i.unit_const, i.x, i.y, i.rotation_write) for i in plan.images] == [
+        (u.key, u.unit_const, u.x + 3, u.y - 2, None) for u in firsts
+    ]
+
+
+@pytest.mark.parametrize("rect", [_RECT, _ODD_RECT], ids=["square", "odd"])
+@pytest.mark.parametrize("element", [e for e in ELEMENTS if e != "id"])
+def test_an_offset_plan_is_the_unmoved_plan_translated_and_equals_turning_the_moved_units(element, rect):
+    """The translation composes after the turn, and by conjugation turning the
+    moved units about the moved rect's own centre is the same plan, so a turn
+    after a move needs no new pivot (TASK-448)."""
+    firsts, (dx, dy) = _firsts(), (5, -3)
+    tiles = _tiles_block(rect)
+    still = plan_in_place(firsts, element, rect, False, tiles=tiles)
+    moved = plan_in_place(firsts, element, rect, False, tiles=tiles, offset=(dx, dy))
+    assert moved.rect == (still.rect[0] + dx, still.rect[1] + dy, still.rect[2] + dx, still.rect[3] + dy)
+    assert moved.block == still.block and moved.kept_orientation == still.kept_orientation
+    assert moved.images == tuple(dataclasses.replace(i, x=i.x + dx, y=i.y + dy) for i in still.images)
+    shifted = [dataclasses.replace(u, x=u.x + dx, y=u.y + dy) for u in firsts]
+    rect2 = (rect[0] + dx, rect[1] + dy, rect[2] + dx, rect[3] + dy)
+    assert plan_in_place(shifted, element, rect2, False, tiles=tiles) == moved
 
 
 @pytest.mark.parametrize("rect", [_RECT, _ODD_RECT], ids=["square", "odd"])

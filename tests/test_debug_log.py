@@ -127,7 +127,7 @@ def _block_backgrounds(dialog):
 
 @pytest.mark.gui
 @pytest.mark.parametrize(
-    "preset", [themes.THEME_DEFAULT, "light", "dark", "high_contrast_light", "high_contrast_dark"]
+    "preset", [*themes.SYSTEM_PRESETS.values(), "light", "dark", "high_contrast_light", "high_contrast_dark"]
 )
 def test_dialog_colors_are_legible_and_toggle_persists_without_changing_text(preset):
     assert preset in themes.PRESETS

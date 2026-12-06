@@ -75,7 +75,7 @@ def _toggle(window, on: bool) -> None:
 
 
 def _open(path: Path):
-    """`path` in Stepped with the row, off by default, then turned on."""
+    """`path` in Stepped with the row explicitly on."""
     window = conftest.stepped_window(path)
     _toggle(window, True)
     return window
@@ -286,11 +286,29 @@ def test_opening_a_mood_file_sets_the_grade_and_logs_one_line(tmp_path: Path) ->
         conftest.close_window(window)
 
 
-def test_a_night_file_with_the_default_row_draws_ungraded_and_logs_nothing(tmp_path: Path) -> None:
-    window = conftest.stepped_window(_file(tmp_path, "night", "Night"))
+def test_a_night_file_with_the_default_row_draws_graded_and_logs_once(tmp_path: Path) -> None:
+    window = conftest.blank_window(load=False)
     try:
+        assert window.layer_actions[LAYER].isChecked()
+        window.load_scenario(_file(tmp_path, "night", "Night"))
         view = window.map_view
+        assert view.colour_grade == NIGHT and view._canvas_item.grade == NIGHT
+        ink = view.OUTSIDE_MAP_COLOR.getRgb()[:3]
+        assert view.scene().backgroundBrush().color().getRgb()[:3] == apply(NIGHT, ink)
+        mood_lines = [line for line in _status(window).splitlines() if line.startswith("Colour mood:")]
+        assert len(mood_lines) == 1 and mood_lines[0].startswith("Colour mood: Night,")
+    finally:
+        conftest.close_window(window)
+
+
+def test_a_persisted_row_off_keeps_a_night_file_ungraded(tmp_path: Path, monkeypatch) -> None:
+    settings.set_view_layer(LAYER, False)
+    monkeypatch.setattr(settings, "_view_layers", None)
+    window = conftest.blank_window(load=False)
+    try:
         assert not window.layer_actions[LAYER].isChecked()
+        window.load_scenario(_file(tmp_path, "night", "Night"))
+        view = window.map_view
         assert view.colour_grade is None and view._canvas_item.grade is None
         assert view.scene().backgroundBrush().color() == view.OUTSIDE_MAP_COLOR
         assert "Colour mood:" not in _status(window)

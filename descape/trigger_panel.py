@@ -277,7 +277,7 @@ class TriggerPanel(
         ),
         # TASK-515: Age of Empires (1997) files have no Triggers section and do not convert.
         "legacy_no_triggers": (
-            "Age of Empires (1997) and Rise of Rome scenarios store no triggers.\n\n"
+            "Age of Empires (1997), Rise of Rome and Age of Empires: Definitive Edition scenarios store no triggers.\n\n"
             "DEscape shows this file's map, units and players, view-only: it cannot be edited, "
             "saved or converted here."
         ),
@@ -375,6 +375,7 @@ class TriggerPanel(
         on_tag_add=None,
         on_tag_remove_selected=None,
         on_cut_triggers=None,
+        on_import_triggers=None,
         on_copy_entries=None,
         on_entry_field_group=None,
         on_entry_move=None,
@@ -400,6 +401,8 @@ class TriggerPanel(
         self._on_copy_triggers = on_copy_triggers or (lambda *args: None)
         # GH #137's Cut: the window reads the selection, like Copy.
         self._on_cut_triggers = on_cut_triggers or (lambda *args: None)
+        # GH #318: (anchor), Import Triggers from Scenario landing below the clicked row.
+        self._on_import_triggers = on_import_triggers or (lambda *args: None)
         # GH #137's entry clipboard Copy: read-only, the window reads the selection.
         self._on_copy_entries = on_copy_entries or (lambda *args: None)
         # GH #101: (indices, tag) for the Tags menu's Add and Remove on the selection.

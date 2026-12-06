@@ -88,10 +88,12 @@ def test_an_unlistable_folder_is_one_failure_not_an_exception(tmp_path):
 
 def test_save_writes_one_step_per_line_and_refuses_past_the_cap(tmp_path, monkeypatch):
     path = macro_store.save(_macro(), tmp_path)
+    assert b"\r" not in path.read_bytes()  # the cap counts LF lines, so Windows must not write CRLF
     lines = path.read_text("utf-8").splitlines()
     assert sum(line.lstrip().startswith('{"kind"') for line in lines) == 2
     monkeypatch.setattr(macro_store, "MAX_BYTES", path.stat().st_size - 1)
-    with pytest.raises(macro_store.MacroStoreError, match="too large"):
+    # The size, so a user whose recording is over the cap sees by how much.
+    with pytest.raises(macro_store.MacroStoreError, match=r"is [\d,]+ bytes, too large"):
         macro_store.save(_macro("other"), tmp_path)
     assert not (tmp_path / "other.json").exists()
 
@@ -134,7 +136,7 @@ def test_delete_and_newest(tmp_path):
     root = tmp_path / "macros"
     for index, name in enumerate(("old", "new", "mid")):
         path = macro_store.save(_macro(name), root)
-        os.utime(path, ns=(10**18 + index, 10**18 + (0, 2, 1)[index]))
+        os.utime(path, ns=(10**18 + index * 10**9, 10**18 + (0, 2, 1)[index] * 10**9))  # NTFS keeps 100 ns
     macros, _failures = macro_store.load_all(root)
     assert macro_store.newest(macros, root).name == "new"
     assert macro_store.delete("new", root) is True

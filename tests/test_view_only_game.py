@@ -156,13 +156,25 @@ def test_the_window_opens_its_file_locked_and_names_it(fake, tmp_path, monkeypat
         assert window.windowTitle().startswith("fake_blank.aoe2scenario [Fake Game]")
         assert any(line.startswith("Fake Game art is not installed") for line in lines)
 
+        # TASK-515.09: Return of Rome's root exists without its DLC, holding only dat JSONs.
         lines.clear()
-        fake.root.mkdir(parents=True)
+        graphics = fake.root / unit_sprites.GRAPHICS_SUBPATH
+        graphics.mkdir(parents=True)
+        (fake.root / "resources/_common/dat").mkdir(parents=True)
+        (fake.root / "resources/_common/dat/civilizations.json").write_text("{}")
+        unit_sprites.clear_caches()
+        window.load_scenario(scenario_io.BLANK_TEMPLATE_PATH)
+        window.load_scenario(fake_game.scenario_copy(tmp_path))
+        assert any(line.startswith("Fake Game art is not installed") for line in lines), "a root without art"
+
+        lines.clear()
+        (graphics / "u_own_x1.sld").write_bytes(b"")
+        unit_sprites.clear_caches()
         window.load_scenario(scenario_io.BLANK_TEMPLATE_PATH)
         assert game_dataset.active() == game_dataset.AOE2 and window.game_data_lock_reason() is None
         assert "[Fake Game]" not in window.windowTitle()
         window.load_scenario(fake_game.scenario_copy(tmp_path))
-        assert not any("art is not installed" in line for line in lines), "its root is there now"
+        assert not any("art is not installed" in line for line in lines), "its art is there now"
     finally:
         conftest.close_window(window)
 

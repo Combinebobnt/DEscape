@@ -58,7 +58,7 @@ def _native_key(sequence: str) -> str:
 def keys_page_text() -> str:
     """The Keyboard and Mouse file with the user's live keys spliced in."""
     topic = help_guide.topic_by_id(help_guide.KEYS_TOPIC_ID)
-    bindings = {action_id: settings.get_keybind(action_id) for action_id, _, _ in settings.REBINDABLE_ACTIONS}
+    bindings = {action_id: settings.get_keybind(action_id) for action_id, _, _ in settings.keybind_rows()}
     block = help_guide.keys_markdown(bindings, settings.get_wheel_bindings(), fmt=_native_key)
     return help_guide.splice_keys(help_guide.topic_text(topic), block)
 

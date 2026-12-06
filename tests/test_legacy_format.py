@@ -146,6 +146,27 @@ def test_the_measured_deltas_from_hd():
     assert list(v123["Diplomacy"]["retrievers"]) == [*aoc["Diplomacy"]["retrievers"], "unknown_team_bytes"]
 
 
+def test_only_age_of_kings_stores_another_no_host_value():
+    def fmt(data_version, legacy=True):
+        return ScenarioFormat("1.21", 2 if legacy else 6, data_version, None, legacy)
+
+    assert scenario_format.no_host_value(fmt("1.20")) == 0
+    for other in (fmt("1.15"), fmt("1.22"), fmt("1.26"), fmt(None), fmt("9.99"), fmt("1.20", legacy=False)):
+        assert scenario_format.no_host_value(other) == -1, other
+
+
+@pytest.mark.test_map
+@pytest.mark.parametrize("fast_units", (True, False))
+def test_a_bands_no_host_value_reads_as_minus_one_under_both_walks(fast_units, monkeypatch):
+    # A host the fixture really stores (5314, 20 units) stands in for AoK's 0; other links stay.
+    path = FIXTURES / "test_map_240x240.aoe2scenario"
+    before = [u.garrisoned_in_id for us in scenario_io.load_map_and_units(path).unit_manager.units for u in us]
+    assert before.count(5314) and before.count(5335), "the fixture lost the links this test reads"
+    monkeypatch.setattr(scenario_format, "no_host_value", lambda fmt: 5314)
+    after = [u.garrisoned_in_id for us in scenario_io.load_map_and_units(path, fast_units=fast_units).unit_manager.units for u in us]
+    assert after == [-1 if host == 5314 else host for host in before]
+
+
 def _legacy(path: Path = scenario_io.BLANK_TEMPLATE_PATH) -> scenario_io.LoadedScenario:
     loaded = conftest.legacy_loaded(path)  # what a real header-2 load sets
     assert loaded.source_format == AOC
@@ -322,7 +343,7 @@ def test_a_legacy_clipboard_block_is_refused_on_a_de_document():
         )
         assert block.legacy
         window.load_scenario(FIXTURES / "triggers_120x120.aoe2scenario")
-        assert "older-format (.scn/.scx/.scx2)" in window._cross_game_refusal(block)
+        assert "older-format (" in window._cross_game_refusal(block)
         loaded = window.scenario
         de_block = window._with_file_game(
             region_clipboard.copy_region(loaded.map_manager, loaded.unit_manager, 0, 0, 2, 2)

@@ -16,7 +16,7 @@ from __future__ import annotations
 
 import json
 import os
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -117,6 +117,19 @@ def load_all(root: Path | None = None) -> tuple[list[Macro], list[MacroLoadFailu
     return macros, failures
 
 
+def resolver(macros: Iterable[Macro], failures: Iterable[MacroLoadFailure] = ()) -> Callable[[str], Macro | str | None]:
+    """A call step's lookup over one `load_all()`: the macro with that stem, the
+    reason its file did not load, or None when the folder has no such file."""
+    by_name: dict[str, Macro | str] = {failure.name: failure.reason for failure in failures}
+    by_name.update((mac.name, mac) for mac in macros)
+    return by_name.get
+
+
+def callers(name: str, macros: Iterable[Macro]) -> list[Macro]:
+    """Every other macro with a call step naming `name`'s file, as loaded."""
+    return [mac for mac in macros if mac.name != name and any(step.kind == "call" and step.data["macro"] == name for step in mac.steps)]
+
+
 def existing_names(root: Path | None = None) -> list[str]:
     """Every macro file's stem, loadable or not: a new macro must not take a broken one's file."""
     return [path.stem for path in _candidates(_root(root))]
@@ -175,13 +188,15 @@ def save(macro: Macro, root: Path | None = None) -> Path:
         raise MacroWriteBlocked(reason)
     path = _path_for(macro.name, folder)
     text = _text(macro)
-    if len(text.encode("utf-8")) > MAX_BYTES:
-        raise MacroStoreError(f"macro {macro.title!r} is too large to save ({MAX_BYTES} bytes at most)")
+    data = text.encode("utf-8")  # bytes, so Windows writes no CRLF past the size the cap checked
+    size = len(data)
+    if size > MAX_BYTES:
+        raise MacroStoreError(f"macro {macro.title!r} is {size:,} bytes, too large to save ({MAX_BYTES:,} bytes at most)")
     if Macro.from_json_ready(json.loads(text), macro.name) != macro:
         raise MacroStoreError(f"macro {macro.title!r} would not load back as saved")
     try:
         folder.mkdir(parents=True, exist_ok=True)
-        atomic_write(path, text)
+        atomic_write(path, data)
     except (OSError, UnicodeError) as e:
         raise MacroStoreError(f"cannot write the macro: {e}") from e
     return path

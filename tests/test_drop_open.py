@@ -84,6 +84,7 @@ def test_dropped_scenario_paths_keeps_local_scenarios_in_order(tmp_path) -> None
     old = tmp_path / "old.scx"
     aok = tmp_path / "aok.SCN"
     up = tmp_path / "up.SCX2"
+    aoede = tmp_path / "de.aoescn"
     urls = [
         QUrl.fromLocalFile(str(b)),
         QUrl.fromLocalFile(str(old)),
@@ -92,8 +93,9 @@ def test_dropped_scenario_paths_keeps_local_scenarios_in_order(tmp_path) -> None
         QUrl.fromLocalFile(str(a)),
         QUrl.fromLocalFile(str(aok)),
         QUrl.fromLocalFile(str(up)),
+        QUrl.fromLocalFile(str(aoede)),
     ]
-    assert dropped_scenario_paths(urls) == [b, old, a, aok, up]
+    assert dropped_scenario_paths(urls) == [b, old, a, aok, up, aoede]
     assert dropped_scenario_paths([]) == []
 
 

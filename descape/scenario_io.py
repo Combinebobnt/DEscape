@@ -489,7 +489,9 @@ class LoadedScenario:
     _scenario: AoE2DEScenario
 
     # Bumped by every UnitEditModel mutator (descape/unit_model.py's
-    # _bump_unit_gen(), Batch D's D1a) -- never by anything else. A memo
+    # _bump_unit_gen(), Batch D's D1a), a script run's rollback
+    # (descape/scripting.py) and an id map's change of consts
+    # (descape/id_map.py) -- never by anything else. A memo
     # keyed on this is only valid against mutations that went through
     # UnitEditModel: appending straight to unit_manager.units (as some test
     # fixtures do) does not bump it, and a memo built before such an append
@@ -529,6 +531,12 @@ class LoadedScenario:
     # (descape/scenario_compat.py). Everything above then describes a proxy
     # read under compat.base; nothing may write it.
     compat: CompatPlan | None = None
+
+    # TASK-515.08: a file in another game's id space shown through an id map (descape/id_map.py).
+    # stored_ids: per player, each unit's const as the file stores it, kept on the first mapping;
+    # id_map: the table the live consts follow now, None while they are the stored ones.
+    stored_ids: list[list[int]] | None = None
+    id_map: Path | None = None
 
     @property
     def vocabulary_version(self) -> str:
@@ -1289,6 +1297,19 @@ def reactivate(loaded: LoadedScenario) -> None:
         parse_triggers(loaded)
 
 
+def _read_no_host(unit_manager: UnitManager, fmt: scenario_format.ScenarioFormat) -> None:
+    """Reads a band's own "no host" `garrisoned_in_id` (Age of Kings' 0) as -1.
+    Live units only: the stored bytes stay verbatim, since such a band has no
+    units edit family (tests/test_legacy_write.py's tripwire)."""
+    stored = scenario_format.no_host_value(fmt)
+    if stored == -1:
+        return
+    for units in unit_manager.units:
+        for unit in units:
+            if unit.garrisoned_in_id == stored:
+                unit.garrisoned_in_id = -1
+
+
 @gc_hold.paused()
 def _load_map_and_units(
     raw: bytes,
@@ -1430,6 +1451,7 @@ def _load_map_and_units(
             unlinked_fields.pull(Unit, units, player_units.retriever_map["units"].data)
     else:
         unit_manager = _fast_unit_manager(scenario, fast_unit_walk)
+    _read_no_host(unit_manager, source_format)
 
     # Skipping AoE2ObjectManager.setup() (it would also build a TriggerManager and
     # hit the same Triggers-parsing crash we're avoiding), but some lazy properties
@@ -1578,10 +1600,11 @@ def _read_player_colors(scenario: AoE2DEScenario) -> list[int]:
     A pre-DE file stores no colour there: player N then gets ColorId N-1, as
     AoE2:DE's importer writes (PLAYER_COLORS' own default swaps P7 and P8).
     """
-    resources = scenario.sections["PlayerDataTwo"].retriever_map["resources"].data
+    retriever = scenario.sections["PlayerDataTwo"].retriever_map.get("resources")  # absent on AoE:DE files
+    resources = retriever.data[:8] if retriever is not None else [None] * 8
     return [
-        r.retriever_map["player_color"].data if "player_color" in r.retriever_map else index
-        for index, r in enumerate(resources[:8])
+        r.retriever_map["player_color"].data if r is not None and "player_color" in r.retriever_map else index
+        for index, r in enumerate(resources)
     ]
 
 
@@ -1699,11 +1722,11 @@ _parse_in_flight = False
 
 
 def set_first_parse_runner(runner) -> None:
-    """Install `runner(loaded, attempt)` (a bound method, held weakly) for every
+    """Install `runner(loaded, attempt, *, freeze)` (a bound method, held weakly) for every
     first parse, or None to remove it. `attempt(progress)` is the parse itself,
     progress None or a trigger_parse_progress.Report. With no runner, or once
     its owner is gone, parse_triggers() calls attempt(None). The viewer's
-    runner shows progress, offers Cancel and freezes the result (TASK-357)."""
+    runner shows progress, offers Cancel and, when `freeze`, freezes the result (TASK-357)."""
     global _first_parse_runner
     _first_parse_runner = None if runner is None else weakref.WeakMethod(runner)
 
@@ -1714,7 +1737,7 @@ def clear_first_parse_runner(runner) -> None:
         set_first_parse_runner(None)
 
 
-def parse_triggers(loaded: LoadedScenario) -> TriggerManager | None:
+def parse_triggers(loaded: LoadedScenario, *, freeze: bool = True) -> TriggerManager | None:
     """Parse the Triggers section, or return None if it cannot be parsed.
 
     Lazy and memoized: nothing calls this until the trigger UI actually asks,
@@ -1754,6 +1777,7 @@ def parse_triggers(loaded: LoadedScenario) -> TriggerManager | None:
     dispatched) raises RuntimeError before touching anything. A cancel, a
     callback's own error or any exception outside the misparse tuple leaves
     the document as never parsed, the classes pristine, and is re-raised.
+    `freeze=False` (a file read only to copy from, GH #318) asks the runner not to gc.freeze() it.
     """
     global _active_trigger_uuid
 
@@ -1776,7 +1800,7 @@ def parse_triggers(loaded: LoadedScenario) -> TriggerManager | None:
         return None
     runner = _first_parse_runner() if _first_parse_runner is not None else None
     attempt = functools.partial(_first_parse, loaded)
-    return attempt(None) if runner is None else runner(loaded, attempt)
+    return attempt(None) if runner is None else runner(loaded, attempt, freeze=freeze)
 
 
 def _first_parse(loaded: LoadedScenario, progress) -> TriggerManager | None:

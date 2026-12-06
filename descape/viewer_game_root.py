@@ -19,7 +19,7 @@ import threading
 from PyQt5.QtCore import Qt
 from PyQt5.QtWidgets import QApplication
 
-from descape import asset_source, debug_log, game_dataset, games, legacy_content, settings
+from descape import asset_source, debug_log, game_dataset, games, id_map, legacy_content, settings, unit_sprites
 
 PROGRESS_OWNER = "game_root"
 _POLL_S = 0.05
@@ -77,6 +77,13 @@ def build_root(window, game: games.Game) -> bool:
     return True
 
 
+def sync_id_map(window) -> None:
+    """The open document's consts in the active game's id space (descape/id_map.py), on
+    load and after a game data switch, before anything reads them."""
+    if window.scenario is not None:
+        id_map.sync(window.scenario, game_dataset.game())
+
+
 def status_lines(window) -> list[str]:
     """What the status log says about the shown game data, after a change:
     a 1999 or HD Edition file shown with its stand-in's data under Auto (D4),
@@ -94,14 +101,18 @@ def status_lines(window) -> list[str]:
     if own is not None and settings.get_game_data() == settings.GAME_DATA_DEFAULT:
         lines += _hand_pick_lines(scenario)
     shown = game_dataset.game()
+    if own is not None and getattr(scenario, "id_map", None) is not None:
+        line = f"Its {id_map.source_name(scenario)} objects are matched to {shown.display_name}'s by a table"
+        nearest, unknown = id_map.match_counts(scenario)
+        parts = [f"{nearest} show only as the nearest kind"] if nearest else []
+        parts += [f"{unknown} are not in the table and keep their stored id"] if unknown else []
+        lines.append(f"{line}: {'; '.join(parts)}." if parts else f"{line}.")
     name = shown.display_name
-    marks = f"names and stats are {name}'s, units draw as coloured marks."
     if shown.derived_root and game_dataset.install_root(shown) is None:
+        marks = f"names and stats are {name}'s, units draw as coloured marks."
         lines.append(f"{name} art is not available (its game data {game_dataset.missing_install_reason(shown)}): {marks}")
-    else:
-        install = asset_source.get_install_path()
-        if install is not None and shown.root_subpath is not None and not shown.root(install).is_dir():
-            lines.append(f"{name} art is not installed: {marks}")
+    elif asset_source.get_install_path() is not None and not unit_sprites.own_art_installed(shown):
+        lines.append(f"{name} art is not installed: names and stats are {name}'s; its own units and buildings draw as coloured marks.")
     return lines
 
 

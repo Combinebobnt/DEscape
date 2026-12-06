@@ -23,6 +23,15 @@ def test_allowed_is_pinned_until_the_oracle_pass():
     assert {"1.20": frozenset(), "1.22": frozenset(), "1.26": frozenset()} == legacy_write.ALLOWED
 
 
+def test_no_band_with_its_own_no_host_value_saves_units():
+    """scenario_io._read_no_host() reads such a band's stored "no host" as -1, and the unit
+    encoder writes -1 back: a units family there needs the -1 -> band value encode first."""
+    from descape import scenario_format
+
+    for band in scenario_format._NO_HOST_VALUES:
+        assert "units" not in legacy_write.ALLOWED.get(band, ()), f"{band}: add the garrisoned_in_id encode first"
+
+
 def test_codec_is_a_bijection_over_every_byte():
     raw = bytes(range(256))
     assert legacy_write.encode(legacy_write.decode(raw.replace(b"\x00", b""))) == raw.replace(b"\x00", b"")

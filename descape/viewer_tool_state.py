@@ -11,6 +11,7 @@ from descape import (
     debug_log,
     legacy_write,
     macro_menu,
+    mod_graphics,
     perf_trace,
     scenario_compat,
     scenario_convert,
@@ -20,6 +21,7 @@ from descape import (
     view_layers,
     viewer_game_launch,
     viewer_legacy_convert,
+    viewer_trigger_import,
 )
 from descape.beach_edges import ring_mode
 from descape.terrain_palette import name_for_terrain_id
@@ -40,8 +42,8 @@ from descape.viewer_common import (
     tool_applicable,
 )
 
-# GH #88: the tools that lay an auto-beach ring (Draw's stroke, the two shape commits).
-_AUTO_BEACH_TOOLS = ("draw", "draw_line", "draw_rect")
+# GH #88: the tools that lay an auto-beach ring (Draw's stroke, the shape commits and Text's click).
+_AUTO_BEACH_TOOLS = ("draw", "draw_line", "draw_rect", "text")
 
 
 _SCATTER_NO_AREA_TIP = "Select an area first: drag one with Select in Terrain mode, or select units in Units mode"
@@ -84,6 +86,7 @@ class _ViewerToolStateMixin:
             target = None
         for action in (*self._flip_actions, *self._rotate_group_actions):
             action.setEnabled(target is not None)
+        self._push_selection_handles()  # TASK-255: the knob shows where these turns could run
 
     def _paste_armed(self) -> bool:
         """A pure read: a paste is armed and still the next thing undo takes."""
@@ -217,6 +220,7 @@ class _ViewerToolStateMixin:
         self.replace_brush_action.setEnabled(terrain_ok)
         # Draw's gate; its Elevation box takes Paste's elevation_ok below (_clone_elevation_ok()).
         self.clone_action.setEnabled(terrain_ok)
+        self.text_action.setEnabled(terrain_ok)
         self.elevation_action.setEnabled(terrain_elevation_ok)
         self.set_level_action.setEnabled(terrain_elevation_ok)
         # Map mirroring (Stage 1). Same gate as Set Level/Elevate --
@@ -305,6 +309,9 @@ class _ViewerToolStateMixin:
         legacy_refusal = self._convert_legacy_refusal()
         self.convert_legacy_action.setEnabled(legacy_refusal is None)
         self.convert_legacy_action.setToolTip(legacy_refusal or viewer_legacy_convert.ACTION_TIP)
+        import_refusal = self._import_triggers_refusal()
+        self.import_triggers_action.setEnabled(import_refusal is None)
+        self.import_triggers_action.setToolTip(import_refusal or viewer_trigger_import.ACTION_TIP)
         launch_refusal = self._launch_refusal()
         self.launch_game_action.setEnabled(launch_refusal is None)
         self.launch_game_action.setToolTip(launch_refusal or viewer_game_launch.ACTION_TIP)
@@ -371,7 +378,7 @@ class _ViewerToolStateMixin:
                 spec, style=self._render_style, sprites_enabled=self._sprites_enabled, has_map=has_map,
                 terrain_textures=self._layers.terrain_textures,
                 # Only asked with a map open, so the first mod-folder scan never lands on startup.
-                has_mod_art=has_map and self._has_mod_art(),
+                has_mod_art=has_map and self._has_mod_art(), mod_art_game=mod_graphics.for_active_game(),
             )
             action = self.layer_actions[spec.layer_id]
             action.setEnabled(enabled)
@@ -522,6 +529,12 @@ class _ViewerToolStateMixin:
         self.replace_flood_label_action.setVisible(replace_flood_ok)
         self.replace_flood_param_action.setVisible(replace_flood_ok)
         self.replace_flood_combo.setEnabled(replace_flood_ok)
+        # GH #297: the wording, Scale, Direction and Bold, keyed on the tool like the Spray Can's.
+        text_param_ok = self._current_tool == "text" and self.text_action.isEnabled()
+        for action in self._text_tool_actions():
+            action.setVisible(text_param_ok)
+        for widget in (self.text_edit, self.text_scale_spin, self.text_direction_combo, self.text_bold_check):
+            widget.setEnabled(text_param_ok)
         self.elevation_level_spin.setMaximum(legacy_write.max_elevation(self.scenario, ELEVATION_LEVEL_MAX))
         self.level_param_label_action.setVisible(level_param_ok)
         self.level_param_spin_action.setVisible(level_param_ok)
@@ -675,7 +688,7 @@ class _ViewerToolStateMixin:
             or unit_shape_param_ok or cliff_param_ok or brush_ok or select_param_ok or rect_param_ok
             or beach_param_ok or unrestricted_ok or off_grid_ok or ruler_param_ok or skip_occupied_ok
             or wall_pick_ok or gate_walls_ok or area_param_ok or eyedropper_return_ok or place_random_ok
-            or spray_param_ok or replace_flood_ok or clone_param_ok
+            or spray_param_ok or replace_flood_ok or clone_param_ok or text_param_ok
         )
 
         # Stage 3: mode may have just changed which tools are applicable,
@@ -684,6 +697,7 @@ class _ViewerToolStateMixin:
         # business already, so recompute overflow membership here too.
         self._apply_toolbar_overflow()
         self._push_area_edit_target()
+        self._push_region_movable()  # TASK-448: a mode switch decides whether Ctrl+drag moves a region
 
     def _sync_map_view_brush(self) -> None:
         """Pushes the toolbar's current brush size/shape into MapView's

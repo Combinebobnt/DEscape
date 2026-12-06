@@ -82,11 +82,11 @@ from descape.viewer_common import (
     HOVER_IDLE_TEXT,
 )
 
-# What File > Open and a drop accept: DE's own, plus the pre-DE .scn/.scx/.scx2 (TASK-429, read-only).
+# What File > Open and a drop accept: DE's own, plus read-only .scn/.scx/.scx2 (TASK-429) and .aoescn (TASK-516).
 SCENARIO_SUFFIXES = scenario_library.SUFFIXES
 OPEN_FILTER = (
-    "All scenarios (*.aoe2scenario *.scn *.scx *.scx2);;AoE2 Scenario (*.aoe2scenario);;"
-    "Older scenario (*.scn *.scx *.scx2)"
+    "All scenarios (*.aoe2scenario *.scn *.scx *.scx2 *.aoescn);;AoE2 Scenario (*.aoe2scenario);;"
+    "Older scenario (*.scn *.scx *.scx2);;Age of Empires: Definitive Edition scenario (*.aoescn)"
 )
 
 
@@ -163,7 +163,8 @@ class _ViewerFileMixin:
 
     def _cross_game_refusal(self, block) -> str:
         """Why a clipboard block copied from the other game's file may not be pasted here, or "".
-        Compares the two files' own games, not the shown data: a locked view's copy keeps its file's ids."""
+        Compares the two files' own games, not the shown data: a locked view's copy keeps its file's ids,
+        except one shown through an id map (TASK-515.08), which is legacy and so pastes nowhere either."""
         copied_legacy = getattr(block, "legacy", False)
         # The reverse, any block onto a legacy document, is refused in paste_region(), so here_legacy only when copied_legacy.
         here_legacy = copied_legacy and self._file_is_legacy()
@@ -172,9 +173,11 @@ class _ViewerFileMixin:
 
     def _with_file_game(self, block):
         """`block` stamped with the open file's own game, which its ids belong to (GH #67).
-        A region block also carries whether that file is pre-DE (TASK-429); trigger blocks have no such field."""
+        A region block also carries whether that file is pre-DE (TASK-429) and shown through an
+        id map (TASK-515.08); trigger blocks have no such field."""
         if isinstance(block, region_clipboard.RegionBlock):
-            return dataclasses.replace(block, dataset=self._file_game_dataset(), legacy=self._file_is_legacy())
+            mapped = getattr(self.scenario, "id_map", None) is not None
+            return dataclasses.replace(block, dataset=self._file_game_dataset(), legacy=self._file_is_legacy(), mapped=mapped)
         return dataclasses.replace(block, dataset=self._file_game_dataset())
 
     def _file_is_legacy(self) -> bool:
@@ -223,6 +226,7 @@ class _ViewerFileMixin:
         """Redraws the open document in the saved Game data choice, writing nothing
         (Settings' Cancel and Reset, GH #191)."""
         if game_dataset.set_active(viewer_game_root.ready_shown_game(self)):
+            viewer_game_root.sync_id_map(self)
             self._refresh_game_assets()
         self._after_game_data_change()
 
@@ -245,6 +249,7 @@ class _ViewerFileMixin:
         A recording stops (its ids belong to the data that was showing), and its
         save prompt waits until the map is redrawn: the prompt's event loop must not paint a half-switched map."""
         recording = self.stop_macro_recording()
+        self._macro_data_epoch += 1
         try:
             self._refresh_game_lists()
             self._close_analysis_dialog()
@@ -260,6 +265,7 @@ class _ViewerFileMixin:
             self.units_panel.refresh_portrait_civs()
             self.trigger_panel.refresh_portraits()
             self._update_info()
+            self._refresh_selection_view()  # the Unit ID card names the shown game's const (TASK-515.08)
             if self.mode == "view":
                 self._apply_left_pane_floor()  # a mod's terrain names can be wider
         finally:
@@ -1023,15 +1029,15 @@ class _ViewerFileMixin:
         if any(w.is_active for w in (self._level_warmer, self._margin_warmer, self._load_warmer)):
             gc_hold.engage()
 
-    def _run_first_trigger_parse(self, loaded: LoadedScenario, attempt):
+    def _run_first_trigger_parse(self, loaded: LoadedScenario, attempt, *, freeze: bool = True):
         """scenario_io's first-parse runner (TASK-357), so every first parse in
         the app gets it however it was reached. The warms stop first: their 0 ms
         timers would tick inside every processEvents(), and a warm's overdue
         collect would walk the parse's millions of unfrozen objects. Busy for the
         span, gc paused, then frozen once the attempt ran to completion, read or
         not (a misparse's partial section stays reachable); never after a cancel,
-        whose objects are dropped. Never setEnabled(False): it would disable
-        Cancel too. Cancel exists only under _cancellable_trigger_read().
+        whose objects are dropped, nor unless `freeze` (GH #318's import source).
+        Never setEnabled(False): it would disable Cancel too. Cancel exists only under _cancellable_trigger_read().
 
         The dialog's processEvents() runs layout and viewport-poll events, so
         _first_parse_running keeps any warm from starting there, and the unit
@@ -1054,8 +1060,8 @@ class _ViewerFileMixin:
             progress = self._trigger_parse_progress(dialog)
             with gc_hold.paused(), self._reading_triggers_shown():
                 manager = attempt(progress)
-                # No collect first: it frees none of the parse's objects and walks them all.
-                gc.freeze()
+                if freeze:  # No collect first: it frees none of the parse's objects and walks them all.
+                    gc.freeze()
             return manager
         finally:
             if dialog is not None:
@@ -1238,6 +1244,8 @@ class _ViewerFileMixin:
             self._saved_views = {} if untitled else settings.get_saved_views(path)
             # GH #67: before the first paint, the game data Settings > Advanced picks for this file.
             switched = game_dataset.set_active(viewer_game_root.ready_shown_game(self))
+            # TASK-515.08: an AoE1 file's ids in the shown game's, before anything reads a const.
+            viewer_game_root.sync_id_map(self)
             # GH #58: and the data mod remembered for it; untitled keeps the session's.
             if self.data_mod_menu.for_document(path, untitled=untitled, remembered=data_mod):
                 switched = True
@@ -1271,6 +1279,7 @@ class _ViewerFileMixin:
             self._stroke_seen_since_retry = False
             # A lift's base is the old history's, which an empty new one could match.
             self._set_lift(None)
+            self._drop_paste_chain()
             # Dropped alongside the history it pushes records onto: a model
             # held across a document switch would splice the previous file's
             # trigger bytes into this one, patch the previous file's option
@@ -1289,6 +1298,7 @@ class _ViewerFileMixin:
             # reset here; see close_scenario()'s own comment on why it
             # survives.
             self._region = None
+            self._hover_memory.clear()
             # The Clone Stamp's source is the old document's (Resize Map reloads through here too).
             self._clone.clear()
             # The keys outlive a mode switch, never a document (TASK-359). Before the disarm and
@@ -1435,6 +1445,8 @@ class _ViewerFileMixin:
         except BaseException:
             # Raised past the handlers above (a render that failed): nothing new will be drawn.
             self.load_progress.finish("load")
+            # Its report would never emit and would hold back the marker prime (TASK-031.96).
+            self._pending_paint_report = None
             raise
         finally:
             self._busy = False
@@ -1474,6 +1486,7 @@ class _ViewerFileMixin:
         self._stroke_seen_since_retry = False
         self._autosave_retry_timer.stop()
         self._set_lift(None)
+        self._drop_paste_chain()
         self.trigger_edits = None
         self._trigger_range_cache = None
         self._tech_range_cache = None

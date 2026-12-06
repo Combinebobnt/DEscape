@@ -231,6 +231,21 @@ def test_an_unparseable_triggers_section_reads_unavailable_not_zero() -> None:
         conftest.close_window(window)
 
 
+@pytest.mark.parametrize(("module", "name"), [("test_aoe1_format", "tiny.scx"), ("test_aoede_format", "tiny.aoescn")])
+def test_a_format_with_no_triggers_section_says_so(module, name, tmp_path) -> None:
+    import importlib
+
+    from descape import map_analysis
+
+    path = tmp_path / name
+    path.write_bytes(importlib.import_module(module)._raw())
+    window = _window(path)
+    try:
+        assert _row(window, "Triggers") == map_analysis._TRIGGERS_NOT_STORED
+    finally:
+        conftest.close_window(window)
+
+
 def test_closing_the_scenario_clears_the_combo() -> None:
     window = _window(UNITS_FIXTURE)
     try:

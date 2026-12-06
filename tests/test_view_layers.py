@@ -889,8 +889,8 @@ def test_toggling_fish_outlines_evicts_no_chunk_and_rebuilds_no_unit_source(buil
 COLOUR_MOOD = next(s for s in LAYERS if s.layer_id == "colour_mood")
 
 
-def test_colour_mood_is_a_default_off_row_in_every_style() -> None:
-    assert COLOUR_MOOD.default is False and DEFAULT_LAYERS.colour_mood is False
+def test_colour_mood_is_a_default_on_row_in_every_style() -> None:
+    assert COLOUR_MOOD.default is True and DEFAULT_LAYERS.colour_mood is True
     assert not COLOUR_MOOD.scene_overlay and not COLOUR_MOOD.requires_sprites and not COLOUR_MOOD.requires_textures
     assert COLOUR_MOOD.styles is None
     for style in ("flat", "stepped", "sloped"):
@@ -909,7 +909,7 @@ def test_toggling_colour_mood_alone_evicts_no_chunk_and_rebuilds_no_unit_source(
     real = cache._refresh_unit_sources
     monkeypatch.setattr(cache, "_refresh_unit_sources", lambda: (rebuilds.append(1), real())[1])
 
-    for on in (True, False):
+    for on in (False, True):
         cache.set_layers(LayerState(colour_mood=on))
         assert cache.layers.colour_mood is on
         assert rebuilds == []
@@ -923,8 +923,8 @@ def test_a_flip_carried_with_a_pixel_row_still_evicts(builder, fake_trees) -> No
     cache = builder(_scenario(with_trees=True), sprites=True)
     _whole_canvas(cache)
     chunks, stamps = dict(cache._cache), dict(cache._chunk_stamp)
-    cache.set_layers(LayerState(colour_mood=True, terrain_textures=False))
-    assert cache.layers == LayerState(colour_mood=True, terrain_textures=False)
+    cache.set_layers(LayerState(colour_mood=False, terrain_textures=False))
+    assert cache.layers == LayerState(colour_mood=False, terrain_textures=False)
     assert not _unchanged_chunks(cache, chunks, stamps)
 
 

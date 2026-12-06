@@ -10,6 +10,7 @@ from descape import (
     render_cache_splice,
     script_menu,
     scripting,
+    unit_sprites,
 )
 from descape.edit_history import (
     CompositeDiffRecord,
@@ -27,6 +28,14 @@ from descape.unit_model import UnitEditModel
 # patch still covered every resident level; it covers the visible one since TASK-442.
 _SPLICE_COST_RATIO = 16
 
+# `rotation`'s place in unit_model.unit_state()'s tuple.
+_ROTATION = 3
+
+
+def _rotation_only(old: tuple, new: tuple) -> bool:
+    """Whether two unit_state() tuples differ in `rotation` and nothing else."""
+    return old[:_ROTATION] == new[:_ROTATION] and old[_ROTATION + 1 :] == new[_ROTATION + 1 :]
+
 
 class _ViewerHistoryMixin:
     """ViewerWindow's undo and redo (viewer.py's docstring has the split's rules)."""
@@ -37,6 +46,7 @@ class _ViewerHistoryMixin:
         self._refresh_paste_move_validity()
         if self._lift is not None and self._live_lift() is None:
             self._set_lift(None)
+        self._push_region_movable()  # TASK-448: after both sweeps, so a lapsed lift stops dragging
         box = self._focused_text_box()
         if box is not None:
             self.undo_action.setEnabled(box.document().isUndoAvailable())
@@ -154,15 +164,19 @@ class _ViewerHistoryMixin:
             return
         self._move_history(self.edit_history.peek_redo(), self.edit_history.redo, "Redo")
 
-    def _move_history(self, record, move, action: str, quiet: bool = False) -> None:
+    def _move_history(
+        self, record, move, action: str, quiet: bool = False, undo: bool | None = None, note: bool = True
+    ) -> None:
         try:
             with perf_trace.op(action):
-                self._move_history_traced(record, move, action, quiet)
+                self._move_history_traced(record, move, action, quiet, undo, note)
         finally:
             # The Cliff hover ghost reads the map's cliffs: re-resolve it at the cursor, after a stopped move too.
             self.map_view.refresh_cliff_ghost()
 
-    def _move_history_traced(self, record, move, action: str, quiet: bool = False) -> None:
+    def _move_history_traced(
+        self, record, move, action: str, quiet: bool = False, undo: bool | None = None, note: bool = True
+    ) -> None:
         """One undo or redo step: read what the record needs *before* the
         cursor moves, move it, then hand the rest to
         _refresh_after_history_move() (shared with the History window's jump,
@@ -179,14 +193,23 @@ class _ViewerHistoryMixin:
         below: by the time the unit branch is reached the model has already
         been put back to the record's other side.
 
-        A GAIA-only add/remove record (Draw's Trees/Eye candy, alone or in its
-        CompositeDiffRecord), or a paste-shaped one (every snapshotted player
-        a pure tail append or truncation: Paste Region, non-GAIA Place), gets
-        the same scoped path through _membership_diff().
+        An add/remove record, alone or in its CompositeDiffRecord, gets the
+        same scoped path through _membership_diff() in every style: the tail
+        shape (every snapshotted player a pure tail append or truncation:
+        Paste Region, Place, a wall run) or the ordered one (units leave and
+        arrive mid-list in any players: Delete, Draw's Trees/Eye candy, Mirror
+        Map), each with the walls it reshaped beside it. Stepped/Sloped send an
+        ordered wall add or remove wholesale unless today's GAIA rule took it
+        (_membership_diff()'s gate).
 
         E, the tiles a unit record's tile child changes the elevation of, goes
         to _refresh_after_history_move() as elev_changed, which then runs the
         unit sources before the tile patch (Stepped/Sloped).
+
+        `move` may also be a record's own undo or redo, applied with the
+        cursor left alone (a paste step's rewind, TASK-748): `undo` then says
+        which direction it is. `note` False keeps the move out of
+        _last_history_move, which the paste re-arm reads.
         """
         if record is None:
             # Still logs, exactly as paste_region() and fill do on a genuine
@@ -202,7 +225,8 @@ class _ViewerHistoryMixin:
                 if field_entries
                 else None
             )
-            membership = None if field_entries else self._membership_diff(record, move == self.edit_history.undo)
+            backward = move == self.edit_history.undo if undo is None else undo
+            membership = None if field_entries else self._membership_diff(record, backward)
         elev_changed = set()
         if "unit" in record.kinds():
             # Its own leaf phase, not inside history_diff: phase times sum flat, so nesting double-counts.
@@ -240,6 +264,9 @@ class _ViewerHistoryMixin:
             splices = self._if_spliceable(
                 splices, cap=None if self._render_style != "flat" else render_cache_splice.UNIT_SPLICE_MAX_UNITS
             )
+        if note:
+            # Read by the refresh's validity sweep, which re-arms a paste step (TASK-748).
+            self._last_history_move = record
         # `record.kinds()`, not `record.kind`: a CompositeDiffRecord
         # (phase 2.8's region paste) can carry more than one domain in a
         # single record, and each still needs the same refresh a plain
@@ -252,6 +279,29 @@ class _ViewerHistoryMixin:
         # user's own undo. Suppresses only this line, nothing else.
         if not quiet:
             self._log_status(f"{action}: {record.label}")
+
+    @contextlib.contextmanager
+    def _event_pump_guards(self):
+        """The trigger parse's guards (_run_first_trigger_parse()) for a span
+        that pumps events on a half-edited map: no warm, zoom preframe, held
+        pan or unit model prebuild runs inside it. Entered before the span's
+        first pump. `_busy` is the caller's: run_code() holds it throughout,
+        a macro run only inside its own pump (viewer_macros.py)."""
+        self._cancel_warms()
+        self.map_view.hold_preframes(True)
+        self.map_view.release_held_pan()
+        prebuild_owed = self._unit_model_prebuild.is_active
+        self._unit_model_prebuild.cancel()
+        self._first_parse_running = True
+        try:
+            yield
+        finally:
+            self._first_parse_running = False
+            self.map_view.hold_preframes(False)
+            if self.isVisible():
+                self.map_view.repoll_viewport()
+            if prebuild_owed and self.unit_edits is None:
+                self._schedule_unit_model_prebuild()
 
     def run_code(self, title: str, label: str, fn):
         """Runs `fn(run)`, a script or an addon command, inside one
@@ -291,24 +341,15 @@ class _ViewerHistoryMixin:
             selected_tiles=selected_tiles,
             progress=progress,
         )
-        self._cancel_warms()
-        self.map_view.hold_preframes(True)
-        self.map_view.release_held_pan()
-        prebuild_owed = self._unit_model_prebuild.is_active
-        self._unit_model_prebuild.cancel()
-        was_busy, self._busy = self._busy, True
-        self._first_parse_running = True
         try:
-            outcome = fn(run)
+            with self._event_pump_guards():
+                was_busy, self._busy = self._busy, True
+                try:
+                    outcome = fn(run)
+                finally:
+                    progress.close()
+                    self._busy = was_busy
         finally:
-            progress.close()
-            self._first_parse_running = False
-            self._busy = was_busy
-            self.map_view.hold_preframes(False)
-            if self.isVisible():
-                self.map_view.repoll_viewport()
-            if prebuild_owed and self.unit_edits is None:
-                self._schedule_unit_model_prebuild()
             if outcome is None:
                 # A KeyboardInterrupt and its kind: the run rolled back first, so repaint all it may have touched.
                 everything = list(range(len(scenario.map_manager.terrain)))
@@ -361,17 +402,25 @@ class _ViewerHistoryMixin:
 
     def _membership_diff(self, record, undo: bool):
         """The undo/redo counterpart of Draw's stroke-end and Paste Region's
-        splices: for a unit record that only adds or removes units, alone or as
-        a CompositeDiffRecord child, returns (removal splices, [(player_id,
+        splices: for a unit record that only adds or removes units (the tail
+        shape also reshapes walls in place), alone or as a CompositeDiffRecord
+        child, returns (removal and reshape splices, [(player_id,
         index, unit), ...] still to add) with the removals' footprints read now,
         before `move()` restores anything. The arriving units' footprints must
         be read after it. None (the wholesale path) for any other shape.
 
-        Two shapes. GAIA-only (Trees/Eye candy, GAIA Place/Delete/Scatter):
-        _gaia_membership_diff(), with its caps and state/order checks. Every
-        other whole-list snapshot (Paste Region, its undo and redo, non-GAIA
-        Place and its undo): _tail_membership_diff(). Flat takes the second
-        shape wholesale, as before."""
+        Two shapes, every style. A GAIA-only record (Trees/Eye candy, GAIA
+        Place/Delete/Scatter) takes _ordered_membership_diff() alone. Any other
+        (Paste Region, Place, Delete, a wall run, Mirror Map) tries
+        _tail_membership_diff() first, the proven paste path, then the ordered
+        diff. Flat refuses first when a player's list length moves past
+        UNIT_SPLICE_MAX_UNITS, so a big paste reads no footprints.
+
+        Stepped/Sloped gate (TASK-739): an ordered result today's GAIA rule
+        would not have produced (a non-GAIA list, or a rewrite) is None there
+        when it adds or removes a wall/connector/rotation-variant unit, whose
+        `const:add`/`const:remove` runs a full source rebuild no cheaper than
+        whole canvas until TASK-031.44 Step 1. A tail result is never gated."""
         children = record.children if isinstance(record, CompositeDiffRecord) else [record]
         unit_records = [c for c in children if isinstance(c, UnitDiffRecord)]
         if len(unit_records) != 1:
@@ -382,19 +431,40 @@ class _ViewerHistoryMixin:
         players = getattr(current, "players", None)
         if players is None or set(players) != set(target.players):
             return None
-        if set(players) == {GAIA_PLAYER_ID}:
-            return self._gaia_membership_diff(players[GAIA_PLAYER_ID], target.players[GAIA_PLAYER_ID])
-        if self._render_style == "flat":
+        flat = self._render_style == "flat"
+        if flat and any(
+            abs(len(now.units) - len(target.players[p].units)) > render_cache_splice.UNIT_SPLICE_MAX_UNITS
+            for p, now in players.items()
+        ):
             return None
-        return self._tail_membership_diff(players, target.players)
+        if set(players) != {GAIA_PLAYER_ID}:
+            tail = self._tail_membership_diff(players, target.players)
+            if tail is not None:
+                return tail
+        ordered = self._ordered_membership_diff(players, target.players)
+        if ordered is None or flat:
+            return ordered
+        changed, arriving = ordered
+        gaia_rule = set(players) == {GAIA_PLAYER_ID} and all(s.new_own_tile is None for s in changed)
+        if not gaia_rule and not all(
+            render_cache_splice._const_splice_eligible(unit)
+            for unit in [s.unit for s in changed if s.new_own_tile is None] + [u for _p, _i, u in arriving]
+        ):
+            return None
+        return ordered
 
     def _tail_membership_diff(self, now_players: dict, then_players: dict):
         """_membership_diff()'s paste shape: every snapshotted player's list is
-        a pure tail append (`then == now + tail`) or a pure tail truncation, the
-        units that stay keep their state, and no unit is on both sides (so a
-        Convert of a list's last unit is refused). No cap: the cache picks
-        splice, in-place or wholesale."""
+        a pure tail append (`then == now + tail`) or a pure tail truncation, and
+        no unit is on both sides (so a Convert of a list's last unit is
+        refused). The units that stay keep their state, except a
+        rotation-variant wall whose `rotation` alone differs: the wall planners'
+        neighbour rewrites (wall_run.apply_rewrites(), TASK-585) that a paste or
+        wall run records. Each such wall rides along as a same-tile splice after
+        the removals (TASK-031.97). No cap: the cache picks splice, in-place or
+        wholesale."""
         removals: list[UnitSplice] = []
+        rewrites: list[UnitSplice] = []
         arriving: list[tuple[int, int, object]] = []
         for player_id, now in now_players.items():
             then = then_players[player_id]
@@ -402,7 +472,15 @@ class _ViewerHistoryMixin:
             if any(a is not b for a, b in zip(now.units[:keep], then.units[:keep], strict=True)):
                 return None
             if now.states[:keep] != then.states[:keep]:
-                return None
+                for index in range(keep):
+                    old, new = now.states[index], then.states[index]
+                    if old == new:
+                        continue
+                    unit = now.units[index]
+                    if not _rotation_only(old, new) or not unit_sprites.rotation_variant_eligible(unit.unit_const):
+                        return None
+                    own, tiles = self._unit_footprint(unit)
+                    rewrites.append(UnitSplice(player_id, index, unit, own, own, tiles, tiles))
             for index in range(keep, len(now.units)):
                 unit = now.units[index]
                 own, tiles = self._unit_footprint(unit)
@@ -410,41 +488,55 @@ class _ViewerHistoryMixin:
             arriving.extend((player_id, index, then.units[index]) for index in range(keep, len(then.units)))
         if {id(s.unit) for s in removals} & {id(unit) for _p, _i, unit in arriving}:
             return None
-        return removals, arriving
+        return removals + rewrites, arriving
 
-    def _gaia_membership_diff(self, now, then):
-        """_membership_diff()'s GAIA-only shape, over the GAIA list's two
-        snapshots. None unless every unit on both sides keeps an identical
-        state and its relative order, and on Flat the change is within
-        UNIT_SPLICE_MAX_UNITS. Stepped/Sloped have no cap here (TASK-031.61
-        A3): past the caps the cache splices the visible level alone up to
-        VISIBLE_SPLICE_MAX_UNITS (TASK-031.61 c2x), else refuses with `cap` and
-        updates units_by_tile in place or rebuilds it; the repaint stays scoped."""
-        capped = self._render_style == "flat"
-        if capped and abs(len(now.units) - len(then.units)) > render_cache_splice.UNIT_SPLICE_MAX_UNITS:
-            return None
-        now_states = {id(u): state for u, state in zip(now.units, now.states, strict=True)}
-        then_ids: set[int] = set()
-        arriving = []
-        for index, (unit, state) in enumerate(zip(then.units, then.states, strict=True)):
-            then_ids.add(id(unit))
-            known = now_states.get(id(unit))
-            if known is None:
-                arriving.append((GAIA_PLAYER_ID, index, unit))
-            elif known != state:
+    def _ordered_membership_diff(self, now_players: dict, then_players: dict):
+        """_membership_diff()'s ordered shape, over every snapshotted player's
+        two snapshots: units leave and arrive anywhere in a list, the staying
+        units keep their relative order and their state, except a
+        rotation-variant wall whose `rotation` alone differs (as in
+        _tail_membership_diff()). A rewrite's splice carries its post-move
+        index, which Flat's row splice and Stepped's in-place check read on the
+        restored lists; a removal's carries its pre-move one. None for a unit
+        on both sides in different players (a Convert), and on Flat past
+        UNIT_SPLICE_MAX_UNITS splices in total. Stepped/Sloped have no cap here
+        (TASK-031.61 A3): the cache splices the visible level alone or refuses
+        with `cap`, and the repaint stays scoped."""
+        leaving: list[tuple[int, int, object]] = []
+        changed: list[tuple[int, int, object]] = []
+        arriving: list[tuple[int, int, object]] = []
+        for player_id, now in now_players.items():
+            then = then_players[player_id]
+            now_states = {id(u): state for u, state in zip(now.units, now.states, strict=True)}
+            then_ids: set[int] = set()
+            for index, (unit, state) in enumerate(zip(then.units, then.states, strict=True)):
+                then_ids.add(id(unit))
+                known = now_states.get(id(unit))
+                if known is None:
+                    arriving.append((player_id, index, unit))
+                elif known != state:
+                    if not _rotation_only(known, state) or not unit_sprites.rotation_variant_eligible(unit.unit_const):
+                        return None
+                    changed.append((player_id, index, unit))
+            # Flat's rows follow list order, and a splice cannot reorder the units that stay.
+            staying_now = [id(u) for u in now.units if id(u) in then_ids]
+            if staying_now != [id(u) for u in then.units if id(u) in now_states]:
                 return None
-        leaving = [(i, u) for i, u in enumerate(now.units) if id(u) not in then_ids]
-        if capped and len(leaving) + len(arriving) > render_cache_splice.UNIT_SPLICE_MAX_UNITS:
+            leaving.extend((player_id, index, unit) for index, unit in enumerate(now.units) if id(unit) not in then_ids)
+        if {id(unit) for _p, _i, unit in leaving} & {id(unit) for _p, _i, unit in arriving}:
             return None
-        # Flat's rows follow list order, and a splice cannot reorder the units that stay.
-        staying_now = [id(u) for u in now.units if id(u) in then_ids]
-        if staying_now != [id(u) for u in then.units if id(u) in now_states]:
+        cap = render_cache_splice.UNIT_SPLICE_MAX_UNITS
+        if self._render_style == "flat" and len(leaving) + len(changed) + len(arriving) > cap:
             return None
-        removals = []
-        for index, unit in leaving:
+        # Footprints only once the cap has passed: a big balanced record reads none.
+        splices = []
+        for player_id, index, unit in leaving:
             own, tiles = self._unit_footprint(unit)
-            removals.append(UnitSplice(GAIA_PLAYER_ID, index, unit, own, None, tiles, ()))
-        return removals, arriving
+            splices.append(UnitSplice(player_id, index, unit, own, None, tiles, ()))
+        for player_id, index, unit in changed:
+            own, tiles = self._unit_footprint(unit)
+            splices.append(UnitSplice(player_id, index, unit, own, own, tiles, tiles))
+        return splices, arriving
 
     def _refresh_after_history_move(
         self, kinds, dirty, splices=None, batch: bool = False, elev_changed: set | None = None
@@ -537,18 +629,12 @@ class _ViewerHistoryMixin:
         if "unit" in kinds and not sources_first:
             # A full branch rebuilt the cache (or Sloped's unit layers) from the restored units: no splicing.
             if splices is not None and not full:
-                # _after_unit_mutation() deliberately leaves the pick index
-                # alone whenever `changed` is given (its own docstring),
-                # trusting the call site to have handled it already -- here
-                # that's this method, standing in for whichever tool call
-                # site originally built the record. A full rebuild rather
-                # than a move/add-shaped patch: this path is undo/redo, not
-                # the interactive drag D6 exists to make cheap, and it is
-                # the exact rebuild the pre-D6 wholesale branch always paid
-                # for anyway.
+                # _after_unit_mutation() leaves the pick index alone whenever
+                # `changed` is given, trusting the call site: here this method,
+                # which patches it from the splices (TASK-764) or rebuilds.
                 if self.mode == "units":
                     with perf_trace.phase("unit_index"):
-                        self._rebuild_unit_index()
+                        self._patch_unit_index_for_splices(splices)
                 # _apply_dirty() above re-read the mirrors over `dirty`; an open Erase stroke's writes are not in them.
                 self._after_unit_mutation(
                     splices, batch=batch, terrain_bbox=deferred[0] if deferred else None,

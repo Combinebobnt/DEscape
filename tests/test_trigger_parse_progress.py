@@ -29,7 +29,7 @@ class _Runner:
     def __init__(self, report):
         self.report = report
 
-    def run(self, loaded, attempt):
+    def run(self, loaded, attempt, *, freeze=True):
         return attempt(self.report)
 
 

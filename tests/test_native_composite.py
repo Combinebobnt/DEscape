@@ -1268,20 +1268,28 @@ def _warm_mips(style: str, cache) -> list[int]:
     return [m for m in cache.mip_levels() if m in ((0, -1, -2, FINE) if style == "stepped" else (0, FINE))]
 
 
-def _drain_pack_warm(cache, mip: int) -> None:
-    job = cache.pack_warm_job(mip)
+def _drain_pack_warm(cache, mip: int, slice_tiles=None) -> None:
+    job = cache.pack_warm_job(mip, slice_tiles=slice_tiles)
     assert job is not None, f"mip {mip}: nothing to pre-derive -- vacuous"
     for _ in job.gen:
         pass
 
 
+def _switching_slices():
+    """LevelWarmer._pack_slice's stand-in as input comes and goes: 3, 1, 1, 3, 1, 1, ..."""
+    calls = iter(range(10**9))
+    return lambda: 3 if next(calls) % 3 == 0 else 1
+
+
+@pytest.mark.parametrize("slices", ["idle", "switching"])
 @pytest.mark.parametrize("style", ["stepped", "sloped"])
 def test_a_pack_warm_composites_byte_identical(
-    native_kernel, sprite_install, fake_farm, synthetic_textures, monkeypatch, style,  # noqa: F811
+    native_kernel, sprite_install, fake_farm, synthetic_textures, monkeypatch, style, slices,  # noqa: F811
 ):
     """A completed pack warm, then the whole canvas (+1: its _fine_rect())
     natively, equals a fresh numpy render and a lazy native one, using the
-    pack the warm derived into. Small slices so slice boundaries land mid-map."""
+    pack the warm derived into. Small slices so slice boundaries land mid-map;
+    `switching` changes size between slices, as input-sized ones do (TASK-031.98)."""
 
     set_render_cache_global(monkeypatch, "PACK_WARM_TILES", 3)
     scenario = _sloped_scenario()
@@ -1291,7 +1299,7 @@ def test_a_pack_warm_composites_byte_identical(
         for m in _warm_mips(style, cache):
             cache._level(m)
             assert cache.pack_warm_job(m, after_level_warm=False) is not None
-            _drain_pack_warm(cache, m)
+            _drain_pack_warm(cache, m, _switching_slices() if slices == "switching" else None)
             pack = cache._unit_pack_of(m, create=False)
             assert pack is not None and pack.ready[pack.has].all(), f"mip {m}: tiles left pending"
             rect = _compare_rect(cache, m)

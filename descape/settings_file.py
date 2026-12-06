@@ -27,7 +27,16 @@ from pathlib import Path
 
 import yaml
 
-from descape import __version__, asset_source, settings, theme_file, themes, tool_options, view_layers, yaml_file_io
+from descape import (
+    __version__,
+    asset_source,
+    settings,
+    theme_file,
+    themes,
+    tool_options,
+    view_layers,
+    yaml_file_io,
+)
 from descape.yaml_file_io import short as _short
 
 FORMAT_ID = "descape-settings"
@@ -158,6 +167,7 @@ LOCAL_KEYS: dict[str, str] = {
     "aoe2de_profile": "the game profile path",
     "aoc_install": "the Age of Kings / The Conquerors install path",
     "hd_install": "the Age of Empires II: HD Edition install path",
+    "aoe1_install": "the Age of Empires install path",
     "autosave_dir": "a folder path",
     "recent_files": "this machine's recently opened files",
     "new_map": "the New Map dialog's last choices",
@@ -449,6 +459,10 @@ def describe_changes(plan: ImportPlan) -> list[str]:
         where = group if label == group else f"{group}: {label}"
         if key in entry_ids:
             defaults, one, many = entry_ids[key]
+            if key == "keybinds":  # a per-macro, script or addon key is open-ended, unbound by default
+                stored = (*_entries(current, key), *_entries(target, key))
+                dynamic_ids = {i: "" for i in stored if isinstance(i, str) and settings.is_dynamic_row(i)}
+                defaults = {**dynamic_ids, **defaults}
             old, new = {**defaults, **_entries(current, key)}, {**defaults, **_entries(target, key)}
             ids = defaults if defaults else {k for k in (*old, *new) if isinstance(k, str)}
             count = sum(not _same(old.get(i, _MISSING), new.get(i, _MISSING)) for i in ids)

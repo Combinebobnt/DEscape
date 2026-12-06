@@ -68,6 +68,7 @@ GROUPS: tuple[tuple[str, str], ...] = (
     ("rect", "Draw Rectangle"),
     ("paste", "Paste Region"),
     ("clone", "Clone Stamp"),
+    ("text", "Text"),
     ("placement", "Placement"),
     ("eyedropper", "Eyedropper"),
     ("cliff", "Cliff"),
@@ -122,6 +123,10 @@ OPTIONS: tuple[ToolOption, ...] = (
     ToolOption("paste_units", "Paste units", "paste", BOOL, True),
     ToolOption("clone_terrain", "Clone terrain", "clone", BOOL, True),
     ToolOption("clone_elevation", "Clone elevation", "clone", BOOL, True),
+    ToolOption("text_scale", "Scale", "text", INT, 1, minimum=1, maximum=8),
+    # terrain_text.DIRECTIONS, as literals: this module is a leaf (a test pins them equal).
+    ToolOption("text_direction", "Direction", "text", CHOICE, "view", choices=("view", "grid")),
+    ToolOption("text_bold", "Bold", "text", BOOL, False),
     ToolOption("free_placement", "Free placement", "placement", BOOL, False),
     ToolOption("off_grid", "Off-grid", "placement", BOOL, False),
     ToolOption("place_random", "Random facing/variant (Place Unit)", "placement", BOOL, False),

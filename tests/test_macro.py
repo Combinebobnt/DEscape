@@ -182,12 +182,12 @@ def test_shifted_moves_positions_and_nothing_else():
 
 
 def test_offset_for_by_anchor():
-    cursor = _macro(("shape", SHAPE))
-    assert offset_for(cursor, (100, 50)) == (62, 12)
-    assert offset_for(cursor, None) is None
-    assert offset_for(_macro(("shape", SHAPE), anchor="recorded"), (100, 50)) == (0, 0)
-    assert offset_for(_macro(("select_all", {})), None) == (0, 0)
-    assert anchor_text(cursor) != anchor_text(_macro(("shape", SHAPE), anchor="recorded")) != anchor_text(_macro(("select_all", {})))
+    box = extent(_macro(("shape", SHAPE)))
+    assert offset_for(box, "cursor", (100, 50)) == (62, 12)
+    assert offset_for(box, "cursor", None) is None
+    assert offset_for(box, "recorded", (100, 50)) == (0, 0)
+    assert offset_for(extent(_macro(("select_all", {}))), "cursor", None) == (0, 0)
+    assert anchor_text(box, "cursor") != anchor_text(box, "recorded") != anchor_text(None, "cursor")
 
 
 def test_overhang_names_each_edge_crossed():

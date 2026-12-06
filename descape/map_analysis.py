@@ -125,6 +125,7 @@ from descape.map_analysis_triggers import (
     check_trigger_players,
 )
 from descape.map_analysis_types import (  # noqa: F401 -- re-exported: map_analysis.Finding and the rest stay public here
+    _TRIGGERS_NOT_STORED,
     _TRIGGERS_UNAVAILABLE,
     MAX_FINDINGS_PER_CHECK,
     AnalysisReport,
@@ -136,10 +137,11 @@ from descape.map_analysis_types import (  # noqa: F401 -- re-exported: map_analy
     _owner,
     _read,
     _trigger_label,
+    triggers_unavailable,
 )
 from descape.messages_fields import STRING_ID_UNSET
 from descape.player_fields import defined_player_ids
-from descape.render_units import unit_tile_bounds
+from descape.render_units import unit_footprint_centre, unit_tile_bounds
 from descape.scenario_io import LoadedScenario, parse_triggers
 from descape.terrain_palette import BUILDING_TILE_SPANS
 from descape.unit_kind import gaia_only_consts, invisible_consts, mobile_unit_consts
@@ -195,9 +197,22 @@ def _wrong_parity_hint(wrong: list[tuple[str, int]]) -> str:
     return f"({axis0} should end in {_parity(span0)}, {axis1} in {_parity(span1)})"
 
 
+def _drawn_at_clause(unit, span: tuple[int, int]) -> str:
+    """Where AoE2:DE's editor draws an off-grid building, on its span>1 axes
+    only: measured there for 2x2, 3x3 and 4x4 (GH #163), never on a 1-wide axis.
+    Only when such an axis is itself off the half grid, so the clause names the problem."""
+    if not any(s > 1 and not _on_half_grid(v) for v, s in ((unit.x, span[0]), (unit.y, span[1]))):
+        return "; no game-made building sits there"
+    cx, cy = unit_footprint_centre(unit)
+    if span[0] > 1 and span[1] > 1:
+        return f"; AoE2:DE keeps the value but draws it at ({cx:g}, {cy:g})"
+    axis, value = ("x", cx) if span[0] > 1 else ("y", cy)
+    return f"; AoE2:DE keeps the value but draws its {axis} at {value:g}"
+
+
 def check_off_grid_buildings(loaded: LoadedScenario) -> CheckResult:
-    """WARNING off the half-tile grid (no shipping file has one; only a free
-    placement write makes it), INFO for the wrong parity, which the game
+    """WARNING off the half-tile grid (no shipping file has one; only a typed
+    or scripted value makes it), INFO for the wrong parity, which the game
     itself writes in 11 of 21 shipping files."""
     label = "Off-grid buildings"
     mm = loaded.map_manager
@@ -212,7 +227,7 @@ def check_off_grid_buildings(loaded: LoadedScenario) -> CheckResult:
         x, y = unit.x, unit.y
         where = f"{_owner(player_id)} building {unit.unit_const} (id {unit.reference_id}) at ({x:g}, {y:g})"
         if not (_on_half_grid(x) and _on_half_grid(y)):
-            message = f"{where} is off the half-tile grid; no game-made building sits there"
+            message = f"{where} is off the half-tile grid{_drawn_at_clause(unit, span)}"
             severity: Severity = "warning"
         else:
             wrong = [(axis, s) for axis, v, s in (("x", x, span[0]), ("y", y, span[1])) if not _on_span_grid(v, s)]
@@ -397,7 +412,7 @@ def check_trigger_display_order(loaded: LoadedScenario) -> CheckResult:
     label = "Trigger display order"
     manager = parse_triggers(loaded)
     if manager is None:
-        return CheckResult(label, unavailable=_TRIGGERS_UNAVAILABLE)
+        return CheckResult(label, unavailable=triggers_unavailable(loaded))
     order = list(manager.trigger_display_order)
     if sorted(order) == list(range(len(manager.triggers))):
         return CheckResult(label)
@@ -417,7 +432,7 @@ def check_trigger_references(loaded: LoadedScenario) -> CheckResult:
     label = "Dangling trigger references"
     manager = parse_triggers(loaded)
     if manager is None:
-        return CheckResult(label, unavailable=_TRIGGERS_UNAVAILABLE)
+        return CheckResult(label, unavailable=triggers_unavailable(loaded))
     ids = {t.trigger_id for t in manager.triggers}
     findings = []
     for trigger_index, trigger in enumerate(manager.triggers):
@@ -441,7 +456,7 @@ def check_unit_references(loaded: LoadedScenario) -> CheckResult:
     label = "Dangling unit references"
     manager = parse_triggers(loaded)
     if manager is None:
-        return CheckResult(label, unavailable=_TRIGGERS_UNAVAILABLE)
+        return CheckResult(label, unavailable=triggers_unavailable(loaded))
     if not library_compat.vocabulary_is_available(loaded.vocabulary_version):
         return CheckResult(label, unavailable="no trigger vocabulary for this scenario version")
     vocabulary = library_compat.load_vocabulary(loaded.vocabulary_version)
@@ -831,7 +846,7 @@ def check_location_buttons(loaded: LoadedScenario) -> CheckResult:
     label = "Train and research buttons"
     manager = parse_triggers(loaded)
     if manager is None:
-        return CheckResult(label, unavailable=_TRIGGERS_UNAVAILABLE)
+        return CheckResult(label, unavailable=triggers_unavailable(loaded))
     edits = train_locations.location_edits(manager)
     list_index = {trigger.trigger_id: i for i, trigger in enumerate(manager.triggers)}
     # A building placed on the map or made by a trigger exists whatever the civ (Kreposts given to Magyars).

@@ -8,7 +8,8 @@ viewer (the View > Layers "Mod Art" row, the Mod art list in Settings > Mods,
 the status line):
 
 - **Off by module default.** The viewer turns it on from the persisted layer,
-  so tests and tools/ never pick up the developer's mods by accident.
+  so tests and tools/ never pick up the developer's mods by accident. On, it
+  draws only over a game on the AoE2:DE install (live()).
 - **Active mods**: the profile id whose mods/mod-status.json is newest
   (content_roots.active_profile_id(); every profile when none has one), its
   mods in ascending Priority (1, the in-game list's top, wins), disabled ones
@@ -43,7 +44,7 @@ from pathlib import Path
 
 import numpy as np
 
-from descape import debug_log
+from descape import debug_log, game_dataset, games
 
 SPRITE_SUFFIXES = (".sld", ".smx")  # preference order inside one mod
 GRAPHICS_PARTS = ("drs", "graphics")
@@ -101,6 +102,18 @@ def generation() -> int:
 
 def enabled() -> bool:
     return _enabled
+
+
+def for_active_game() -> bool:
+    """Whether the active game is one these mods are for: the profile's mods
+    are AoE2:DE's, so none draws over a game on another install (the 1999
+    game, HD Edition), whatever stem it ships."""
+    return game_dataset.game().install == games.AOE2DE_INSTALL
+
+
+def live() -> bool:
+    """On, and for_active_game(): what every lookup here asks before it resolves a file."""
+    return _enabled and for_active_game()
 
 
 def _bump() -> None:
@@ -308,7 +321,7 @@ def drawn_roots() -> list[Path]:
     """Every drawn mod's folder in resolution order, [] while off: where a data
     mod's portraits are looked up after its own folder (GH #363). Counts mods
     shipping no sprite or texture too, which mods_with_art() leaves out."""
-    if not _enabled:
+    if not live():
         return []
     index = _get_index()
     return [root.path for root in index.roots if _drawn(root.status_path, index)]
@@ -317,7 +330,7 @@ def drawn_roots() -> list[Path]:
 def resolve_sprite(file_name: str) -> tuple[Path, str] | None:
     """(path, "sld" | "smx") of the highest-priority drawn mod's file for
     this stem, or None: off, or no drawn mod ships it (the install draws)."""
-    if not _enabled:
+    if not live():
         return None
     index = _get_index()
     for status_path, path, fmt in index.sprites.get(file_name.casefold(), ()):
@@ -328,7 +341,7 @@ def resolve_sprite(file_name: str) -> tuple[Path, str] | None:
 
 def resolve_terrain_texture(file_name: str) -> Path | None:
     """The highest-priority drawn mod's terrain/textures/2x/<file_name>, or None."""
-    if not _enabled:
+    if not live():
         return None
     index = _get_index()
     for status_path, path in index.textures.get(file_name.casefold(), ()):

@@ -43,6 +43,13 @@ aoe2de_install: /path/to/steamapps/common/AoE2DE
 # the HD_INSTALL_PATH env var (checked first). No default.
 # hd_install: /path/to/steamapps/common/Age2HD
 
+# Path to your Age of Empires install with Rise of Rome, the folder holding
+# language.dll, data/ and data2/. Optional: with it, Settings > Advanced >
+# Game data can show Age of Empires .scn/.scx files with that game's own
+# data, view-only. Also settable from Settings > Advanced, or via the
+# AOE1_INSTALL_PATH env var (checked first). No default.
+# aoe1_install: /path/to/Age of Empires
+
 # Language folder under the install's resources/ (e.g. de, fr, es) that
 # trigger reference pickers resolve real object/tech display names from --
 # see object_catalog.py's resolve_name(). Only takes effect with
@@ -111,13 +118,16 @@ trigger_rename_double_click: true
 #   ctrl: zoom
 
 # App-chrome theme preset, Settings > Appearance. One of:
-# light, dark, dim, high_contrast_dark, high_contrast_light, solarized_light,
-# solarized_dark, editor_parchment_red, editor_parchment_blue,
-# editor_parchment_green, editor_parchment_purple, editor_dark_wood_red,
-# editor_dark_wood_blue, editor_dark_wood_green, editor_dark_wood_purple.
+# system, light, dark, dim, high_contrast_dark, high_contrast_light,
+# solarized_light, solarized_dark, editor_parchment_red,
+# editor_parchment_blue, editor_parchment_green, editor_parchment_purple,
+# editor_dark_wood_red, editor_dark_wood_blue, editor_dark_wood_green,
+# editor_dark_wood_purple.
+# `system` follows the OS light/dark setting: editor_parchment_red when
+# light, editor_dark_wood_red when dark; it takes no theme_colors.
 # An unknown id falls back to the default. A config with no `theme` but the
-# retired `dark_mode: true` reads as dark. Default: editor_parchment_red.
-theme: editor_parchment_red
+# retired `dark_mode: true` reads as dark. Default: system.
+theme: system
 
 # Per-role chrome colour overrides on top of the preset, "#rrggbb", Settings >
 # Appearance > Chrome colours. Roles:
@@ -154,7 +164,7 @@ view_layers:
   fish_outlines: false
   translucent_walls: false
   mod_art: true
-  colour_mood: false
+  colour_mood: true
 
 # What each control on the Tool Options row starts at, set from Settings >
 # Tools. Holds only the values that differ from the default: a later version
@@ -180,6 +190,9 @@ view_layers:
 #   paste_units (default true): true or false
 #   clone_terrain (default true): true or false
 #   clone_elevation (default true): true or false
+#   text_scale (default 1): 1-8
+#   text_direction (default view): view, grid
+#   text_bold (default false): true or false
 #   free_placement (default false): true or false
 #   off_grid (default false): true or false
 #   place_random (default false): true or false
@@ -272,7 +285,7 @@ favorite_star_style: gold
 terrain_picker_mode: list
 
 # Which game's data draws every opened scenario, Settings > Advanced (GH #67):
-# auto or aoe2 or ror or aoc or hd. auto follows the file's own game; a game id shows every
+# auto or aoe2 or ror or aoe1 or aoc or hd. auto follows the file's own game; a game id shows every
 # file in that game's data, read-only when it is another game's file.
 # Anything else falls back to the default on read. Default: auto.
 game_data: auto
@@ -545,6 +558,7 @@ keybinds:
   file_save_as: Ctrl+Shift+S
   file_convert: ''
   file_convert_legacy: ''
+  file_import_triggers: ''
   file_recover_autosave: ''
   file_exit: Ctrl+Q
   edit_undo: Ctrl+Z
@@ -638,6 +652,14 @@ keybinds:
   analysis_run: ''
   macro_record: ''
   macro_run: ''
+  macro_orient_id: ''
+  macro_orient_r: ''
+  macro_orient_r2: ''
+  macro_orient_r3: ''
+  macro_orient_mx: ''
+  macro_orient_my: ''
+  macro_orient_d: ''
+  macro_orient_a: ''
   macro_manage: ''
   script_open_folder: ''
   addon_open_folder: ''
@@ -718,6 +740,7 @@ keybinds:
   tool_draw_rect: ''
   tool_replace_brush: ''
   tool_clone: ''
+  tool_text: ''
   tool_cliff: ''
   tool_select: S
   tool_move: V

@@ -16,6 +16,7 @@ edit may change no pixel at all."""
 
 from __future__ import annotations
 
+import contextlib
 import dataclasses
 import math
 from pathlib import Path
@@ -513,10 +514,228 @@ def test_inject_validating_k_against_its_k_minus_1_entries_is_caught(env, monkey
 def test_inject_validating_by_stamp_alone_is_caught(env, monkeypatch):
     def stamp_alone(self, entry, key):
         stamps = self._chunk_stamp
-        return entry.dims == self.canvas_dims(key[0]) and all(stamps.get(p) == s for p, s in entry.parents)
+        return entry.dims == self.canvas_dims(key[0]) and all(stamps.get(p) == s for p, s in entry.parents.items())
 
     monkeypatch.setattr(_ChunkCacheBase, "_reduced_valid", stamp_alone)
     assert _evicted_then_edited_stale("stepped") == [3, 2, 1]
+
+
+# --- per-parent block rebuilds (TASK-031.74) ----------------------------------------
+# A stroke step re-stamps one parent; only that parent's block of each reduced entry over
+# it is re-reduced, from level pixels. Flat places a tile exactly: tile_px 16 at the
+# coarsest level, so tile 32 starts parent column 1 and tile (12, 12) sits inside parent (0, 0).
+# Not (5, 5): painting NEW_TERRAIN_ID there changes no pixel at the coarsest level.
+
+
+def _paint_tiles(style, scenario, cache, tiles, terrain_id=NEW_TERRAIN_ID) -> None:
+    mm = scenario.map_manager
+    for x, y in tiles:
+        mm.terrain[y * mm.map_width + x].terrain_id = terrain_id
+    bbox, changed = _dirty(style, scenario, cache, tiles)
+    cache.patch(bbox, elevation_changed=changed)
+
+
+def _square(x: int, y: int, size: int) -> list[tuple[int, int]]:
+    return [(x + dx, y + dy) for dy in range(size) for dx in range(size)]
+
+
+def _stroke_stale(style: str) -> list[str]:
+    """Entries at every k, then a stroke of small patches, read after each and
+    after a run of unread ones: the (step, k) reads that differ from the oracle."""
+    scenario = _scenario()
+    cache = _make(style, scenario)
+    for k in KS:
+        _reduced(cache, k)
+    steps = [[_square(12, 12, 1)], [_square(44, 20, 3)], [_square(80, 40, 9)],
+             [_square(20, 90, 1), _square(60, 100, 3), _square(100, 80, 9)]]
+    prev = {k: _oracle(_fresh_like(style, scenario, cache), k) for k in KS}
+    stale = []
+    for i, step in enumerate(steps):
+        for tiles in step:
+            _paint_tiles(style, scenario, cache, tiles)
+        fresh = _fresh_like(style, scenario, cache)
+        for k in KS:
+            want = _oracle(fresh, k)
+            assert _differs(want, prev[k]), f"{style} step {i} k={k}: the edit changed nothing the oracle sees"
+            prev[k] = want
+            if _differs(_reduced(cache, k), want):
+                stale.append(f"step {i} k={k}")
+    return stale
+
+
+@pytest.mark.parametrize("style", STYLES)
+@pytest.mark.quick_keep(style="stepped")
+def test_a_stroke_keeps_every_reduced_read_on_the_oracle(env, style):
+    assert _stroke_stale(style) == []
+
+
+@contextlib.contextmanager
+def _spy_rects(cache):
+    """render_rect() calls on `cache` inside the block. Not monkeypatch: its undo() would revert the injects."""
+    rects: list = []
+    real = cache.render_rect
+
+    def spy(x0, y0, x1, y1, mip=0):
+        rects.append((mip, x0, y0, x1, y1))
+        return real(x0, y0, x1, y1, mip=mip)
+
+    cache.render_rect = spy
+    try:
+        yield rects
+    finally:
+        del cache.render_rect
+
+
+def _parent_rect(cache, pcx: int, pcy: int):
+    mip = _coarsest(cache)
+    return (mip, *cache._chunk_rect(mip, pcx, pcy))
+
+
+def _fast_path_calls() -> dict:
+    """Per k: render_rect() calls on the read after a one-tile patch inside
+    parent (0, 0), then on a second read with no edit between."""
+    scenario = _scenario()
+    cache = _make("flat", scenario)
+    for k in KS:
+        _reduced(cache, k)
+    calls = {}
+    for i, k in enumerate(KS):
+        before = _oracle(_fresh_like("flat", scenario, cache), k)
+        _paint_tiles("flat", scenario, cache, [(12 + 2 * i, 12)])
+        with _spy_rects(cache) as rects:
+            first = _reduced(cache, k)
+            once = list(rects)
+            _reduced(cache, k)
+        calls[k] = (once, rects[len(once) :])
+        want = _oracle(_fresh_like("flat", scenario, cache), k)
+        assert _differs(want, before), f"k={k}: the edit changed nothing the oracle sees"
+        _assert_same(first, want, f"fast path k={k}")
+    return calls
+
+
+def test_a_one_tile_patch_rebuilds_one_parent_block(env):
+    """Without this the stroke cases pass on a whole rebuild per read."""
+    scenario_cache = _make("flat", _scenario())
+    want = [_parent_rect(scenario_cache, 0, 0)]
+    for k, (first, second) in _fast_path_calls().items():
+        assert first == want, f"k={k}: {first}"
+        assert second == [], f"k={k}: a second read with no edit rendered {second}"
+
+
+def test_a_patch_across_a_parent_seam_rebuilds_both_blocks(env):
+    scenario = _scenario()
+    cache = _make("flat", scenario)
+    _reduced(cache, 1)
+    _paint_tiles("flat", scenario, cache, _square(28, 10, 9))
+    with _spy_rects(cache) as rects:
+        got = _reduced(cache, 1)
+    assert sorted(rects) == sorted([_parent_rect(cache, 0, 0), _parent_rect(cache, 1, 0)]), rects
+    _assert_same(got, _oracle(_fresh_like("flat", scenario, cache), 1), "seam k=1")
+
+
+def _evicted_parent_case() -> tuple[bool, list]:
+    """A k = 2 entry, parent (0, 0) evicted, an edit under it (patch() skips
+    it), read: (served the oracle, render_rect() calls)."""
+    scenario = _scenario()
+    cache = _make("flat", scenario)
+    _reduced(cache, 2)
+    key = (_coarsest(cache), 0, 0)
+    cache._cache_bytes -= cache._cache.pop(key).nbytes
+    before = _oracle(_fresh_like("flat", scenario, cache), 2)
+    _paint_tiles("flat", scenario, cache, [(12, 12)])
+    want = _oracle(_fresh_like("flat", scenario, cache), 2)
+    assert _differs(want, before), "the edit changed nothing the oracle sees"
+    with _spy_rects(cache) as rects:
+        got = _reduced(cache, 2)
+    return not _differs(got, want), rects
+
+
+def test_an_evicted_parent_rebuilds_only_its_block(env):
+    same, calls = _evicted_parent_case()
+    assert same
+    assert calls == [_parent_rect(_make("flat", _scenario()), 0, 0)], calls
+
+
+class _OddEdgeFlat(FlatChunkCache):
+    """The coarsest level trimmed to an odd canvas on both axes (the fixtures are all even)."""
+
+    TRIM = 3
+
+    def canvas_dims(self, mip: int = 0) -> tuple[int, int]:
+        w, h = super().canvas_dims(mip)
+        return (w - self.TRIM, h - self.TRIM) if mip == self.mip_levels()[0] else (w, h)
+
+
+@pytest.mark.parametrize("k", KS)
+def test_a_patch_on_the_canvas_edge_rebuilds_its_clipped_block(env, k):
+    scenario = _scenario()
+    tile_px = render_paint.tile_pixels_for_map(scenario.map_manager.map_width, scenario.map_manager.map_height)
+
+    def make():
+        cache = _OddEdgeFlat(scenario, tile_px, sprites=False)
+        cache.set_grid(grid_bake(True, 60, 2))
+        return cache
+
+    cache = make()
+    mip = _coarsest(cache)
+    w, h = cache.canvas_dims(mip)
+    rw, rh = cache.reduced_dims(mip, 1)
+    assert w % 2 and h % 2 and rw % 2 and rh % 2, (w, h, rw, rh)
+    _reduced(cache, k)
+    _paint_tiles("flat", scenario, cache, [(115, 115)])
+    last = ((w - 1) // cache.chunk_px, (h - 1) // cache.chunk_px)
+    with _spy_rects(cache) as rects:
+        got = _reduced(cache, k)
+    assert rects == [_parent_rect(cache, *last)], rects
+    _assert_same(got, _oracle(make(), k), f"odd edge k={k}")
+
+
+def test_inject_a_block_from_the_k_minus_1_entry_is_caught(env, monkeypatch):
+    """The k-1 entry is read straight from the store, as a bad rebuild would: it is stale."""
+
+    def from_sub_entry(self, entry, key, parent):
+        mip, k, cx, cy = key
+        if k == 1:
+            real(self, entry, key, parent)
+            return
+        _m, pcx, pcy = parent
+        px0, py0, px1, py1 = self._chunk_rect(mip, pcx, pcy)
+        sub_span = self.chunk_px << (k - 1)
+        sub = self._reduced[(mip, k - 1, px0 // sub_span, py0 // sub_span)]
+        sx0, sy0 = (px0 >> (k - 1)) % self.chunk_px, (py0 >> (k - 1)) % self.chunk_px
+        src = render_cache_common.box_reduce2(
+            sub.pixels[sy0 : sy0 + (-(-(py1 - py0) >> (k - 1))), sx0 : sx0 + (-(-(px1 - px0) >> (k - 1)))]
+        )
+        span = self.chunk_px << k
+        bx, by = (px0 - cx * span) >> k, (py0 - cy * span) >> k
+        entry.pixels[by : by + src.shape[0], bx : bx + src.shape[1]] = src
+        entry.parents[parent] = self._chunk_stamp[parent]
+
+    real = _ChunkCacheBase._rebuild_parent_block
+    monkeypatch.setattr(_ChunkCacheBase, "_rebuild_parent_block", from_sub_entry)
+    stale = _stroke_stale("flat")
+    assert stale and all("k=1" not in s for s in stale), stale
+
+
+def test_inject_a_block_rebuild_without_its_stamp_is_caught(env, monkeypatch):
+    def keeps_old_stamp(self, entry, key, parent):
+        old = entry.parents[parent]
+        real(self, entry, key, parent)
+        entry.parents[parent] = old
+
+    real = _ChunkCacheBase._rebuild_parent_block
+    monkeypatch.setattr(_ChunkCacheBase, "_rebuild_parent_block", keeps_old_stamp)
+    calls = _fast_path_calls()
+    assert all(second for _first, second in calls.values()), calls
+
+
+def test_inject_an_evicted_parent_with_its_stamp_as_current_is_caught(env, monkeypatch):
+    def stamp_alone(self, parent, stamp):
+        return self._chunk_stamp.get(parent) == stamp
+
+    monkeypatch.setattr(_ChunkCacheBase, "_parent_current", stamp_alone)
+    same, _calls = _evicted_parent_case()
+    assert not same
 
 
 # --- paint(): k, tiling, the bounding rect, alignment, the look ------------------

@@ -44,6 +44,7 @@ if TYPE_CHECKING:
 # The games' ids, as plain strings for set_active() callers.
 AOE2 = "aoe2"
 ROR = "ror"
+AOE1 = "aoe1"
 AOC = "aoc"
 HD = "hd"
 
@@ -352,7 +353,7 @@ def cross_game_refusal(copied: str, copied_legacy: bool, here: str, here_legacy:
     legacy is compared first, both ways; the games are compared, never branched on."""
     if copied_legacy and not here_legacy:
         return (
-            f"{what} from an older-format (.scn/.scx/.scx2) file, whose terrain and object ids differ "
+            f"{what} from an older-format (.scn/.scx/.scx2/.aoescn) file, whose terrain and object ids differ "
             f"from AoE2:DE's, so it can't be {verb} into this document."
         )
     if here_legacy and not copied_legacy:

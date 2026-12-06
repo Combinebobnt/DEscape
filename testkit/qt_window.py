@@ -159,7 +159,8 @@ def set_panel_width(window, width: int) -> None:
 
 
 def panel_width(window) -> int:
-    """The editor panel's width; docked, the dock has no frame, so it is the page's too."""
+    """The editor panel's width; docked, the dock has no frame, so it is the page's too,
+    unless the panel scrolls (a short column, TASK-750): then the bar takes its width from it."""
     return window.panel_dock.width()
 
 

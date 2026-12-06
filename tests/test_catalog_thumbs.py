@@ -5,6 +5,7 @@ and a result from an older install is never shown."""
 
 from __future__ import annotations
 
+import itertools
 import threading
 import time
 
@@ -308,6 +309,47 @@ def test_a_window_closed_mid_load_drops_the_late_portrait(fake_install) -> None:
     finally:
         relay.decoded.disconnect(slot)
     assert len(delivered) == 1
+
+
+@pytest.mark.parametrize("after_portrait", [False, True], ids=["sprite-at-request", "sprite-after-missing-portrait"])
+def test_a_window_deleted_during_the_sprite_drops_it(fake_install, monkeypatch, after_portrait) -> None:
+    """TASK-754: the cyclic GC can run inside sprite_thumb() and free a closed window, its
+    child loader with it, after _deliver's check. Passes when nothing raises and the rest is dropped."""
+    from PyQt5 import sip
+    from PyQt5.QtCore import Qt
+    from PyQt5.QtWidgets import QWidget
+
+    conftest.ensure_qapp()
+    executor = _ManualExecutor()
+    window = QWidget()
+    loader = catalog_thumbs.ThumbLoader(window, executor=executor)
+    sprite_thumb, calls = catalog_thumbs.sprite_thumb, []
+
+    def deleting_sprite(*args):
+        calls.append(args[0])
+        if not sip.isdeleted(window):
+            sip.delete(window)
+        return sprite_thumb(*args)
+
+    monkeypatch.setattr(catalog_thumbs, "sprite_thumb", deleting_sprite)
+    # Both take the sprite path, so a loader that kept its list would call sprite_thumb() again.
+    no_icon, other = itertools.islice((e.id for e in object_catalog.objects() if object_catalog.icon_for(e.id) is None), 2)
+    if not after_portrait:
+        loader.request([no_icon, other], 32)
+    else:
+        loader.request([_MILITIA, other], 32)
+        assert executor.icons() == [8], "fixture assumption: the missing portrait is in flight"
+        delivered = []
+        relay, slot = catalog_thumbs._gui_relay(), delivered.append
+        relay.decoded.connect(slot, Qt.QueuedConnection)
+        try:
+            executor.run(0)
+            _pump(lambda: delivered)
+        finally:
+            relay.decoded.disconnect(slot)
+    assert sip.isdeleted(loader), "fixture assumption: the window took its child loader with it"
+    assert calls == [no_icon if not after_portrait else _MILITIA], "the deleted loader dropped the rest of its list"
+    assert loader.idle()
 
 
 def test_a_cancelled_decode_does_not_leave_its_loader_waiting(fake_install) -> None:

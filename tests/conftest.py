@@ -23,7 +23,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from testkit import gc_amortize, qt_capture, qt_window, settings_isolation, window_reaper, xdist_crash
+from testkit import gc_amortize, qt_capture, qt_window, settings_isolation, tile_px, window_reaper, xdist_crash
 
 # Helper modules the split test files import: rewritten like test files, so their asserts report values.
 pytest.register_assert_rewrite("trigger_panel_helpers", "unit_edit_viewer_helpers")
@@ -552,11 +552,12 @@ def pytest_configure(config) -> None:
         raise pytest.UsageError("this CI runner cannot create symlinks; requires_symlinks would skip hard-rule tests")
 
 
-def pytest_report_header(config) -> str | None:
-    """Records the resolved test font metrics in every run's header, so a CI
-    log shows them."""
+def pytest_report_header(config) -> list[str]:
+    """Record the tile-size mode and resolved test font metrics in the run header."""
+    mode = "default for all tests" if config.getoption(tile_px.DEFAULT_TILE_OPTION) else "32 px for opted-in quick tests only"
+    header = [f"base tile pixels: {mode}"]
     if not PYQT5_AVAILABLE:
-        return None
+        return header
     from PyQt5.QtGui import QFontInfo, QFontMetrics
     from PyQt5.QtWidgets import QApplication
 
@@ -564,10 +565,11 @@ def pytest_report_header(config) -> str | None:
     info = QFontInfo(app.font())
     dpi = app.primaryScreen().logicalDotsPerInch()
     advance = QFontMetrics(app.font()).horizontalAdvance(_FONT_REFERENCE_TEXT)
-    return (
+    header.append(
         f"test font: {info.family()} {info.pointSize()}pt, logical DPI {dpi:g}, "
         f"{_FONT_REFERENCE_TEXT!r} = {advance} px"
     )
+    return header
 
 
 def pytest_addoption(parser):
@@ -603,6 +605,18 @@ def pytest_addoption(parser):
         "dir instead of the CORPUS_SUBSET_NAMES subset (the default, for "
         "scoped runs with -k). run_full_tests passes it.",
     )
+    parser.addoption(
+        tile_px.DEFAULT_TILE_OPTION,
+        action="store_true",
+        help="Use default base tile pixels even for opted-in quick render oracles. run_full_tests passes it.",
+    )
+
+
+@pytest.fixture(autouse=True)
+def _quick_render_tile_px(request, monkeypatch):
+    markers = {mark.name for mark in request.node.iter_markers()}
+    if tile_px.use_half_tile_px(markers, default_tile_px=request.config.getoption(tile_px.DEFAULT_TILE_OPTION)):
+        tile_px.set_half_tile_px(monkeypatch)
 
 
 # A small cross-section of real map-size bands from examples/ (120/144/
@@ -869,6 +883,19 @@ def _no_stubbed_cliff_families_left():
 
 
 @pytest.fixture(autouse=True)
+def _no_mask_queue_left():
+    """TASK-031.94: an installed layer mask queue turns every later live paint in the worker
+    asynchronous (fallback pixels for a cold mask). Fails the test that left one, after removing it."""
+    yield
+    module = sys.modules.get("descape.mask_queue")
+    if module is None or module.installed() is None:
+        return
+    module.installed().shutdown()
+    module.install(None)
+    pytest.fail("a layer mask queue was left installed: mask_queue.install(None) when done")
+
+
+@pytest.fixture(autouse=True)
 def _no_first_parse_runner_left():
     """TASK-357: the last ViewerWindow built owns scenario_io's first-parse runner until it
     closes, so a window a test never closed would run a later test's Qt-free parse (dialog, freeze)."""
@@ -999,15 +1026,17 @@ def _isolated_settings(tmp_path, monkeypatch):
     monkeypatch.setenv("USERPROFILE", str(tmp_path / "userprofile"))
     # TASK-261: macros land beside the redirected config.yaml, never in a developer's DESCAPE_MACRO_PATH.
     monkeypatch.delenv("DESCAPE_MACRO_PATH", raising=False)
+    # TASK-260.04: a window reads the scripts folder for its Keybinds rows, never a developer's own.
+    monkeypatch.setenv("DESCAPE_SCRIPT_PATH", str(tmp_path / "scripts"))
     # GH #58: a data mod's derived tables never reach the developer's real cache folder.
     from descape import dat_cache
 
     monkeypatch.setattr(dat_cache, "CACHE_ROOT", tmp_path / "dat_tables_cache")
-    # TASK-430, TASK-431: nor the 1999 game's and HD Edition's derived roots, and a developer's
-    # AOC_INSTALL_PATH or HD_INSTALL_PATH configures nothing here (tools/regen_game_data.py reads the second too).
-    from descape import hd_content, legacy_content
+    # TASK-430, TASK-431, TASK-515: nor the 1999 game's, HD Edition's and Age of Empires' derived roots, and a
+    # developer's AOC_INSTALL_PATH, HD_INSTALL_PATH or AOE1_INSTALL_PATH configures nothing here (regen_game_data reads them).
+    from descape import aoe1_content, hd_content, legacy_content
 
-    for recipe, folder in ((legacy_content, "game_roots_cache"), (hd_content, "hd_roots_cache")):
+    for recipe, folder in ((legacy_content, "game_roots_cache"), (hd_content, "hd_roots_cache"), (aoe1_content, "aoe1_roots_cache")):
         monkeypatch.setattr(recipe, "CACHE_ROOT", tmp_path / folder)
         monkeypatch.delenv(recipe.INSTALL_ENV, raising=False)
         recipe.forget_failures()
@@ -1055,6 +1084,31 @@ def opened_urls(monkeypatch):
 
         monkeypatch.setattr(QDesktopServices, "openUrl", staticmethod(record))
     return recorder
+
+
+@pytest.fixture(autouse=True)
+def system_theme_fake(monkeypatch):
+    """No test reads the host's light/dark setting (GH #189): detect() answers
+    .result (light by default), the poll timer never starts, and each test gets
+    a fresh watcher and applier. Tests of detect() itself import it at module
+    level, before this patch, and inject fakes."""
+    fake = SimpleNamespace(result=("light", "test fake"), calls=0)
+    if not PYQT5_AVAILABLE:
+        yield fake
+        return
+    from descape import system_theme, viewer_dialogs
+
+    def detect(*_args, **_kwargs):
+        fake.calls += 1
+        return fake.result
+
+    monkeypatch.setattr(system_theme, "detect", detect)
+    monkeypatch.setattr(system_theme, "POLL_TIMER", False)
+    monkeypatch.setattr(system_theme, "_watcher", None)
+    monkeypatch.setattr(viewer_dialogs, "_applier", None)
+    yield fake
+    for watcher in list(system_theme._watchers.values()):
+        watcher.stop()
 
 
 def run_check(fn, *args) -> None:

@@ -46,7 +46,7 @@ _EXPECTED_VERSIONS = [
 # same reason as the list above.
 _REPO_VERSIONS = ["1.21"]
 # Every pre-DE data version descape/versions/legacy/ supplies a structure for.
-_LEGACY_VERSIONS = ["1.20", "1.21", "1.22", "1.23", "1.24", "1.26"]
+_LEGACY_VERSIONS = ["1.15", "1.20", "1.21", "1.22", "1.23", "1.24", "1.26", "3.13"]
 
 
 def _self_check() -> int:

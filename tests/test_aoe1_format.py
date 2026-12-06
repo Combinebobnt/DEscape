@@ -1,5 +1,5 @@
 """Age of Empires (1997) and Rise of Rome 1.15 scenarios (TASK-515): read,
-shown with Return of Rome data, view-only. No third-party bytes: the file
+the aoe1 game's (Return of Rome data without its install), view-only. No third-party bytes: the file
 below is packed field by field in agescx's documented order with the
 >= 1.18 fields left out, so its body half is a regression pin, not
 independent evidence. Real files are tests/test_aoe1_corpus.py's."""
@@ -21,6 +21,8 @@ _MAP = 4
 _UNITS = ([(109, 1.5, 2.5)], [(4, 3.25, 0.75)])
 # Instructions, hints, victory, loss, history: no scouts field, the last two NUL-terminated.
 _MESSAGES = (b"Hold the ford", b"", b"Won\rwell", b"Lost\x00", b"Long ago\x00")
+# per_player_starting_age, P1..P8 then the unused slots: every stored age 0..4, plus one past the list.
+_AGES = (0, 1, 2, 3, 4, 7, 0, 4) + (0,) * 8
 
 
 def _str16(text: bytes) -> bytes:
@@ -46,7 +48,7 @@ def _body() -> bytes:
     out += [struct.pack("<4i", 0, 200, 200, 150) for _ in range(16)]  # gold, wood, food, stone
     out += [struct.pack("<I10i", _SEPARATOR, 1, 0, 0, 0, 0, 0, 0, 0, 900, 9000)]
     out += [b"\x00" * 16 * 16 * 4, b"\x00" * 11520, struct.pack("<I", _SEPARATOR), b"\x00" * 64]
-    out += [struct.pack("<320I", *[1] * 320), struct.pack("<3I", 0, 0, 0), struct.pack("<16I", *[0] * 16)]
+    out += [struct.pack("<320I", *[1] * 320), struct.pack("<3I", 0, 0, 0), struct.pack("<16I", *_AGES)]
     out += [struct.pack("<Iii", _SEPARATOR, _MAP, _MAP)]
     out += [struct.pack("<BBB", (i % 3) * 2, i % 2, 0) for i in range(_MAP * _MAP)]
     out += [struct.pack("<I", 9), struct.pack("<32f", *[100.0] * 32)]
@@ -99,9 +101,34 @@ def test_a_1_15_file_loads_its_map_and_units(aoe1):
     assert aoe1.terrain_block_offset >= 0 and aoe1.units_block_offset >= 0
 
 
-def test_a_1_15_file_is_return_of_romes_and_view_only(aoe1):
-    assert games.for_scenario(aoe1) is games.ROR
-    assert game_dataset.file_game(aoe1) is games.ROR
+def test_a_1_15_file_is_age_of_empires_shown_with_return_of_rome_data_until_its_install_is_set(aoe1, tmp_path, monkeypatch):
+    """The real registry: the band is the aoe1 game's, and with no install of its own Auto shows its
+    stand-in's data and the status log says so. With the install set the file is its own game's."""
+    from test_aoe1_content import make_aoe1
+
+    from descape import aoe1_content, asset_source, viewer_file, viewer_game_root
+
+    class _Shown(viewer_file._ViewerFileMixin):
+        scenario = aoe1
+
+    assert games.AOE1.formats == {scenario_format.AOE1}, "games.py spells the label out"
+    assert scenario_format.AOE1 not in games.ROR.formats
+    assert games.for_scenario(aoe1) is games.AOE1 and not game_dataset.configured(games.AOE1)
+    assert game_dataset.file_game(aoe1) is games.ROR and _Shown()._shown_game_dataset() == games.ROR.id
+    lines = viewer_game_root.status_lines(_Shown())
+    assert lines and lines[0].startswith(f"Shown with {games.ROR.display_name} data. Set the {games.AOE1.display_name} install")
+    monkeypatch.setenv(aoe1_content.INSTALL_ENV, str(make_aoe1(tmp_path / "Age of Empires")))
+    asset_source.clear_install_caches(None)
+    try:
+        assert game_dataset.configured(games.AOE1)
+        assert game_dataset.file_game(aoe1) is games.AOE1 and _Shown()._shown_game_dataset() == games.AOE1.id
+        assert not any(line.startswith("Shown with") for line in viewer_game_root.status_lines(_Shown()))
+    finally:
+        monkeypatch.delenv(aoe1_content.INSTALL_ENV)
+        asset_source.clear_install_caches(None)
+
+
+def test_a_1_15_file_is_view_only(aoe1):
     assert not scenario_io.unit_field_supported(aoe1, "garrisoned_in_id")
     assert not scenario_io.unit_field_supported(aoe1, "initial_animation_frame")
     assert scenario_io.unit_field_supported(aoe1, "rotation")
@@ -111,6 +138,23 @@ def test_a_1_15_file_is_return_of_romes_and_view_only(aoe1):
     assert (patched.header, patched.body) == (aoe1.header_bytes, aoe1.decompressed_body)
     with pytest.raises(ValueError, match="do not convert"):
         legacy_convert.convert(aoe1)
+
+
+@pytest.mark.parametrize("dataset", [games.ROR.id, games.AOE1.id])
+def test_a_1_15_starting_age_shows_with_the_age_of_empires_label(aoe1, dataset):
+    """AoE1's editor stores Stone .. Post-Iron Age as 0..4 (0 and 4 seen in it, 1..3 inferred), Return of Rome's
+    list as 2..6: shown_value() offsets for display, under either game's data, and the stored value stays."""
+    from descape import player_fields
+
+    spec = next(s for s in player_fields.specs_for(aoe1) if s.field_id == "starting_age")
+    stored = [player_fields.current_value(aoe1, spec, p) for p in range(1, 9)]
+    assert stored == list(_AGES[:8])
+    shown = [player_fields.shown_value(aoe1, spec, p) for p in range(1, 9)]
+    assert shown == [2, 3, 4, 5, 6, 7, 2, 6]
+    with game_dataset.activated(dataset):
+        labels = dict(player_fields.starting_age_choices())
+    assert (labels[shown[0]], labels[shown[4]]) == ("Stone Age", "Post-Iron Age"), "the two observed in AoE1's editor"
+    assert labels[shown[1]] == "Tool Age" and shown[5] not in labels, "an unlisted value stays unknown"
 
 
 def test_the_library_walk_is_refused_by_name():
@@ -176,6 +220,14 @@ def test_the_triggers_panel_says_the_file_has_none(aoe1):
 
     key = TriggerPanel._unsupported_key(aoe1)
     assert key == "legacy_no_triggers" and "Convert" not in TriggerPanel._UNSUPPORTED[key]
+
+
+def test_map_analysis_says_a_1_15_file_stores_no_triggers(aoe1):
+    from descape import map_analysis
+
+    assert scenario_io.parse_triggers(aoe1) is None and aoe1.trigger_read_supported is False
+    assert map_analysis.triggers_unavailable(aoe1) == map_analysis._TRIGGERS_NOT_STORED
+    assert map_analysis.check_trigger_references(aoe1).unavailable == map_analysis._TRIGGERS_NOT_STORED
 
 
 def test_no_write_path_encodes_a_1_15_unit(aoe1, tmp_path):

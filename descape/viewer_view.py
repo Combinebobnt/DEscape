@@ -542,7 +542,7 @@ class _ViewerViewMixin:
     def _mod_art_status(self) -> str:
         """"Mod art: N mods" while any mod's art can draw, else "", so a
         mod-derived render never goes unsaid in the log."""
-        if not mod_graphics.enabled():
+        if not mod_graphics.live():
             return ""
         count = sum(mod.drawn for mod in mod_graphics.mods_with_art())
         return f"Mod art: {count} mod{'s' if count != 1 else ''}" if count else ""

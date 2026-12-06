@@ -258,7 +258,7 @@ def _select(window, *reference_ids):
     """Selects the fixture units with these reference_ids, through the same
     reconciliation point every real selection path uses."""
     index = window.map_view._unit_index
-    entries = [e for e in index.entries if e.unit.reference_id in reference_ids]
+    entries = [e for e in index.live() if e.unit.reference_id in reference_ids]
     assert len(entries) == len(reference_ids), "fixture unit missing from the index"
     window._selection = [(e.player_id, e.unit.reference_id) for e in entries]
     window._refresh_selection_view()

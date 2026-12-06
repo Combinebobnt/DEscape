@@ -152,7 +152,7 @@ def test_preframe_sampling_off_does_no_io_or_dump_work(diagnostic_warmer, monkey
 
     monkeypatch.setattr(perf_trace, "_enabled", False)
     monkeypatch.setattr(thread_stats, "sample", forbidden)
-    monkeypatch.setattr(zp, "_arm_stall_dump", forbidden)
+    monkeypatch.setattr(zp, "arm_stall_dump", forbidden)
     assert warmer.tick()
     warmer._job = None
     warmer._pending = [1]
@@ -206,7 +206,7 @@ def test_ending_reader_latency_keeps_a_tick_in_the_slow_population(monkeypatch):
     monkeypatch.setattr(perf_trace, "_enabled", True)
     records = []
     monkeypatch.setattr(perf_trace, "preframe_tick", lambda *args: records.append(args))
-    monkeypatch.setattr(zp, "_arm_stall_dump", lambda: False)
+    monkeypatch.setattr(zp, "arm_stall_dump", lambda: False)
     warmer = zp.PreframeWarmer()
     monkeypatch.setattr(warmer, "_held_backoff", lambda: False)
     monkeypatch.setattr(warmer, "_overdue_collect", lambda: False)
@@ -328,6 +328,114 @@ def test_stall_dump_refuses_subscribed_paths_as_written_and_resolved(diagnostic_
     monkeypatch.setenv("DESCAPE_STALL_DUMP", str(dest))
     warmer.tick()
     assert zp._stall_dump_file is None and not dest.exists()
+
+
+@pytest.fixture
+def paint_item(monkeypatch):
+    """A MapCanvasItem whose paint runs no render, Perf Trace on, the stall dump unopened."""
+    from types import SimpleNamespace
+
+    from descape import perf_trace
+    from descape import zoom_preframe as zp
+    from descape.viewer_canvas import MapCanvasItem
+    from testkit.qt_window import ensure_qapp
+
+    ensure_qapp()
+    item = MapCanvasItem(SimpleNamespace(canvas_dims=lambda mip=0: (256, 256)))
+    monkeypatch.setattr(item, "_select_mip", lambda painter: 0)
+    monkeypatch.setattr(item, "_level_to_draw", lambda mip, rect, live, scale: mip)
+    monkeypatch.setattr(item, "_draw_level", lambda painter, mip, rect, **kwargs: None)
+    monkeypatch.setattr(perf_trace, "_enabled", True)
+    monkeypatch.setattr(perf_trace, "first_paint_done", lambda: None)
+    monkeypatch.setattr(zp, "_stall_dump_checked", False)
+    monkeypatch.setattr(zp, "_stall_dump_file", None)
+    monkeypatch.delenv("DESCAPE_STALL_DUMP", raising=False)
+    yield item
+    if zp._stall_dump_file is not None:
+        zp._stall_dump_file.close()
+
+
+def _paint(item) -> None:
+    from PyQt5.QtCore import QRectF
+    from PyQt5.QtGui import QImage, QPainter
+    from PyQt5.QtWidgets import QStyleOptionGraphicsItem
+
+    image = QImage(64, 64, QImage.Format_ARGB32_Premultiplied)
+    painter = QPainter(image)
+    option = QStyleOptionGraphicsItem()
+    option.exposedRect = QRectF(0, 0, 64, 64)
+    try:
+        item.paint(painter, option, None)
+    finally:
+        painter.end()
+
+
+@pytest.mark.gui
+@pytest.mark.parametrize("raises", [False, True])
+def test_paint_stall_dump_skips_the_first_paint_and_arms_each_later_one(paint_item, monkeypatch, tmp_path, raises):
+    from descape import zoom_preframe as zp
+
+    dest = tmp_path / "stacks.txt"
+    monkeypatch.setenv("DESCAPE_STALL_DUMP", str(dest))
+    calls = []
+    monkeypatch.setattr(zp.faulthandler, "dump_traceback_later", lambda delay, file: calls.append(delay))
+    monkeypatch.setattr(zp.faulthandler, "cancel_dump_traceback_later", lambda: calls.append("cancel"))
+    _paint(paint_item)
+    assert calls == [] and not dest.exists()
+    if raises:
+        def fail(*args, **kwargs):
+            raise RuntimeError("draw failed")
+
+        monkeypatch.setattr(paint_item, "_draw_level", fail)
+    for _ in range(2):
+        if raises:
+            with pytest.raises(RuntimeError, match="draw failed"):
+                _paint(paint_item)
+        else:
+            _paint(paint_item)
+    assert calls == [0.15, "cancel", 0.15, "cancel"]
+    headers = dest.read_text().splitlines()
+    assert len(headers) == 2 and all(h.startswith("# paint ") and h.endswith(" last mip 0") for h in headers)
+
+
+@pytest.mark.gui
+def test_paint_stall_dump_unset_or_untraced_does_not_arm(paint_item, monkeypatch, tmp_path):
+    from descape import perf_trace
+    from descape import zoom_preframe as zp
+
+    def forbidden(*args, **kwargs):
+        raise AssertionError("paint armed the stall dump")
+
+    monkeypatch.setattr(zp.faulthandler, "dump_traceback_later", forbidden)
+    monkeypatch.setattr(zp.faulthandler, "cancel_dump_traceback_later", forbidden)
+    for _ in range(2):
+        _paint(paint_item)
+    assert zp._stall_dump_file is None
+    monkeypatch.setenv("DESCAPE_STALL_DUMP", str(tmp_path / "stacks.txt"))
+    monkeypatch.setattr(perf_trace, "_enabled", False)
+    _paint(paint_item)
+    assert not (tmp_path / "stacks.txt").exists()
+
+
+@pytest.mark.gui
+def test_a_slow_paint_dumps_a_stack_naming_its_frame_and_a_fast_one_nothing(paint_item, monkeypatch, tmp_path):
+    import time
+
+    dest = tmp_path / "stacks.txt"
+    monkeypatch.setenv("DESCAPE_STALL_DUMP", str(dest))
+    _paint(paint_item)  # the first paint never arms
+    _paint(paint_item)
+    assert "Thread" not in dest.read_text()
+
+    def slow_level_to_draw(mip, rect, live, scale):
+        time.sleep(0.4)
+        return mip
+
+    monkeypatch.setattr(paint_item, "_level_to_draw", slow_level_to_draw)
+    _paint(paint_item)
+    text = dest.read_text()
+    assert text.count("# paint ") == 2
+    assert "Timeout" in text and "slow_level_to_draw" in text
 
 
 @pytest.mark.parametrize("k", [0, 1])

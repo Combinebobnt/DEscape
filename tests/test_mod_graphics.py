@@ -26,6 +26,7 @@ from descape import (
     render_sloped,
     slp_decoder,
     unit_sprites,
+    view_layers,
 )
 from descape.scenario_io import load_map_and_units
 
@@ -67,6 +68,37 @@ def test_off_by_default_resolves_nothing(tmp_path, monkeypatch):
     assert not mod_graphics.enabled()
     assert mod_graphics.resolve_sprite("n_tree_x1") is None
     assert mod_graphics.resolve_terrain_texture("g_gr1.dds") is None
+
+
+def test_mod_art_is_inert_for_a_game_on_another_install(tmp_path, monkeypatch):
+    """The profile's mods are AoE2:DE's: on, they still draw nothing over a pre-DE game (Age of
+    Empires, the 1999 game, HD Edition), even a mod shipping that game's own stem, and draw again back under AoE2:DE."""
+    profile = _tree(tmp_path, monkeypatch)
+    _mod(profile, "3_Slp", {"drs/graphics/slp_8.smx": b"x", "terrain/textures/2x/slp_15000.png": b"t"})
+    mod_graphics.clear()
+    mod_graphics.set_enabled(True)
+    for game in games.GAMES:
+        with game_dataset.activated(game.id):
+            own = game.install == games.AOE2DE_INSTALL
+            assert mod_graphics.live() is own, game.id
+            assert (mod_graphics.resolve_sprite("slp_8") is not None) is own, game.id
+            assert (mod_graphics.resolve_sprite("n_tree_x1") is not None) is own, game.id
+            assert (mod_graphics.resolve_terrain_texture("slp_15000.png") is not None) is own, game.id
+            assert bool(mod_graphics.drawn_roots()) is own, game.id
+            assert (unit_sprites._mod_index("slp_8") is None) or own, game.id
+            # No background reach walk either: a pending one widens every edit to the whole map.
+            unit_sprites.set_background_reach(True)
+            try:
+                assert own or (unit_sprites._active_mod_reach() == (0, 0, 0, 0) and not unit_sprites.reach_pending()), game.id
+            finally:
+                unit_sprites.set_background_reach(False)
+            tip = view_layers.availability(
+                next(s for s in view_layers.LAYERS if s.layer_id == "mod_art"), style="stepped", sprites_enabled=True, has_map=True,
+                mod_art_game=mod_graphics.for_active_game(),
+            )
+            assert tip[0] is own and (own or "AoE2:DE" in tip[1]), game.id
+    assert {g.id for g in games.GAMES if g.install != games.AOE2DE_INSTALL} == {"aoe1", "aoc", "hd"}
+    assert mod_graphics.resolve_sprite("n_tree_x1") is not None
 
 
 def test_priority_order_formats_case_and_exclusions(tmp_path, monkeypatch):

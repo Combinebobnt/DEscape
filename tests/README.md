@@ -29,10 +29,20 @@ The **quick suite** is everything that needs no local data and is not
 the one obvious command for "did I break anything", and what CI and
 `tools/ci_parity.sh` run. The **full suite** is every item: the quick suite
 plus the `slow` checks and the corpus items against the complete `examples/`
-(`--corpus-full`), in one run and one summary. Run it before a release or
+(`--corpus-full`), in one run at default tile sizes. Run it before a release or
 after touching rendering or write-path internals. Older text that says
 `run_all_tests` or "default
 tier" means the quick suite.
+
+**Render-oracle tile sizes.** In the quick suite, `test_terrain_units_viewer.py`,
+`test_invalidate_units_splice.py`, `test_elevation_unit_splice.py`, and
+`test_terrain_blend_render.py` use 32 px instead of 64 px base tiles on small
+maps. This reduces pixel work without changing graphics quality.
+`test_native_composite.py` stays at its usual size for the macOS CI oracle.
+`--default-tile-px` uses the usual tile sizes for a scoped run; both full-suite
+wrappers pass it. If an opted-in test depends on chunk boundaries or a mip
+level missing at 32 px, mark it (or just the affected parameter) with
+`@pytest.mark.default_tile_px(reason="...")` and explain what it pins.
 
 **Parallel runs.** The wrappers run the suite under pytest-xdist
 (`requirements-dev.txt`) with `-n auto --maxprocesses 8 --dist loadgroup`:
@@ -135,6 +145,8 @@ assuming the full corpus needs re-running.
 | `corpus` | needs the real `examples/` corpus | full suite (`--corpus-full`); `-m corpus` alone runs the corpus subset `CORPUS_SUBSET_NAMES` |
 | `slow` | full-render comparisons, O(pixels) sweeps | full suite |
 | `quick_keep(**params)` | a param combination a thinned sweep keeps quick (below) | every combination no keep names becomes `slow` |
+| `half_tile_px` | render oracles that can use smaller tiles | 32 px base tiles on small maps, quick items only |
+| `default_tile_px(reason)` | an oracle that needs its usual chunk or mip geometry | overrides `half_tile_px` for the marked item |
 | `test_map` | runs on the generated test map or its game resave (see below) | quick suite; `-m test_map` runs it alone with no `examples/` |
 | `gui` | offscreen `ViewerWindow`, needs PyQt5 | runs if PyQt5 imports; several default-tier tests are `gui`-only, not paired with `corpus` (`test_lazy_viewport.py`, `test_new_map.py`) |
 | `real_gc_freeze` | asserts on the load's `gc.freeze()` or collect, or times work right after a load | every tier; without it a load's collect and freeze are stubbed (below) |
@@ -480,11 +492,14 @@ test's own finalizers, `testkit/window_reaper.py`'s `reap()`, which
 `deleteLater()`s every top-level `ViewerWindow` still alive. It never calls
 `close()`: by then `_isolated_settings` is undone, and `closeEvent()` would
 write the developer's real `config.yaml` (above).
+Before deletion, it empties each reaped window's chunk and reduced render
+stores so those buffers do not wait for the periodic collection.
 
 A window a live module-, class- or package-scoped fixture holds is spared,
 whether or not the finished test requested that fixture: the fixture's value,
-its tuple elements and a `.window` attribute count. A session-scoped fixture
-is not tracked (pytest runs its setup hooks without `tests/conftest.py`), so
+its tuple elements and a `.window` attribute count. A render cache held by
+such a fixture is also spared, even if its window is reaped. A session-scoped
+fixture is not tracked (pytest runs its setup hooks without `tests/conftest.py`), so
 it, like a fixture that holds its window in another shape, calls
 `window_reaper.keep_window()`. A test that touches a
 window an earlier test built now fails with `wrapped C/C++ object ... has been

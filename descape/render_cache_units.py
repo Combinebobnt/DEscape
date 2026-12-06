@@ -222,14 +222,21 @@ class _ChunkCacheUnitsMixin:
         render_units._units_by_tile()'s walk over every unit, and _units_version
         bumped (a unit pack's identity check can't see an in-place mutation).
         False, touching nothing, unless units are on and every splice is a pure
-        add (old_own_tile None) or a pure removal (new_own_tile None), no unit is
-        on both sides, and each player's adds are exactly the last k units of
-        its list, in `changed` order (FlatChunkCache._flat_splice_eligible()'s
-        tail check). The caller then takes the wholesale rebuild.
+        add (old_own_tile None), a pure removal (new_own_tile None) or a stay
+        (same owner, own tile and tiles, at its live index: a reshaped wall, a
+        fields-only edit, a garrison flag flip's re-anchor), no
+        unit is in two splices, each player's adds are exactly the last k units
+        of its list, in `changed` order (the tail check: a restore() mid-list
+        is refused), and no stay unit becomes visible. The caller then takes the
+        wholesale rebuild.
 
         Why this equals a fresh build: buckets are ordered player-major, then
         by list index. Dropping removals by identity (_drop_from_tiles) keeps
-        that order. A tail add has the highest index for its player, so its
+        that order. A stay keeps its owner and index, so its slot too; only its
+        entry is recomputed (the filter and _unit_color() read const, state and
+        garrison, which a stay may change), or dropped once the filter hides it.
+        One that the filter newly shows would need an index-ordered insert, so
+        it refuses. A tail add has the highest index for its player, so its
         fresh-build slot is right after its player's run: after the last entry
         whose owner is <= its player. The owner of an existing entry is read as
         `unit.player`, which UnitManager keeps equal to the list a unit sits in
@@ -239,14 +246,18 @@ class _ChunkCacheUnitsMixin:
             return False
         adds: dict[int, list[UnitSplice]] = {}
         removals: list[UnitSplice] = []
+        stays: list[UnitSplice] = []
         for s in changed:
             if s.old_own_tile is None:
                 adds.setdefault(s.player_id, []).append(s)
             elif s.new_own_tile is None:
                 removals.append(s)
+            elif s.old_player_id is None and s.old_own_tile == s.new_own_tile and s.old_tiles == s.new_tiles:
+                stays.append(s)
             else:
                 return False
-        if {id(s.unit) for s in removals} & {id(s.unit) for group in adds.values() for s in group}:
+        ids = [id(s.unit) for s in changed]
+        if len(set(ids)) != len(ids):
             return False
         units = self.scenario.unit_manager.units
         for player_id, group in adds.items():
@@ -254,10 +265,19 @@ class _ChunkCacheUnitsMixin:
             for k, s in enumerate(group):
                 if s.index != start + k or units[player_id][s.index] is not s.unit:
                     return False
-        self._units_version += 1
         by_tile = self.units_by_tile
+        for s in stays:
+            if s.index >= len(units[s.player_id]) or units[s.player_id][s.index] is not s.unit:
+                return False
+            if self.unit_filter.matches(s.player_id, s.unit) and any(
+                not any(e[0] is s.unit for e in by_tile.get(tile, ())) for tile in s.new_tiles
+            ):
+                return False
+        self._units_version += 1
         for s in removals:
             _drop_from_tiles(by_tile, s)
+        for s in stays:
+            self._refresh_stay_entry(s)
         for player_id in sorted(adds):
             color = self.scenario.player_colors[player_id]
             for s in adds[player_id]:
@@ -271,6 +291,24 @@ class _ChunkCacheUnitsMixin:
                         pos -= 1
                     bucket.insert(pos, entry)
         return True
+
+    def _refresh_stay_entry(self, s: UnitSplice) -> None:
+        """A stay splice's entry recomputed in its slot on each of its tiles, or
+        dropped there once the filter hides the unit."""
+        by_tile = self.units_by_tile
+        shown = self.unit_filter.matches(s.player_id, s.unit)
+        entry = (s.unit, render_units._unit_color(s.unit, self.scenario.player_colors[s.player_id])) if shown else None
+        for tile in s.new_tiles:
+            bucket = by_tile.get(tile)
+            slot = next((i for i, e in enumerate(bucket or ()) if e[0] is s.unit), None)
+            if slot is None:
+                continue
+            if entry is not None:
+                bucket[slot] = entry
+            elif len(bucket) > 1:
+                del bucket[slot]
+            else:
+                del by_tile[tile]
 
     def invalidate_units(
         self, changed: list[UnitSplice] | None = None, splice_levels: bool = True, cap_levels=None

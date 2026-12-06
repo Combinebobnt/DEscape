@@ -1,7 +1,6 @@
-"""The viewer starts the terrain texture prefetch (asset_source) at the top of
-every render, before the chunk cache exists, with the map's terrain ids plus
-the farm overlay's, and not at all with Terrain Textures off. The prefetch
-itself is pinned in tests/test_asset_source.py."""
+"""The viewer prefetches cold terrain textures before building the chunk cache.
+The ID scan includes farms and layers when they draw. The asset cache itself
+is pinned in tests/test_asset_source.py."""
 
 from __future__ import annotations
 
@@ -41,6 +40,8 @@ def recorded(monkeypatch):
     from descape.render_cache import IsoChunkCache
 
     events: list = []
+    # Record prefetches against a cold asset cache unless the test says otherwise.
+    monkeypatch.setattr(asset_source, "textures_loaded", lambda *_args, **_kwargs: False)
     monkeypatch.setattr(
         asset_source, "prefetch_terrain_textures", lambda ids, _tile_pxs, back=False, angled=False: events.append(("prefetch", set(ids)))
     )
@@ -61,13 +62,103 @@ def test_a_load_prefetches_the_maps_terrain_ids_before_building_the_cache(record
     assert events[:2] == [("prefetch", {0}), ("cache",)], events
 
 
+def _paint_terrain(window, terrain_id):
+    tiles = window.scenario.map_manager.terrain
+    window.edit_history.begin_stroke(tiles, indices=[5])
+    tiles[5].terrain_id = terrain_id
+    window.edit_history.commit_stroke("Paint", tiles)
+
+
+def _add_farm(window):
+    with window._unit_edit(window._ensure_unit_edits(), "Place farm", [1]) as model:
+        model.add(1, _FARM, 10.5, 10.5)
+
+
+def test_unchanged_render_reuses_the_scan_whether_or_not_textures_are_resident(recorded, monkeypatch):
+    events, window = recorded
+    scanned = []
+    scan = window._texture_prefetch_ids
+
+    def count_scan(**kwargs):
+        scanned.append(True)
+        return scan(**kwargs)
+
+    monkeypatch.setattr(window, "_texture_prefetch_ids", count_scan)
+    events.clear()
+    window._render_current(reset_view=False)
+    assert ("prefetch", {0}) in events
+    assert not scanned, "missing textures should be queued using the memo, not a new scan"
+
+    loaded = []
+
+    def resident(ids, tile_pxs, angled=False):
+        loaded.append((set(ids), list(tile_pxs), angled))
+        return True
+
+    monkeypatch.setattr(asset_source, "textures_loaded", resident)
+    events.clear()
+    _, tile_px = window._render_current(reset_view=False)
+    assert loaded == [({0}, [tile_px], True)] and not scanned
+    assert events == [("cache",)]
+
+
+def test_texture_ids_follow_undo_redo_and_a_different_edit_at_the_same_cursor(recorded):
+    events, window = recorded
+
+    def expect_ids(*ids):
+        events.clear()
+        window._render_current(reset_view=False)
+        built = events.index(("cache",))
+        assert built > 0 and events[built - 1] == ("prefetch", set(ids)), events
+
+    _paint_terrain(window, _OTHER_TERRAIN)
+    expect_ids(0, _OTHER_TERRAIN)
+    cursor = window.edit_history.cursor
+    window.undo()
+    # Do not explicitly re-render between undo and the new edit: the last scan is still at cursor.
+    _paint_terrain(window, _LAYER_ONLY)
+    assert window.edit_history.cursor == cursor
+    expect_ids(0, _LAYER_ONLY)
+    window.undo()
+    expect_ids(0)
+    window.redo()
+    expect_ids(0, _LAYER_ONLY)
+
+
+def test_live_terrain_stroke_does_not_store_uncommitted_ids_under_the_history_key(recorded):
+    _events, window = recorded
+    tiles = window.scenario.map_manager.terrain
+    window.edit_history.begin_stroke(tiles, indices=[5])
+    tiles[5].terrain_id = _OTHER_TERRAIN
+    window._prefetch_textures([16])
+    assert set(window._texture_ids) == {0, _OTHER_TERRAIN}
+    tiles[5].terrain_id = 0
+    assert window.edit_history.commit_stroke("Paint back", tiles) == []
+    window._prefetch_textures([16])
+    assert window._texture_ids == [0]
+
+
+def test_live_unit_edits_change_the_farm_ids_before_they_reach_history(recorded):
+    _events, window = recorded
+    model = window._ensure_unit_edits()
+    model.begin_unit_edit([1])
+    try:
+        model.add(1, _FARM, 10.5, 10.5)
+        window._prefetch_textures([16])
+        assert set(window._texture_ids) == {0, _FARM_TERRAIN}
+    finally:
+        model.rollback_unit_edit()
+    window._prefetch_textures([16])
+    assert window._texture_ids == [0]
+
+
 def test_a_re_render_adds_the_farm_overlays_terrain_only_while_that_layer_draws(recorded):
     """TASK-693: a viewport poll fired inside the toggle's processEvents() warms the levels, and its
     prefetch must already leave the farm terrain out. A 0 ms poll makes that fire every time."""
     events, window = recorded
     window.map_view._viewport_poll_timer.setInterval(0)
-    window.scenario.map_manager.terrain[5].terrain_id = _OTHER_TERRAIN
-    next(unit for units in window.scenario.unit_manager.units for unit in units).unit_const = _FARM
+    _paint_terrain(window, _OTHER_TERRAIN)
+    _add_farm(window)
     events.clear()
     window._render_current(reset_view=False)
     # The render's own prefetch is the one right before the cache; a poll's can come first.
@@ -85,7 +176,7 @@ def test_a_sprites_toggle_drops_the_farm_terrain_before_a_poll_can_warm(recorded
     """TASK-693: the farm overlay draws only with sprites on, and Show Sprites does not re-render."""
     events, window = recorded
     window.map_view._viewport_poll_timer.setInterval(0)
-    next(unit for units in window.scenario.unit_manager.units for unit in units).unit_const = _FARM
+    _add_farm(window)
     window._render_current(reset_view=False)
     assert _FARM_TERRAIN in window._texture_ids
     events.clear()
@@ -97,14 +188,14 @@ def test_a_sprites_toggle_drops_the_farm_terrain_before_a_poll_can_warm(recorded
 def test_top_down_flat_prefetches_the_farm_overlays_terrain_too(recorded):
     """GH #150: top-down Flat drapes farms, so it fetches their terrain."""
     _events, window = recorded
-    next(unit for units in window.scenario.unit_manager.units for unit in units).unit_const = _FARM
+    _add_farm(window)
     window.terrain_style_combo.setCurrentText("Flat")
     window.iso_action.setChecked(False)
     assert window._render_style == "flat", "fixture no longer reaches real Flat"
     assert window._sprites_enabled and window._layers.farm_overlay
-    assert _FARM_TERRAIN in window._texture_prefetch_ids()
+    assert _FARM_TERRAIN in window._texture_ids
     window._on_layer_toggled("farm_overlay", False)
-    assert _FARM_TERRAIN not in window._texture_prefetch_ids()
+    assert _FARM_TERRAIN not in window._texture_ids
 
 
 def test_each_style_prefetches_the_texture_variant_it_draws(recorded, monkeypatch):
@@ -128,26 +219,31 @@ def test_prefetch_ids_include_layered_terrains_only_while_blending_is_effective(
 
     _events, window = recorded
     terrain = window.scenario.map_manager.terrain
+    window.edit_history.begin_stroke(terrain, indices=[5, 9, 11])
     terrain[5].layer = _OTHER_TERRAIN
     terrain[9].layer = _LAYER_ONLY
     terrain[11].layer = _LAYER_ONLY
+    window.edit_history.commit_stroke("Paint layers", terrain)
     # No install here, so no blendomatic: a layer does not draw and is not fetched.
     assert not render_paint.blend_effective(window._layers)
-    assert sorted(window._texture_prefetch_ids()) == [0]
+    window._prefetch_textures([16])
+    assert sorted(window._texture_ids) == [0]
 
-    # Read only by blend_effective() below: nothing renders while it is set.
+    # Read only by blend_effective() below: no pixels render while it is set.
     blendomatic = {"value": None}
     fake = lambda: blendomatic["value"]  # noqa: E731
     fake.cache_clear = lambda: None
     monkeypatch.setattr(asset_source, "get_blendomatic", fake)
     blendomatic["value"] = object()
     assert render_paint.blend_effective(window._layers)
-    assert sorted(window._texture_prefetch_ids()) == [0, _OTHER_TERRAIN, _LAYER_ONLY]  # no -1, no duplicate
+    window._prefetch_textures([16])
+    assert sorted(window._texture_ids) == [0, _OTHER_TERRAIN, _LAYER_ONLY]  # no -1, no duplicate
 
     blendomatic["value"] = None
     window._on_layer_toggled("terrain_blend", False)
     blendomatic["value"] = object()
-    assert sorted(window._texture_prefetch_ids()) == [0]  # the Terrain Blending row is off
+    window._prefetch_textures([16])
+    assert sorted(window._texture_ids) == [0]  # the Terrain Blending row is off
     blendomatic["value"] = None
 
 

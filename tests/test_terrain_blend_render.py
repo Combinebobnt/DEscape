@@ -58,6 +58,8 @@ from descape.terrain_blend import BlendEntry
 from descape.view_layers import LayerState
 from testkit.render_family import set_render_global
 
+pytestmark = pytest.mark.half_tile_px
+
 LAYER_ID = 21  # not in TERRAIN_IDS
 KINDS = ("flat", "stepped", "sloped", "sloped-flat-map")
 BLEND_ON = LayerState()
@@ -820,6 +822,7 @@ def _count_composites(cache, monkeypatch) -> list:
     return calls
 
 
+@pytest.mark.default_tile_px(reason="the one-block patch must cross 8-tile chunk edges in both axes")
 def test_a_flat_edit_inside_one_block_composites_once_per_chunk(blend_install, backend, monkeypatch):
     """One resident level and a 6x6 patch whose ring stays inside one block
     and crosses the fixture's 8-tile chunk edge both ways: _composite_rect()
@@ -889,6 +892,7 @@ def test_a_multi_block_flat_edit_derives_no_tile_key_twice(blend_install, backen
     _assert_equal(after, want, f"flat after a four-block edit on {backend}")
 
 
+@pytest.mark.default_tile_px(reason="eviction geometry pins 16-tile chunks at mip -1")
 def test_a_flat_patch_of_one_level_evicts_the_others_under_its_rects(blend_install, backend):
     """TASK-338: patch_rects(rects, levels=(0,)) with mip 0 and mip -1 warm,
     for a block rect and a sparse scatter of one-tile rects. Every mip 0

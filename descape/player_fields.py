@@ -119,7 +119,12 @@ _ROR_STARTING_AGE_CHOICES = (
 _STARTING_AGES_BY_GAME = games.PerGame(
     "player_fields: the game editor's starting ages as (stored value, label)",
     # The 1999 game and HD Edition: AoE2's, since legacy_import.starting_age_to_de() shows their files in DE's encoding.
-    {"aoe2": _STARTING_AGE_CHOICES, "ror": _ROR_STARTING_AGE_CHOICES, "aoc": _STARTING_AGE_CHOICES, "hd": _STARTING_AGE_CHOICES},
+    # Age of Empires: its editor lists Stone, Tool, Bronze, Iron and Post-Iron Age, stored 0..4 (TASK-515.01's in-game
+    # check, 0 and 4 observed); Return of Rome's list in its encoding, which shown_value() shows the 1.15 band in.
+    {
+        "aoe2": _STARTING_AGE_CHOICES, "ror": _ROR_STARTING_AGE_CHOICES, "aoe1": _ROR_STARTING_AGE_CHOICES,
+        "aoc": _STARTING_AGE_CHOICES, "hd": _STARTING_AGE_CHOICES,
+    },
 )
 _COLOR_CHOICES = tuple((m.value, m.name.title()) for m in ColorId if not m.name.startswith("INVALID"))
 # ai_type follows Personality, not the Human/Computer/Either control:
@@ -418,11 +423,11 @@ def current_value(loaded: LoadedScenario, spec: PlayerFieldSpec, player_id: int)
 
 
 def shown_value(loaded: LoadedScenario, spec: PlayerFieldSpec, player_id: int) -> int | str:
-    """current_value() as display and analysis read it: a measured legacy
-    file's starting age in DE's encoding (legacy_import.starting_age_to_de()).
+    """current_value() as display and analysis read it: a legacy file's
+    starting age in DE's encoding (legacy_import.shows_age_in_de()).
     Never feed it to a write: current_value() stays the raw stored value."""
     value = current_value(loaded, spec, player_id)
-    if spec.field_id == "starting_age" and legacy_import.applies(loaded):
+    if spec.field_id == "starting_age" and legacy_import.shows_age_in_de(loaded):
         return legacy_import.starting_age_to_de(value)
     return value
 
@@ -461,10 +466,13 @@ HD_CIVILIZATIONS: tuple[tuple[int, str, str], ...] = tuple(
     (civ.value, Civilization[civ.name].value, "Indians" if civ.value == 20 else civ.name.title())
     for civ in CivilizationOld if 1 <= civ.value <= 31
 )
+# Age of Empires with Rise of Rome (TASK-515): its .dat's 16 civs are Return of Rome's ids 1..16, in order
+# (the .dat names Carthage and Palmyra), with RoR's tokens; RoR's Lac Viet (17) is DE's own.
+AOE1_CIVILIZATIONS: tuple[tuple[int, str, str], ...] = ROR_CIVILIZATIONS[:16]
 # None: the library's Civilization and CivilizationOld enums name the game's civs.
 _CIVILIZATIONS_BY_GAME = games.PerGame(
     "player_fields: the game's civilizations as (id, token, name) rows, or None for the library's",
-    {"aoe2": None, "ror": ROR_CIVILIZATIONS, "aoc": AOC_CIVILIZATIONS, "hd": HD_CIVILIZATIONS},
+    {"aoe2": None, "ror": ROR_CIVILIZATIONS, "aoe1": AOE1_CIVILIZATIONS, "aoc": AOC_CIVILIZATIONS, "hd": HD_CIVILIZATIONS},
 )
 
 

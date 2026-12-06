@@ -216,6 +216,35 @@ def test_placeholder_source_ranking() -> None:
 
 
 @pytest.mark.gui
+@pytest.mark.parametrize("tracing", [False, True])
+def test_placeholder_prefers_zero_misses_without_recounting(monkeypatch, tracing) -> None:
+    from PyQt5.QtCore import QRectF
+
+    from descape.viewer_canvas import MapCanvasItem
+    from testkit.qt_window import ensure_qapp
+
+    ensure_qapp()
+    item = MapCanvasItem(_LadderCache({-2, -1, 1}))
+    missing = {-2: 0, -1: 1, 1: 2}
+    seen = []
+
+    def count(level, *_):
+        seen.append(level)
+        return missing[level]
+
+    monkeypatch.setattr(item, "_view_missing", count)
+    split = {} if tracing else None
+    assert item._placeholder_source(0, QRectF(), 0.0, missing_counts=split) == -2
+    assert seen == [-1, 1, -2]
+    if tracing:
+        assert split == {"missing -1": 1, "missing 1": 2, "missing -2": 0}
+    missing[1] = 0  # A fully cached finer neighbour wins the same distance ordering.
+    assert item._placeholder_source(0, QRectF(), 0.0, missing_counts=split) == 1
+    missing.update({1: 2, -2: 1})
+    assert item._placeholder_source(0, QRectF(), 0.0, missing_counts=split) == -1
+
+
+@pytest.mark.gui
 def test_a_partial_paint_keeps_the_source_the_full_paint_chose() -> None:
     """Review fold: a hover-sized paint while pending draws the source level
     the paint that set the pending level chose, not a nearer one its small
@@ -1234,17 +1263,22 @@ def test_only_the_apps_window_allows_placeholders_and_zoom_frames() -> None:
     from testkit.qt_window import ensure_qapp
 
     ensure_qapp()
-    from descape import viewer
+    from descape import mask_queue, viewer
 
     assert viewer.LIVE_PLACEHOLDERS is False and viewer.REACH_WARM is False
     assert "_app_window" in viewer.main.__code__.co_names
     plain = viewer.ViewerWindow()
+    assert mask_queue.installed() is None  # live layer masks (TASK-031.94) are the app's opt-in too
     app = viewer._app_window()
     try:
         assert not plain._placeholders_allowed and not plain._reach_warm_allowed
         assert app._placeholders_allowed and app._placeholders_on() and app._reach_warm_allowed
         assert not plain.map_view._preframes_allowed
         assert app.map_view._preframes_allowed
+        assert mask_queue.installed() is not None
     finally:
         conftest.close_window(plain)
         conftest.close_window(app)
+        if mask_queue.installed() is not None:
+            mask_queue.installed().shutdown()
+        mask_queue.install(None)

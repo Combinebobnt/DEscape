@@ -331,3 +331,16 @@ def test_an_older_format_name_stays_open_to_its_own_formats(tmp_path: Path) -> N
     for name in ("hd.scn", "hd.SCX2"):  # HD never saves header-3 under these
         with pytest.raises(WriteBlockedError, match=r"\.aoe2scenario"):
             check_destination(hd, tmp_path / name)
+
+
+def test_an_aoescn_name_is_refused_for_every_other_format(tmp_path: Path) -> None:
+    """TASK-516: .aoescn opens and drops as a scenario suffix, so Save As keeps it as typed;
+    neither DE bytes nor a pre-DE file's own may land under AoE:DE's name."""
+    from descape.scenario_write import WriteBlockedError, check_destination
+
+    import conftest
+
+    for doc in (load_map_and_units(FIXTURE_PATH), conftest.legacy_loaded()):
+        with pytest.raises(WriteBlockedError, match=r"\.aoescn name"):
+            check_destination(doc, tmp_path / "x.AOESCN")
+    assert not list(tmp_path.iterdir())

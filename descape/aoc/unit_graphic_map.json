@@ -186,18 +186,58 @@
       ]
     },
     "18": {
-      "graphic_id": 65,
-      "file_name": "slp_101",
+      "graphic_id": 69,
+      "file_name": "slp_105",
       "angle_count": 1,
       "mirroring_mode": 0,
-      "frame_count": 23
+      "frame_count": 1,
+      "pieces": [
+        {
+          "unit_id": 18,
+          "file_name": "slp_105",
+          "angle_count": 1,
+          "frame_count": 1,
+          "dx": 0,
+          "dy": 0,
+          "parent": true
+        },
+        {
+          "unit_id": 18,
+          "file_name": "slp_4520",
+          "angle_count": 1,
+          "frame_count": 23,
+          "dx": 0,
+          "dy": 0
+        }
+      ],
+      "delta_pieces": true
     },
     "19": {
-      "graphic_id": 65,
-      "file_name": "slp_101",
+      "graphic_id": 69,
+      "file_name": "slp_105",
       "angle_count": 1,
       "mirroring_mode": 0,
-      "frame_count": 23
+      "frame_count": 1,
+      "pieces": [
+        {
+          "unit_id": 19,
+          "file_name": "slp_105",
+          "angle_count": 1,
+          "frame_count": 1,
+          "dx": 0,
+          "dy": 0,
+          "parent": true
+        },
+        {
+          "unit_id": 19,
+          "file_name": "slp_4520",
+          "angle_count": 1,
+          "frame_count": 23,
+          "dx": 0,
+          "dy": 0
+        }
+      ],
+      "delta_pieces": true
     },
     "20": {
       "graphic_id": 105,
@@ -492,6 +532,26 @@
       "angle_count": 1,
       "mirroring_mode": 0,
       "frame_count": 1,
+      "pieces": [
+        {
+          "unit_id": 45,
+          "file_name": "slp_376",
+          "angle_count": 1,
+          "frame_count": 1,
+          "dx": 0,
+          "dy": 0,
+          "parent": true
+        },
+        {
+          "unit_id": 45,
+          "file_name": "slp_4518",
+          "angle_count": 1,
+          "frame_count": 60,
+          "dx": 0,
+          "dy": 0
+        }
+      ],
+      "delta_pieces": true,
       "garrison_flags": [
         {
           "unit_id": 45,
@@ -516,6 +576,26 @@
       "angle_count": 1,
       "mirroring_mode": 0,
       "frame_count": 1,
+      "pieces": [
+        {
+          "unit_id": 47,
+          "file_name": "slp_400",
+          "angle_count": 1,
+          "frame_count": 1,
+          "dx": 0,
+          "dy": 0,
+          "parent": true
+        },
+        {
+          "unit_id": 47,
+          "file_name": "slp_4518",
+          "angle_count": 1,
+          "frame_count": 60,
+          "dx": 0,
+          "dy": 0
+        }
+      ],
+      "delta_pieces": true,
       "garrison_flags": [
         {
           "unit_id": 47,
@@ -565,6 +645,26 @@
       "angle_count": 1,
       "mirroring_mode": 0,
       "frame_count": 1,
+      "pieces": [
+        {
+          "unit_id": 51,
+          "file_name": "slp_400",
+          "angle_count": 1,
+          "frame_count": 1,
+          "dx": 0,
+          "dy": 0,
+          "parent": true
+        },
+        {
+          "unit_id": 51,
+          "file_name": "slp_4518",
+          "angle_count": 1,
+          "frame_count": 60,
+          "dx": 0,
+          "dy": 0
+        }
+      ],
+      "delta_pieces": true,
       "garrison_flags": [
         {
           "unit_id": 51,
@@ -661,6 +761,26 @@
       "frame_count": 1,
       "pieces": [
         {
+          "unit_id": 81,
+          "file_name": "slp_2394",
+          "angle_count": 1,
+          "frame_count": 1,
+          "dx": 72,
+          "dy": -36,
+          "mx": 1.5,
+          "my": 0.0
+        },
+        {
+          "unit_id": 81,
+          "file_name": "slp_4522",
+          "angle_count": 1,
+          "frame_count": 10,
+          "dx": 72,
+          "dy": -36,
+          "mx": 1.5,
+          "my": 0.0
+        },
+        {
           "unit_id": 63,
           "file_name": "slp_1941",
           "angle_count": 1,
@@ -675,17 +795,22 @@
           "angle_count": 1,
           "frame_count": 1,
           "dx": -72,
-          "dy": 36
+          "dy": 36,
+          "mx": -1.5,
+          "my": 0.0
         },
         {
           "unit_id": 81,
-          "file_name": "slp_2394",
+          "file_name": "slp_4522",
           "angle_count": 1,
-          "frame_count": 1,
-          "dx": 72,
-          "dy": -36
+          "frame_count": 10,
+          "dx": -72,
+          "dy": 36,
+          "mx": -1.5,
+          "my": 0.0
         }
-      ]
+      ],
+      "delta_pieces": true
     },
     "64": {
       "graphic_id": 2048,
@@ -694,6 +819,26 @@
       "mirroring_mode": 0,
       "frame_count": 1,
       "pieces": [
+        {
+          "unit_id": 81,
+          "file_name": "slp_2394",
+          "angle_count": 1,
+          "frame_count": 1,
+          "dx": 72,
+          "dy": -36,
+          "mx": 1.5,
+          "my": 0.0
+        },
+        {
+          "unit_id": 81,
+          "file_name": "slp_4522",
+          "angle_count": 1,
+          "frame_count": 10,
+          "dx": 72,
+          "dy": -36,
+          "mx": 1.5,
+          "my": 0.0
+        },
         {
           "unit_id": 64,
           "file_name": "slp_1929",
@@ -709,17 +854,22 @@
           "angle_count": 1,
           "frame_count": 1,
           "dx": -72,
-          "dy": 36
+          "dy": 36,
+          "mx": -1.5,
+          "my": 0.0
         },
         {
           "unit_id": 81,
-          "file_name": "slp_2394",
+          "file_name": "slp_4522",
           "angle_count": 1,
-          "frame_count": 1,
-          "dx": 72,
-          "dy": -36
+          "frame_count": 10,
+          "dx": -72,
+          "dy": 36,
+          "mx": -1.5,
+          "my": 0.0
         }
-      ]
+      ],
+      "delta_pieces": true
     },
     "65": {
       "graphic_id": 764,
@@ -729,13 +879,33 @@
       "frame_count": 5
     },
     "66": {
-      "graphic_id": 2421,
-      "file_name": "slp_2561",
+      "graphic_id": 4359,
+      "file_name": "slp_4479",
       "angle_count": 7,
       "mirroring_mode": 0,
       "frame_count": 1,
       "rotation_is_variant": true,
-      "variant_count": 7
+      "variant_count": 7,
+      "pieces": [
+        {
+          "unit_id": 66,
+          "file_name": "slp_4479",
+          "angle_count": 7,
+          "frame_count": 1,
+          "dx": 0,
+          "dy": 0,
+          "parent": true
+        },
+        {
+          "unit_id": 66,
+          "file_name": "slp_2561",
+          "angle_count": 7,
+          "frame_count": 1,
+          "dx": 0,
+          "dy": 0
+        }
+      ],
+      "delta_pieces": true
     },
     "67": {
       "graphic_id": 2084,
@@ -744,6 +914,26 @@
       "mirroring_mode": 0,
       "frame_count": 1,
       "pieces": [
+        {
+          "unit_id": 81,
+          "file_name": "slp_2394",
+          "angle_count": 1,
+          "frame_count": 1,
+          "dx": 72,
+          "dy": -36,
+          "mx": 1.5,
+          "my": 0.0
+        },
+        {
+          "unit_id": 81,
+          "file_name": "slp_4522",
+          "angle_count": 1,
+          "frame_count": 10,
+          "dx": 72,
+          "dy": -36,
+          "mx": 1.5,
+          "my": 0.0
+        },
         {
           "unit_id": 67,
           "file_name": "slp_2370",
@@ -759,24 +949,49 @@
           "angle_count": 1,
           "frame_count": 1,
           "dx": -72,
-          "dy": 36
+          "dy": 36,
+          "mx": -1.5,
+          "my": 0.0
         },
         {
           "unit_id": 81,
-          "file_name": "slp_2394",
+          "file_name": "slp_4522",
           "angle_count": 1,
-          "frame_count": 1,
-          "dx": 72,
-          "dy": -36
+          "frame_count": 10,
+          "dx": -72,
+          "dy": 36,
+          "mx": -1.5,
+          "my": 0.0
         }
-      ]
+      ],
+      "delta_pieces": true
     },
     "68": {
-      "graphic_id": 3124,
-      "file_name": "slp_3482",
+      "graphic_id": 3125,
+      "file_name": "slp_3483",
       "angle_count": 1,
       "mirroring_mode": 0,
-      "frame_count": 43
+      "frame_count": 1,
+      "pieces": [
+        {
+          "unit_id": 68,
+          "file_name": "slp_3483",
+          "angle_count": 1,
+          "frame_count": 1,
+          "dx": 0,
+          "dy": 0,
+          "parent": true
+        },
+        {
+          "unit_id": 68,
+          "file_name": "slp_3482",
+          "angle_count": 1,
+          "frame_count": 43,
+          "dx": 0,
+          "dy": 0
+        }
+      ],
+      "delta_pieces": true
     },
     "69": {
       "graphic_id": 3138,
@@ -793,11 +1008,81 @@
       "frame_count": 3
     },
     "71": {
-      "graphic_id": 3253,
-      "file_name": "slp_3608",
+      "graphic_id": 5482,
+      "file_name": "slp_4624",
       "angle_count": 1,
       "mirroring_mode": 0,
       "frame_count": 1,
+      "pieces": [
+        {
+          "unit_id": 614,
+          "file_name": "slp_903",
+          "angle_count": 1,
+          "frame_count": 1,
+          "dx": 0,
+          "dy": -48,
+          "mx": 1.0,
+          "my": -1.0
+        },
+        {
+          "unit_id": 71,
+          "file_name": "slp_3608",
+          "angle_count": 1,
+          "frame_count": 1,
+          "dx": 0,
+          "dy": 0
+        },
+        {
+          "unit_id": 71,
+          "file_name": "slp_4624",
+          "angle_count": 1,
+          "frame_count": 1,
+          "dx": 0,
+          "dy": 0,
+          "parent": true
+        },
+        {
+          "unit_id": 615,
+          "file_name": "slp_3604",
+          "angle_count": 1,
+          "frame_count": 1,
+          "dx": 0,
+          "dy": 24,
+          "mx": -0.5,
+          "my": 0.5
+        },
+        {
+          "unit_id": 615,
+          "file_name": "slp_4620",
+          "angle_count": 1,
+          "frame_count": 1,
+          "dx": 0,
+          "dy": 24,
+          "mx": -0.5,
+          "my": 0.5
+        },
+        {
+          "unit_id": 616,
+          "file_name": "slp_3600",
+          "angle_count": 1,
+          "frame_count": 1,
+          "dx": 0,
+          "dy": 48,
+          "mx": -1.0,
+          "my": 1.0
+        },
+        {
+          "unit_id": 616,
+          "file_name": "slp_4616",
+          "angle_count": 1,
+          "frame_count": 1,
+          "dx": 0,
+          "dy": 48,
+          "mx": -1.0,
+          "my": 1.0
+        }
+      ],
+      "delta_pieces": true,
       "garrison_flags": [
         {
           "unit_id": 71,
@@ -810,13 +1095,33 @@
       ]
     },
     "72": {
-      "graphic_id": 588,
-      "file_name": "slp_4534",
+      "graphic_id": 587,
+      "file_name": "slp_1828",
       "angle_count": 5,
       "mirroring_mode": 0,
-      "frame_count": 9,
+      "frame_count": 1,
       "rotation_is_variant": true,
-      "variant_count": 5
+      "variant_count": 5,
+      "pieces": [
+        {
+          "unit_id": 72,
+          "file_name": "slp_1828",
+          "angle_count": 5,
+          "frame_count": 1,
+          "dx": 0,
+          "dy": 0,
+          "parent": true
+        },
+        {
+          "unit_id": 72,
+          "file_name": "slp_4534",
+          "angle_count": 5,
+          "frame_count": 9,
+          "dx": 0,
+          "dy": 0
+        }
+      ],
+      "delta_pieces": true
     },
     "73": {
       "graphic_id": 725,
@@ -861,6 +1166,26 @@
       "frame_count": 1,
       "pieces": [
         {
+          "unit_id": 81,
+          "file_name": "slp_2394",
+          "angle_count": 1,
+          "frame_count": 1,
+          "dx": 72,
+          "dy": -36,
+          "mx": 1.5,
+          "my": 0.0
+        },
+        {
+          "unit_id": 81,
+          "file_name": "slp_4522",
+          "angle_count": 1,
+          "frame_count": 10,
+          "dx": 72,
+          "dy": -36,
+          "mx": 1.5,
+          "my": 0.0
+        },
+        {
           "unit_id": 78,
           "file_name": "slp_2358",
           "angle_count": 1,
@@ -875,17 +1200,22 @@
           "angle_count": 1,
           "frame_count": 1,
           "dx": -72,
-          "dy": 36
+          "dy": 36,
+          "mx": -1.5,
+          "my": 0.0
         },
         {
           "unit_id": 81,
-          "file_name": "slp_2394",
+          "file_name": "slp_4522",
           "angle_count": 1,
-          "frame_count": 1,
-          "dx": 72,
-          "dy": -36
+          "frame_count": 10,
+          "dx": -72,
+          "dy": 36,
+          "mx": -1.5,
+          "my": 0.0
         }
-      ]
+      ],
+      "delta_pieces": true
     },
     "79": {
       "graphic_id": 4202,
@@ -919,8 +1249,17 @@
           "dx": 0,
           "dy": 0,
           "parent": true
+        },
+        {
+          "unit_id": 80,
+          "file_name": "slp_4523",
+          "angle_count": 1,
+          "frame_count": 10,
+          "dx": 0,
+          "dy": 0
         }
-      ]
+      ],
+      "delta_pieces": true
     },
     "81": {
       "graphic_id": 2096,
@@ -937,8 +1276,17 @@
           "dx": 0,
           "dy": 0,
           "parent": true
+        },
+        {
+          "unit_id": 81,
+          "file_name": "slp_4522",
+          "angle_count": 1,
+          "frame_count": 10,
+          "dx": 0,
+          "dy": 0
         }
-      ]
+      ],
+      "delta_pieces": true
     },
     "82": {
       "graphic_id": 174,
@@ -989,6 +1337,26 @@
       "frame_count": 1,
       "pieces": [
         {
+          "unit_id": 95,
+          "file_name": "slp_2394",
+          "angle_count": 1,
+          "frame_count": 1,
+          "dx": -72,
+          "dy": -36,
+          "mx": 0.0,
+          "my": -1.5
+        },
+        {
+          "unit_id": 95,
+          "file_name": "slp_4522",
+          "angle_count": 1,
+          "frame_count": 10,
+          "dx": -72,
+          "dy": -36,
+          "mx": 0.0,
+          "my": -1.5
+        },
+        {
           "unit_id": 85,
           "file_name": "slp_2442",
           "angle_count": 1,
@@ -1003,17 +1371,22 @@
           "angle_count": 1,
           "frame_count": 1,
           "dx": 72,
-          "dy": 36
+          "dy": 36,
+          "mx": 0.0,
+          "my": 1.5
         },
         {
           "unit_id": 95,
-          "file_name": "slp_2394",
+          "file_name": "slp_4522",
           "angle_count": 1,
-          "frame_count": 1,
-          "dx": -72,
-          "dy": -36
+          "frame_count": 10,
+          "dx": 72,
+          "dy": 36,
+          "mx": 0.0,
+          "my": 1.5
         }
-      ]
+      ],
+      "delta_pieces": true
     },
     "86": {
       "graphic_id": 525,
@@ -1065,6 +1438,26 @@
       "frame_count": 1,
       "pieces": [
         {
+          "unit_id": 95,
+          "file_name": "slp_2394",
+          "angle_count": 1,
+          "frame_count": 1,
+          "dx": -72,
+          "dy": -36,
+          "mx": 0.0,
+          "my": -1.5
+        },
+        {
+          "unit_id": 95,
+          "file_name": "slp_4522",
+          "angle_count": 1,
+          "frame_count": 10,
+          "dx": -72,
+          "dy": -36,
+          "mx": 0.0,
+          "my": -1.5
+        },
+        {
           "unit_id": 88,
           "file_name": "slp_2430",
           "angle_count": 1,
@@ -1079,17 +1472,22 @@
           "angle_count": 1,
           "frame_count": 1,
           "dx": 72,
-          "dy": 36
+          "dy": 36,
+          "mx": 0.0,
+          "my": 1.5
         },
         {
           "unit_id": 95,
-          "file_name": "slp_2394",
+          "file_name": "slp_4522",
           "angle_count": 1,
-          "frame_count": 1,
-          "dx": -72,
-          "dy": -36
+          "frame_count": 10,
+          "dx": 72,
+          "dy": 36,
+          "mx": 0.0,
+          "my": 1.5
         }
-      ]
+      ],
+      "delta_pieces": true
     },
     "89": {
       "graphic_id": 1388,
@@ -1106,6 +1504,26 @@
       "frame_count": 1,
       "pieces": [
         {
+          "unit_id": 95,
+          "file_name": "slp_2394",
+          "angle_count": 1,
+          "frame_count": 1,
+          "dx": -72,
+          "dy": -36,
+          "mx": 0.0,
+          "my": -1.5
+        },
+        {
+          "unit_id": 95,
+          "file_name": "slp_4522",
+          "angle_count": 1,
+          "frame_count": 10,
+          "dx": -72,
+          "dy": -36,
+          "mx": 0.0,
+          "my": -1.5
+        },
+        {
           "unit_id": 90,
           "file_name": "slp_2478",
           "angle_count": 1,
@@ -1120,17 +1538,22 @@
           "angle_count": 1,
           "frame_count": 1,
           "dx": 72,
-          "dy": 36
+          "dy": 36,
+          "mx": 0.0,
+          "my": 1.5
         },
         {
           "unit_id": 95,
-          "file_name": "slp_2394",
+          "file_name": "slp_4522",
           "angle_count": 1,
-          "frame_count": 1,
-          "dx": -72,
-          "dy": -36
+          "frame_count": 10,
+          "dx": 72,
+          "dy": 36,
+          "mx": 0.0,
+          "my": 1.5
         }
-      ]
+      ],
+      "delta_pieces": true
     },
     "91": {
       "graphic_id": 2144,
@@ -1139,6 +1562,26 @@
       "mirroring_mode": 0,
       "frame_count": 1,
       "pieces": [
+        {
+          "unit_id": 95,
+          "file_name": "slp_2394",
+          "angle_count": 1,
+          "frame_count": 1,
+          "dx": -72,
+          "dy": -36,
+          "mx": 0.0,
+          "my": -1.5
+        },
+        {
+          "unit_id": 95,
+          "file_name": "slp_4522",
+          "angle_count": 1,
+          "frame_count": 10,
+          "dx": -72,
+          "dy": -36,
+          "mx": 0.0,
+          "my": -1.5
+        },
         {
           "unit_id": 91,
           "file_name": "slp_2466",
@@ -1154,17 +1597,22 @@
           "angle_count": 1,
           "frame_count": 1,
           "dx": 72,
-          "dy": 36
+          "dy": 36,
+          "mx": 0.0,
+          "my": 1.5
         },
         {
           "unit_id": 95,
-          "file_name": "slp_2394",
+          "file_name": "slp_4522",
           "angle_count": 1,
-          "frame_count": 1,
-          "dx": -72,
-          "dy": -36
+          "frame_count": 10,
+          "dx": 72,
+          "dy": 36,
+          "mx": 0.0,
+          "my": 1.5
         }
-      ]
+      ],
+      "delta_pieces": true
     },
     "92": {
       "graphic_id": 2108,
@@ -1181,8 +1629,17 @@
           "dx": 0,
           "dy": 0,
           "parent": true
+        },
+        {
+          "unit_id": 92,
+          "file_name": "slp_4523",
+          "angle_count": 1,
+          "frame_count": 10,
+          "dx": 0,
+          "dy": 0
         }
-      ]
+      ],
+      "delta_pieces": true
     },
     "93": {
       "graphic_id": 1063,
@@ -1213,8 +1670,17 @@
           "dx": 0,
           "dy": 0,
           "parent": true
+        },
+        {
+          "unit_id": 95,
+          "file_name": "slp_4522",
+          "angle_count": 1,
+          "frame_count": 10,
+          "dx": 0,
+          "dy": 0
         }
-      ]
+      ],
+      "delta_pieces": true
     },
     "96": {
       "graphic_id": 846,
@@ -1285,20 +1751,60 @@
       ]
     },
     "102": {
-      "graphic_id": 1592,
-      "file_name": "slp_1034",
+      "graphic_id": 4332,
+      "file_name": "slp_4482",
       "angle_count": 7,
       "mirroring_mode": 0,
       "frame_count": 1,
       "rotation_is_variant": true,
-      "variant_count": 7
+      "variant_count": 7,
+      "pieces": [
+        {
+          "unit_id": 102,
+          "file_name": "slp_4482",
+          "angle_count": 7,
+          "frame_count": 1,
+          "dx": 0,
+          "dy": 0,
+          "parent": true
+        },
+        {
+          "unit_id": 102,
+          "file_name": "slp_1034",
+          "angle_count": 7,
+          "frame_count": 1,
+          "dx": 0,
+          "dy": 0
+        }
+      ],
+      "delta_pieces": true
     },
     "103": {
       "graphic_id": 57,
       "file_name": "slp_93",
       "angle_count": 1,
       "mirroring_mode": 0,
-      "frame_count": 1
+      "frame_count": 1,
+      "pieces": [
+        {
+          "unit_id": 103,
+          "file_name": "slp_93",
+          "angle_count": 1,
+          "frame_count": 1,
+          "dx": 0,
+          "dy": 0,
+          "parent": true
+        },
+        {
+          "unit_id": 103,
+          "file_name": "slp_4520",
+          "angle_count": 1,
+          "frame_count": 23,
+          "dx": 0,
+          "dy": 0
+        }
+      ],
+      "delta_pieces": true
     },
     "104": {
       "graphic_id": 150,
@@ -1322,7 +1828,27 @@
       "file_name": "slp_93",
       "angle_count": 1,
       "mirroring_mode": 0,
-      "frame_count": 1
+      "frame_count": 1,
+      "pieces": [
+        {
+          "unit_id": 105,
+          "file_name": "slp_93",
+          "angle_count": 1,
+          "frame_count": 1,
+          "dx": 0,
+          "dy": 0,
+          "parent": true
+        },
+        {
+          "unit_id": 105,
+          "file_name": "slp_4520",
+          "angle_count": 1,
+          "frame_count": 23,
+          "dx": 0,
+          "dy": 0
+        }
+      ],
+      "delta_pieces": true
     },
     "107": {
       "graphic_id": 908,
@@ -1339,6 +1865,76 @@
       "angle_count": 1,
       "mirroring_mode": 0,
       "frame_count": 1,
+      "pieces": [
+        {
+          "unit_id": 618,
+          "file_name": "slp_891",
+          "angle_count": 1,
+          "frame_count": 1,
+          "dx": 0,
+          "dy": -48,
+          "mx": 1.0,
+          "my": -1.0
+        },
+        {
+          "unit_id": 109,
+          "file_name": "slp_3596",
+          "angle_count": 1,
+          "frame_count": 1,
+          "dx": 0,
+          "dy": 0,
+          "parent": true
+        },
+        {
+          "unit_id": 109,
+          "file_name": "slp_4612",
+          "angle_count": 1,
+          "frame_count": 1,
+          "dx": 0,
+          "dy": 0
+        },
+        {
+          "unit_id": 619,
+          "file_name": "slp_3595",
+          "angle_count": 1,
+          "frame_count": 1,
+          "dx": 0,
+          "dy": 24,
+          "mx": -0.5,
+          "my": 0.5
+        },
+        {
+          "unit_id": 619,
+          "file_name": "slp_4611",
+          "angle_count": 1,
+          "frame_count": 1,
+          "dx": 0,
+          "dy": 24,
+          "mx": -0.5,
+          "my": 0.5
+        },
+        {
+          "unit_id": 620,
+          "file_name": "slp_3594",
+          "angle_count": 1,
+          "frame_count": 1,
+          "dx": 0,
+          "dy": 48,
+          "mx": -1.0,
+          "my": 1.0
+        },
+        {
+          "unit_id": 620,
+          "file_name": "slp_4610",
+          "angle_count": 1,
+          "frame_count": 1,
+          "dx": 0,
+          "dy": 48,
+          "mx": -1.0,
+          "my": 1.0
+        }
+      ],
+      "delta_pieces": true,
       "garrison_flags": [
         {
           "unit_id": 109,
@@ -1485,25 +2081,85 @@
       "frame_count": 10
     },
     "129": {
-      "graphic_id": 368,
-      "file_name": "slp_737",
+      "graphic_id": 372,
+      "file_name": "slp_741",
       "angle_count": 1,
       "mirroring_mode": 0,
-      "frame_count": 8
+      "frame_count": 1,
+      "pieces": [
+        {
+          "unit_id": 129,
+          "file_name": "slp_741",
+          "angle_count": 1,
+          "frame_count": 1,
+          "dx": 0,
+          "dy": 0,
+          "parent": true
+        },
+        {
+          "unit_id": 129,
+          "file_name": "slp_737",
+          "angle_count": 1,
+          "frame_count": 8,
+          "dx": 0,
+          "dy": 0
+        }
+      ],
+      "delta_pieces": true
     },
     "130": {
       "graphic_id": 380,
       "file_name": "slp_749",
       "angle_count": 1,
       "mirroring_mode": 0,
-      "frame_count": 10
+      "frame_count": 10,
+      "pieces": [
+        {
+          "unit_id": 130,
+          "file_name": "slp_753",
+          "angle_count": 1,
+          "frame_count": 1,
+          "dx": 0,
+          "dy": 0
+        },
+        {
+          "unit_id": 130,
+          "file_name": "slp_749",
+          "angle_count": 1,
+          "frame_count": 10,
+          "dx": 0,
+          "dy": 0,
+          "parent": true
+        }
+      ],
+      "delta_pieces": true
     },
     "131": {
       "graphic_id": 380,
       "file_name": "slp_749",
       "angle_count": 1,
       "mirroring_mode": 0,
-      "frame_count": 10
+      "frame_count": 10,
+      "pieces": [
+        {
+          "unit_id": 131,
+          "file_name": "slp_753",
+          "angle_count": 1,
+          "frame_count": 1,
+          "dx": 0,
+          "dy": 0
+        },
+        {
+          "unit_id": 131,
+          "file_name": "slp_749",
+          "angle_count": 1,
+          "frame_count": 10,
+          "dx": 0,
+          "dy": 0,
+          "parent": true
+        }
+      ],
+      "delta_pieces": true
     },
     "132": {
       "graphic_id": 105,
@@ -1536,6 +2192,26 @@
       "angle_count": 1,
       "mirroring_mode": 0,
       "frame_count": 1,
+      "pieces": [
+        {
+          "unit_id": 133,
+          "file_name": "slp_388",
+          "angle_count": 1,
+          "frame_count": 1,
+          "dx": 0,
+          "dy": 0,
+          "parent": true
+        },
+        {
+          "unit_id": 133,
+          "file_name": "slp_4518",
+          "angle_count": 1,
+          "frame_count": 60,
+          "dx": 0,
+          "dy": 0
+        }
+      ],
+      "delta_pieces": true,
       "garrison_flags": [
         {
           "unit_id": 133,
@@ -1619,11 +2295,81 @@
       "variant_count": 5
     },
     "141": {
-      "graphic_id": 3265,
-      "file_name": "slp_3620",
+      "graphic_id": 5494,
+      "file_name": "slp_4636",
       "angle_count": 1,
       "mirroring_mode": 0,
       "frame_count": 1,
+      "pieces": [
+        {
+          "unit_id": 481,
+          "file_name": "slp_915",
+          "angle_count": 1,
+          "frame_count": 1,
+          "dx": 0,
+          "dy": -48,
+          "mx": 1.0,
+          "my": -1.0
+        },
+        {
+          "unit_id": 141,
+          "file_name": "slp_3620",
+          "angle_count": 1,
+          "frame_count": 1,
+          "dx": 0,
+          "dy": 0
+        },
+        {
+          "unit_id": 141,
+          "file_name": "slp_4636",
+          "angle_count": 1,
+          "frame_count": 1,
+          "dx": 0,
+          "dy": 0,
+          "parent": true
+        },
+        {
+          "unit_id": 482,
+          "file_name": "slp_3616",
+          "angle_count": 1,
+          "frame_count": 1,
+          "dx": 0,
+          "dy": 24,
+          "mx": -0.5,
+          "my": 0.5
+        },
+        {
+          "unit_id": 482,
+          "file_name": "slp_4632",
+          "angle_count": 1,
+          "frame_count": 1,
+          "dx": 0,
+          "dy": 24,
+          "mx": -0.5,
+          "my": 0.5
+        },
+        {
+          "unit_id": 483,
+          "file_name": "slp_3612",
+          "angle_count": 1,
+          "frame_count": 1,
+          "dx": 0,
+          "dy": 48,
+          "mx": -1.0,
+          "my": 1.0
+        },
+        {
+          "unit_id": 483,
+          "file_name": "slp_4628",
+          "angle_count": 1,
+          "frame_count": 1,
+          "dx": 0,
+          "dy": 48,
+          "mx": -1.0,
+          "my": 1.0
+        }
+      ],
+      "delta_pieces": true,
       "garrison_flags": [
         {
           "unit_id": 141,
@@ -1641,6 +2387,76 @@
       "angle_count": 1,
       "mirroring_mode": 0,
       "frame_count": 1,
+      "pieces": [
+        {
+          "unit_id": 611,
+          "file_name": "slp_927",
+          "angle_count": 1,
+          "frame_count": 1,
+          "dx": 0,
+          "dy": -48,
+          "mx": 1.0,
+          "my": -1.0
+        },
+        {
+          "unit_id": 142,
+          "file_name": "slp_3476",
+          "angle_count": 1,
+          "frame_count": 1,
+          "dx": 0,
+          "dy": 0,
+          "parent": true
+        },
+        {
+          "unit_id": 142,
+          "file_name": "slp_4648",
+          "angle_count": 1,
+          "frame_count": 1,
+          "dx": 0,
+          "dy": 0
+        },
+        {
+          "unit_id": 612,
+          "file_name": "slp_3472",
+          "angle_count": 1,
+          "frame_count": 1,
+          "dx": 0,
+          "dy": 24,
+          "mx": -0.5,
+          "my": 0.5
+        },
+        {
+          "unit_id": 612,
+          "file_name": "slp_4644",
+          "angle_count": 1,
+          "frame_count": 1,
+          "dx": 0,
+          "dy": 24,
+          "mx": -0.5,
+          "my": 0.5
+        },
+        {
+          "unit_id": 613,
+          "file_name": "slp_3468",
+          "angle_count": 1,
+          "frame_count": 1,
+          "dx": 0,
+          "dy": 48,
+          "mx": -1.0,
+          "my": 1.0
+        },
+        {
+          "unit_id": 613,
+          "file_name": "slp_4640",
+          "angle_count": 1,
+          "frame_count": 1,
+          "dx": 0,
+          "dy": 48,
+          "mx": -1.0,
+          "my": 1.0
+        }
+      ],
+      "delta_pieces": true,
       "garrison_flags": [
         {
           "unit_id": 142,
@@ -2072,18 +2888,58 @@
       "variant_count": 5
     },
     "209": {
-      "graphic_id": 569,
-      "file_name": "slp_1363",
+      "graphic_id": 573,
+      "file_name": "slp_3835",
       "angle_count": 1,
       "mirroring_mode": 0,
-      "frame_count": 9
+      "frame_count": 1,
+      "pieces": [
+        {
+          "unit_id": 209,
+          "file_name": "slp_1363",
+          "angle_count": 1,
+          "frame_count": 9,
+          "dx": 0,
+          "dy": 0
+        },
+        {
+          "unit_id": 209,
+          "file_name": "slp_3835",
+          "angle_count": 1,
+          "frame_count": 1,
+          "dx": 0,
+          "dy": 0,
+          "parent": true
+        }
+      ],
+      "delta_pieces": true
     },
     "210": {
-      "graphic_id": 581,
-      "file_name": "slp_1375",
+      "graphic_id": 585,
+      "file_name": "slp_3839",
       "angle_count": 1,
       "mirroring_mode": 0,
-      "frame_count": 9
+      "frame_count": 1,
+      "pieces": [
+        {
+          "unit_id": 210,
+          "file_name": "slp_3839",
+          "angle_count": 1,
+          "frame_count": 1,
+          "dx": 0,
+          "dy": 0,
+          "parent": true
+        },
+        {
+          "unit_id": 210,
+          "file_name": "slp_1375",
+          "angle_count": 1,
+          "frame_count": 9,
+          "dx": 0,
+          "dy": 0
+        }
+      ],
+      "delta_pieces": true
     },
     "211": {
       "graphic_id": 1194,
@@ -2392,20 +3248,60 @@
       "frame_count": 8
     },
     "248": {
-      "graphic_id": 1592,
-      "file_name": "slp_1034",
+      "graphic_id": 4332,
+      "file_name": "slp_4482",
       "angle_count": 7,
       "mirroring_mode": 0,
       "frame_count": 1,
       "rotation_is_variant": true,
-      "variant_count": 7
+      "variant_count": 7,
+      "pieces": [
+        {
+          "unit_id": 248,
+          "file_name": "slp_4482",
+          "angle_count": 7,
+          "frame_count": 1,
+          "dx": 0,
+          "dy": 0,
+          "parent": true
+        },
+        {
+          "unit_id": 248,
+          "file_name": "slp_1034",
+          "angle_count": 7,
+          "frame_count": 1,
+          "dx": 0,
+          "dy": 0
+        }
+      ],
+      "delta_pieces": true
     },
     "249": {
-      "graphic_id": 2421,
-      "file_name": "slp_2561",
+      "graphic_id": 4359,
+      "file_name": "slp_4479",
       "angle_count": 7,
       "mirroring_mode": 0,
-      "frame_count": 1
+      "frame_count": 1,
+      "pieces": [
+        {
+          "unit_id": 249,
+          "file_name": "slp_4479",
+          "angle_count": 7,
+          "frame_count": 1,
+          "dx": 0,
+          "dy": 0,
+          "parent": true
+        },
+        {
+          "unit_id": 249,
+          "file_name": "slp_2561",
+          "angle_count": 7,
+          "frame_count": 1,
+          "dx": 0,
+          "dy": 0
+        }
+      ],
+      "delta_pieces": true
     },
     "250": {
       "graphic_id": 959,
@@ -2415,11 +3311,31 @@
       "frame_count": 1
     },
     "252": {
-      "graphic_id": 2421,
-      "file_name": "slp_2561",
+      "graphic_id": 4359,
+      "file_name": "slp_4479",
       "angle_count": 7,
       "mirroring_mode": 0,
-      "frame_count": 1
+      "frame_count": 1,
+      "pieces": [
+        {
+          "unit_id": 252,
+          "file_name": "slp_4479",
+          "angle_count": 7,
+          "frame_count": 1,
+          "dx": 0,
+          "dy": 0,
+          "parent": true
+        },
+        {
+          "unit_id": 252,
+          "file_name": "slp_2561",
+          "angle_count": 7,
+          "frame_count": 1,
+          "dx": 0,
+          "dy": 0
+        }
+      ],
+      "delta_pieces": true
     },
     "253": {
       "graphic_id": 1698,
@@ -3088,13 +4004,33 @@
       "variant_count": 13
     },
     "352": {
-      "graphic_id": 2421,
-      "file_name": "slp_2561",
+      "graphic_id": 4359,
+      "file_name": "slp_4479",
       "angle_count": 7,
       "mirroring_mode": 0,
       "frame_count": 1,
       "rotation_is_variant": true,
-      "variant_count": 7
+      "variant_count": 7,
+      "pieces": [
+        {
+          "unit_id": 352,
+          "file_name": "slp_4479",
+          "angle_count": 7,
+          "frame_count": 1,
+          "dx": 0,
+          "dy": 0,
+          "parent": true
+        },
+        {
+          "unit_id": 352,
+          "file_name": "slp_2561",
+          "angle_count": 7,
+          "frame_count": 1,
+          "dx": 0,
+          "dy": 0
+        }
+      ],
+      "delta_pieces": true
     },
     "353": {
       "graphic_id": 2448,
@@ -3962,25 +4898,125 @@
       "frame_count": 1
     },
     "482": {
-      "graphic_id": 3261,
-      "file_name": "slp_3616",
+      "graphic_id": 5490,
+      "file_name": "slp_4632",
       "angle_count": 1,
       "mirroring_mode": 0,
-      "frame_count": 1
+      "frame_count": 1,
+      "pieces": [
+        {
+          "unit_id": 482,
+          "file_name": "slp_3616",
+          "angle_count": 1,
+          "frame_count": 1,
+          "dx": 0,
+          "dy": 0
+        },
+        {
+          "unit_id": 482,
+          "file_name": "slp_4632",
+          "angle_count": 1,
+          "frame_count": 1,
+          "dx": 0,
+          "dy": 0,
+          "parent": true
+        }
+      ],
+      "delta_pieces": true
     },
     "483": {
       "graphic_id": 3257,
       "file_name": "slp_3612",
       "angle_count": 1,
       "mirroring_mode": 0,
-      "frame_count": 1
+      "frame_count": 1,
+      "pieces": [
+        {
+          "unit_id": 483,
+          "file_name": "slp_3612",
+          "angle_count": 1,
+          "frame_count": 1,
+          "dx": 0,
+          "dy": 0,
+          "parent": true
+        },
+        {
+          "unit_id": 483,
+          "file_name": "slp_4628",
+          "angle_count": 1,
+          "frame_count": 1,
+          "dx": 0,
+          "dy": 0
+        }
+      ],
+      "delta_pieces": true
     },
     "484": {
       "graphic_id": 459,
       "file_name": "slp_915",
       "angle_count": 1,
       "mirroring_mode": 0,
-      "frame_count": 1
+      "frame_count": 1,
+      "pieces": [
+        {
+          "unit_id": 484,
+          "file_name": "slp_915",
+          "angle_count": 1,
+          "frame_count": 1,
+          "dx": 0,
+          "dy": -48,
+          "parent": true
+        },
+        {
+          "unit_id": 484,
+          "file_name": "slp_3620",
+          "angle_count": 1,
+          "frame_count": 1,
+          "dx": 0,
+          "dy": 0
+        },
+        {
+          "unit_id": 484,
+          "file_name": "slp_4636",
+          "angle_count": 1,
+          "frame_count": 1,
+          "dx": 0,
+          "dy": 0
+        },
+        {
+          "unit_id": 484,
+          "file_name": "slp_3616",
+          "angle_count": 1,
+          "frame_count": 1,
+          "dx": 0,
+          "dy": 24
+        },
+        {
+          "unit_id": 484,
+          "file_name": "slp_4632",
+          "angle_count": 1,
+          "frame_count": 1,
+          "dx": 0,
+          "dy": 24
+        },
+        {
+          "unit_id": 484,
+          "file_name": "slp_3612",
+          "angle_count": 1,
+          "frame_count": 1,
+          "dx": 0,
+          "dy": 48
+        },
+        {
+          "unit_id": 484,
+          "file_name": "slp_4628",
+          "angle_count": 1,
+          "frame_count": 1,
+          "dx": 0,
+          "dy": 48
+        }
+      ],
+      "delta_pieces": true
     },
     "485": {
       "graphic_id": 638,
@@ -3992,8 +5028,8 @@
       "variant_count": 37
     },
     "487": {
-      "graphic_id": 2096,
-      "file_name": "slp_2394",
+      "graphic_id": 2048,
+      "file_name": "slp_1929",
       "angle_count": 1,
       "mirroring_mode": 0,
       "frame_count": 1,
@@ -4004,8 +5040,7 @@
           "angle_count": 1,
           "frame_count": 1,
           "dx": 72,
-          "dy": -36,
-          "parent": true
+          "dy": -36
         },
         {
           "unit_id": 487,
@@ -4013,7 +5048,8 @@
           "angle_count": 1,
           "frame_count": 1,
           "dx": 0,
-          "dy": 0
+          "dy": 0,
+          "parent": true
         },
         {
           "unit_id": 487,
@@ -4022,12 +5058,29 @@
           "frame_count": 1,
           "dx": -72,
           "dy": 36
+        },
+        {
+          "unit_id": 487,
+          "file_name": "slp_4522",
+          "angle_count": 1,
+          "frame_count": 10,
+          "dx": 72,
+          "dy": -36
+        },
+        {
+          "unit_id": 487,
+          "file_name": "slp_4522",
+          "angle_count": 1,
+          "frame_count": 10,
+          "dx": -72,
+          "dy": 36
         }
-      ]
+      ],
+      "delta_pieces": true
     },
     "488": {
-      "graphic_id": 2108,
-      "file_name": "slp_2406",
+      "graphic_id": 2060,
+      "file_name": "slp_1941",
       "angle_count": 1,
       "mirroring_mode": 0,
       "frame_count": 1,
@@ -4038,8 +5091,7 @@
           "angle_count": 1,
           "frame_count": 1,
           "dx": 72,
-          "dy": -36,
-          "parent": true
+          "dy": -36
         },
         {
           "unit_id": 488,
@@ -4047,7 +5099,8 @@
           "angle_count": 1,
           "frame_count": 1,
           "dx": 0,
-          "dy": 0
+          "dy": 0,
+          "parent": true
         },
         {
           "unit_id": 488,
@@ -4056,12 +5109,29 @@
           "frame_count": 1,
           "dx": -72,
           "dy": 36
+        },
+        {
+          "unit_id": 488,
+          "file_name": "slp_4523",
+          "angle_count": 1,
+          "frame_count": 10,
+          "dx": 72,
+          "dy": -36
+        },
+        {
+          "unit_id": 488,
+          "file_name": "slp_4523",
+          "angle_count": 1,
+          "frame_count": 10,
+          "dx": -72,
+          "dy": 36
         }
-      ]
+      ],
+      "delta_pieces": true
     },
     "490": {
-      "graphic_id": 2168,
-      "file_name": "slp_2394",
+      "graphic_id": 2120,
+      "file_name": "slp_2430",
       "angle_count": 1,
       "mirroring_mode": 0,
       "frame_count": 1,
@@ -4072,8 +5142,7 @@
           "angle_count": 1,
           "frame_count": 1,
           "dx": -72,
-          "dy": -36,
-          "parent": true
+          "dy": -36
         },
         {
           "unit_id": 490,
@@ -4081,7 +5150,8 @@
           "angle_count": 1,
           "frame_count": 1,
           "dx": 0,
-          "dy": 0
+          "dy": 0,
+          "parent": true
         },
         {
           "unit_id": 490,
@@ -4090,8 +5160,25 @@
           "frame_count": 1,
           "dx": 72,
           "dy": 36
+        },
+        {
+          "unit_id": 490,
+          "file_name": "slp_2390",
+          "angle_count": 1,
+          "frame_count": 1,
+          "dx": -72,
+          "dy": -36
+        },
+        {
+          "unit_id": 490,
+          "file_name": "slp_2390",
+          "angle_count": 1,
+          "frame_count": 1,
+          "dx": 72,
+          "dy": 36
         }
-      ]
+      ],
+      "delta_pieces": true
     },
     "491": {
       "graphic_id": 2180,
@@ -4124,8 +5211,25 @@
           "frame_count": 1,
           "dx": 72,
           "dy": 36
+        },
+        {
+          "unit_id": 491,
+          "file_name": "slp_2402",
+          "angle_count": 1,
+          "frame_count": 1,
+          "dx": -72,
+          "dy": -36
+        },
+        {
+          "unit_id": 491,
+          "file_name": "slp_2402",
+          "angle_count": 1,
+          "frame_count": 1,
+          "dx": 72,
+          "dy": 36
         }
-      ]
+      ],
+      "delta_pieces": true
     },
     "492": {
       "graphic_id": 2584,
@@ -5265,14 +6369,94 @@
       "file_name": "slp_927",
       "angle_count": 1,
       "mirroring_mode": 0,
-      "frame_count": 1
+      "frame_count": 1,
+      "pieces": [
+        {
+          "unit_id": 597,
+          "file_name": "slp_927",
+          "angle_count": 1,
+          "frame_count": 1,
+          "dx": 0,
+          "dy": -48,
+          "parent": true
+        },
+        {
+          "unit_id": 597,
+          "file_name": "slp_3476",
+          "angle_count": 1,
+          "frame_count": 1,
+          "dx": 0,
+          "dy": 0
+        },
+        {
+          "unit_id": 597,
+          "file_name": "slp_4648",
+          "angle_count": 1,
+          "frame_count": 1,
+          "dx": 0,
+          "dy": 0
+        },
+        {
+          "unit_id": 597,
+          "file_name": "slp_3472",
+          "angle_count": 1,
+          "frame_count": 1,
+          "dx": 0,
+          "dy": 24
+        },
+        {
+          "unit_id": 597,
+          "file_name": "slp_4644",
+          "angle_count": 1,
+          "frame_count": 1,
+          "dx": 0,
+          "dy": 24
+        },
+        {
+          "unit_id": 597,
+          "file_name": "slp_3468",
+          "angle_count": 1,
+          "frame_count": 1,
+          "dx": 0,
+          "dy": 48
+        },
+        {
+          "unit_id": 597,
+          "file_name": "slp_4640",
+          "angle_count": 1,
+          "frame_count": 1,
+          "dx": 0,
+          "dy": 48
+        }
+      ],
+      "delta_pieces": true
     },
     "598": {
       "graphic_id": 3223,
       "file_name": "slp_4330",
       "angle_count": 1,
       "mirroring_mode": 0,
-      "frame_count": 1
+      "frame_count": 1,
+      "pieces": [
+        {
+          "unit_id": 598,
+          "file_name": "slp_4330",
+          "angle_count": 1,
+          "frame_count": 1,
+          "dx": 0,
+          "dy": 0,
+          "parent": true
+        },
+        {
+          "unit_id": 598,
+          "file_name": "slp_4364",
+          "angle_count": 1,
+          "frame_count": 1,
+          "dx": 0,
+          "dy": 0
+        }
+      ],
+      "delta_pieces": true
     },
     "599": {
       "graphic_id": 4586,
@@ -5366,18 +6550,58 @@
       "frame_count": 1
     },
     "612": {
-      "graphic_id": 3037,
-      "file_name": "slp_3472",
+      "graphic_id": 5502,
+      "file_name": "slp_4644",
       "angle_count": 1,
       "mirroring_mode": 0,
-      "frame_count": 1
+      "frame_count": 1,
+      "pieces": [
+        {
+          "unit_id": 612,
+          "file_name": "slp_3472",
+          "angle_count": 1,
+          "frame_count": 1,
+          "dx": 0,
+          "dy": 0
+        },
+        {
+          "unit_id": 612,
+          "file_name": "slp_4644",
+          "angle_count": 1,
+          "frame_count": 1,
+          "dx": 0,
+          "dy": 0,
+          "parent": true
+        }
+      ],
+      "delta_pieces": true
     },
     "613": {
       "graphic_id": 3033,
       "file_name": "slp_3468",
       "angle_count": 1,
       "mirroring_mode": 0,
-      "frame_count": 1
+      "frame_count": 1,
+      "pieces": [
+        {
+          "unit_id": 613,
+          "file_name": "slp_3468",
+          "angle_count": 1,
+          "frame_count": 1,
+          "dx": 0,
+          "dy": 0,
+          "parent": true
+        },
+        {
+          "unit_id": 613,
+          "file_name": "slp_4640",
+          "angle_count": 1,
+          "frame_count": 1,
+          "dx": 0,
+          "dy": 0
+        }
+      ],
+      "delta_pieces": true
     },
     "614": {
       "graphic_id": 447,
@@ -5391,21 +6615,121 @@
       "file_name": "slp_3604",
       "angle_count": 1,
       "mirroring_mode": 0,
-      "frame_count": 1
+      "frame_count": 1,
+      "pieces": [
+        {
+          "unit_id": 615,
+          "file_name": "slp_3604",
+          "angle_count": 1,
+          "frame_count": 1,
+          "dx": 0,
+          "dy": 0,
+          "parent": true
+        },
+        {
+          "unit_id": 615,
+          "file_name": "slp_4620",
+          "angle_count": 1,
+          "frame_count": 1,
+          "dx": 0,
+          "dy": 0
+        }
+      ],
+      "delta_pieces": true
     },
     "616": {
-      "graphic_id": 3245,
-      "file_name": "slp_3600",
+      "graphic_id": 5474,
+      "file_name": "slp_4616",
       "angle_count": 1,
       "mirroring_mode": 0,
-      "frame_count": 1
+      "frame_count": 1,
+      "pieces": [
+        {
+          "unit_id": 616,
+          "file_name": "slp_3600",
+          "angle_count": 1,
+          "frame_count": 1,
+          "dx": 0,
+          "dy": 0
+        },
+        {
+          "unit_id": 616,
+          "file_name": "slp_4616",
+          "angle_count": 1,
+          "frame_count": 1,
+          "dx": 0,
+          "dy": 0,
+          "parent": true
+        }
+      ],
+      "delta_pieces": true
     },
     "617": {
       "graphic_id": 447,
       "file_name": "slp_903",
       "angle_count": 1,
       "mirroring_mode": 0,
-      "frame_count": 1
+      "frame_count": 1,
+      "pieces": [
+        {
+          "unit_id": 617,
+          "file_name": "slp_903",
+          "angle_count": 1,
+          "frame_count": 1,
+          "dx": 0,
+          "dy": -48,
+          "parent": true
+        },
+        {
+          "unit_id": 617,
+          "file_name": "slp_3608",
+          "angle_count": 1,
+          "frame_count": 1,
+          "dx": 0,
+          "dy": 0
+        },
+        {
+          "unit_id": 617,
+          "file_name": "slp_4624",
+          "angle_count": 1,
+          "frame_count": 1,
+          "dx": 0,
+          "dy": 0
+        },
+        {
+          "unit_id": 617,
+          "file_name": "slp_3604",
+          "angle_count": 1,
+          "frame_count": 1,
+          "dx": 0,
+          "dy": 24
+        },
+        {
+          "unit_id": 617,
+          "file_name": "slp_4620",
+          "angle_count": 1,
+          "frame_count": 1,
+          "dx": 0,
+          "dy": 24
+        },
+        {
+          "unit_id": 617,
+          "file_name": "slp_3600",
+          "angle_count": 1,
+          "frame_count": 1,
+          "dx": 0,
+          "dy": 48
+        },
+        {
+          "unit_id": 617,
+          "file_name": "slp_4616",
+          "angle_count": 1,
+          "frame_count": 1,
+          "dx": 0,
+          "dy": 48
+        }
+      ],
+      "delta_pieces": true
     },
     "618": {
       "graphic_id": 435,
@@ -5415,25 +6739,125 @@
       "frame_count": 1
     },
     "619": {
-      "graphic_id": 3240,
-      "file_name": "slp_3595",
+      "graphic_id": 5469,
+      "file_name": "slp_4611",
       "angle_count": 1,
       "mirroring_mode": 0,
-      "frame_count": 1
+      "frame_count": 1,
+      "pieces": [
+        {
+          "unit_id": 619,
+          "file_name": "slp_3595",
+          "angle_count": 1,
+          "frame_count": 1,
+          "dx": 0,
+          "dy": 0
+        },
+        {
+          "unit_id": 619,
+          "file_name": "slp_4611",
+          "angle_count": 1,
+          "frame_count": 1,
+          "dx": 0,
+          "dy": 0,
+          "parent": true
+        }
+      ],
+      "delta_pieces": true
     },
     "620": {
-      "graphic_id": 3239,
-      "file_name": "slp_3594",
+      "graphic_id": 5468,
+      "file_name": "slp_4610",
       "angle_count": 1,
       "mirroring_mode": 0,
-      "frame_count": 1
+      "frame_count": 1,
+      "pieces": [
+        {
+          "unit_id": 620,
+          "file_name": "slp_3594",
+          "angle_count": 1,
+          "frame_count": 1,
+          "dx": 0,
+          "dy": 0
+        },
+        {
+          "unit_id": 620,
+          "file_name": "slp_4610",
+          "angle_count": 1,
+          "frame_count": 1,
+          "dx": 0,
+          "dy": 0,
+          "parent": true
+        }
+      ],
+      "delta_pieces": true
     },
     "621": {
       "graphic_id": 435,
       "file_name": "slp_891",
       "angle_count": 1,
       "mirroring_mode": 0,
-      "frame_count": 1
+      "frame_count": 1,
+      "pieces": [
+        {
+          "unit_id": 621,
+          "file_name": "slp_891",
+          "angle_count": 1,
+          "frame_count": 1,
+          "dx": 0,
+          "dy": -48,
+          "parent": true
+        },
+        {
+          "unit_id": 621,
+          "file_name": "slp_3596",
+          "angle_count": 1,
+          "frame_count": 1,
+          "dx": 0,
+          "dy": 0
+        },
+        {
+          "unit_id": 621,
+          "file_name": "slp_4612",
+          "angle_count": 1,
+          "frame_count": 1,
+          "dx": 0,
+          "dy": 0
+        },
+        {
+          "unit_id": 621,
+          "file_name": "slp_3595",
+          "angle_count": 1,
+          "frame_count": 1,
+          "dx": 0,
+          "dy": 24
+        },
+        {
+          "unit_id": 621,
+          "file_name": "slp_4611",
+          "angle_count": 1,
+          "frame_count": 1,
+          "dx": 0,
+          "dy": 24
+        },
+        {
+          "unit_id": 621,
+          "file_name": "slp_3594",
+          "angle_count": 1,
+          "frame_count": 1,
+          "dx": 0,
+          "dy": 48
+        },
+        {
+          "unit_id": 621,
+          "file_name": "slp_4610",
+          "angle_count": 1,
+          "frame_count": 1,
+          "dx": 0,
+          "dy": 48
+        }
+      ],
+      "delta_pieces": true
     },
     "622": {
       "graphic_id": 5811,
@@ -5653,7 +7077,19 @@
           "angle_count": 1,
           "frame_count": 1,
           "dx": -144,
-          "dy": 0
+          "dy": 0,
+          "mx": -1.5,
+          "my": -1.5
+        },
+        {
+          "unit_id": 663,
+          "file_name": "slp_4522",
+          "angle_count": 1,
+          "frame_count": 10,
+          "dx": -144,
+          "dy": 0,
+          "mx": -1.5,
+          "my": -1.5
         },
         {
           "unit_id": 663,
@@ -5661,9 +7097,22 @@
           "angle_count": 1,
           "frame_count": 1,
           "dx": 144,
-          "dy": 0
+          "dy": 0,
+          "mx": 1.5,
+          "my": 1.5
+        },
+        {
+          "unit_id": 663,
+          "file_name": "slp_4522",
+          "angle_count": 1,
+          "frame_count": 10,
+          "dx": 144,
+          "dy": 0,
+          "mx": 1.5,
+          "my": 1.5
         }
-      ]
+      ],
+      "delta_pieces": true
     },
     "660": {
       "graphic_id": 3620,
@@ -5687,7 +7136,19 @@
           "angle_count": 1,
           "frame_count": 1,
           "dx": -144,
-          "dy": 0
+          "dy": 0,
+          "mx": -1.5,
+          "my": -1.5
+        },
+        {
+          "unit_id": 663,
+          "file_name": "slp_4522",
+          "angle_count": 1,
+          "frame_count": 10,
+          "dx": -144,
+          "dy": 0,
+          "mx": -1.5,
+          "my": -1.5
         },
         {
           "unit_id": 663,
@@ -5695,9 +7156,22 @@
           "angle_count": 1,
           "frame_count": 1,
           "dx": 144,
-          "dy": 0
+          "dy": 0,
+          "mx": 1.5,
+          "my": 1.5
+        },
+        {
+          "unit_id": 663,
+          "file_name": "slp_4522",
+          "angle_count": 1,
+          "frame_count": 10,
+          "dx": 144,
+          "dy": 0,
+          "mx": 1.5,
+          "my": 1.5
         }
-      ]
+      ],
+      "delta_pieces": true
     },
     "661": {
       "graphic_id": 3632,
@@ -5721,7 +7195,19 @@
           "angle_count": 1,
           "frame_count": 1,
           "dx": -144,
-          "dy": 0
+          "dy": 0,
+          "mx": -1.5,
+          "my": -1.5
+        },
+        {
+          "unit_id": 663,
+          "file_name": "slp_4522",
+          "angle_count": 1,
+          "frame_count": 10,
+          "dx": -144,
+          "dy": 0,
+          "mx": -1.5,
+          "my": -1.5
         },
         {
           "unit_id": 663,
@@ -5729,9 +7215,22 @@
           "angle_count": 1,
           "frame_count": 1,
           "dx": 144,
-          "dy": 0
+          "dy": 0,
+          "mx": 1.5,
+          "my": 1.5
+        },
+        {
+          "unit_id": 663,
+          "file_name": "slp_4522",
+          "angle_count": 1,
+          "frame_count": 10,
+          "dx": 144,
+          "dy": 0,
+          "mx": 1.5,
+          "my": 1.5
         }
-      ]
+      ],
+      "delta_pieces": true
     },
     "662": {
       "graphic_id": 3644,
@@ -5755,7 +7254,19 @@
           "angle_count": 1,
           "frame_count": 1,
           "dx": -144,
-          "dy": 0
+          "dy": 0,
+          "mx": -1.5,
+          "my": -1.5
+        },
+        {
+          "unit_id": 663,
+          "file_name": "slp_4522",
+          "angle_count": 1,
+          "frame_count": 10,
+          "dx": -144,
+          "dy": 0,
+          "mx": -1.5,
+          "my": -1.5
         },
         {
           "unit_id": 663,
@@ -5763,9 +7274,22 @@
           "angle_count": 1,
           "frame_count": 1,
           "dx": 144,
-          "dy": 0
+          "dy": 0,
+          "mx": 1.5,
+          "my": 1.5
+        },
+        {
+          "unit_id": 663,
+          "file_name": "slp_4522",
+          "angle_count": 1,
+          "frame_count": 10,
+          "dx": 144,
+          "dy": 0,
+          "mx": 1.5,
+          "my": 1.5
         }
-      ]
+      ],
+      "delta_pieces": true
     },
     "663": {
       "graphic_id": 2096,
@@ -5782,8 +7306,17 @@
           "dx": 0,
           "dy": 0,
           "parent": true
+        },
+        {
+          "unit_id": 663,
+          "file_name": "slp_4522",
+          "angle_count": 1,
+          "frame_count": 10,
+          "dx": 0,
+          "dy": 0
         }
-      ]
+      ],
+      "delta_pieces": true
     },
     "664": {
       "graphic_id": 2108,
@@ -5800,12 +7333,21 @@
           "dx": 0,
           "dy": 0,
           "parent": true
+        },
+        {
+          "unit_id": 664,
+          "file_name": "slp_4523",
+          "angle_count": 1,
+          "frame_count": 10,
+          "dx": 0,
+          "dy": 0
         }
-      ]
+      ],
+      "delta_pieces": true
     },
     "665": {
-      "graphic_id": 3656,
-      "file_name": "slp_2394",
+      "graphic_id": 3608,
+      "file_name": "slp_4002",
       "angle_count": 1,
       "mirroring_mode": 0,
       "frame_count": 1,
@@ -5816,8 +7358,7 @@
           "angle_count": 1,
           "frame_count": 1,
           "dx": -144,
-          "dy": 0,
-          "parent": true
+          "dy": 0
         },
         {
           "unit_id": 665,
@@ -5825,7 +7366,8 @@
           "angle_count": 1,
           "frame_count": 1,
           "dx": 0,
-          "dy": 0
+          "dy": 0,
+          "parent": true
         },
         {
           "unit_id": 665,
@@ -5834,12 +7376,29 @@
           "frame_count": 1,
           "dx": 144,
           "dy": 0
+        },
+        {
+          "unit_id": 665,
+          "file_name": "slp_2390",
+          "angle_count": 1,
+          "frame_count": 1,
+          "dx": -144,
+          "dy": 0
+        },
+        {
+          "unit_id": 665,
+          "file_name": "slp_2390",
+          "angle_count": 1,
+          "frame_count": 1,
+          "dx": 144,
+          "dy": 0
         }
-      ]
+      ],
+      "delta_pieces": true
     },
     "666": {
-      "graphic_id": 3668,
-      "file_name": "slp_2406",
+      "graphic_id": 3620,
+      "file_name": "slp_4014",
       "angle_count": 1,
       "mirroring_mode": 0,
       "frame_count": 1,
@@ -5850,8 +7409,7 @@
           "angle_count": 1,
           "frame_count": 1,
           "dx": -144,
-          "dy": 0,
-          "parent": true
+          "dy": 0
         },
         {
           "unit_id": 666,
@@ -5859,7 +7417,8 @@
           "angle_count": 1,
           "frame_count": 1,
           "dx": 0,
-          "dy": 0
+          "dy": 0,
+          "parent": true
         },
         {
           "unit_id": 666,
@@ -5868,8 +7427,25 @@
           "frame_count": 1,
           "dx": 144,
           "dy": 0
+        },
+        {
+          "unit_id": 666,
+          "file_name": "slp_2402",
+          "angle_count": 1,
+          "frame_count": 1,
+          "dx": -144,
+          "dy": 0
+        },
+        {
+          "unit_id": 666,
+          "file_name": "slp_2402",
+          "angle_count": 1,
+          "frame_count": 1,
+          "dx": 144,
+          "dy": 0
         }
-      ]
+      ],
+      "delta_pieces": true
     },
     "667": {
       "graphic_id": 3704,
@@ -5878,6 +7454,26 @@
       "mirroring_mode": 0,
       "frame_count": 1,
       "pieces": [
+        {
+          "unit_id": 671,
+          "file_name": "slp_2394",
+          "angle_count": 1,
+          "frame_count": 1,
+          "dx": 0,
+          "dy": -72,
+          "mx": 1.5,
+          "my": -1.5
+        },
+        {
+          "unit_id": 671,
+          "file_name": "slp_4522",
+          "angle_count": 1,
+          "frame_count": 10,
+          "dx": 0,
+          "dy": -72,
+          "mx": 1.5,
+          "my": -1.5
+        },
         {
           "unit_id": 667,
           "file_name": "slp_4090",
@@ -5893,17 +7489,22 @@
           "angle_count": 1,
           "frame_count": 1,
           "dx": 0,
-          "dy": -72
+          "dy": 72,
+          "mx": -1.5,
+          "my": 1.5
         },
         {
           "unit_id": 671,
-          "file_name": "slp_2394",
+          "file_name": "slp_4522",
           "angle_count": 1,
-          "frame_count": 1,
+          "frame_count": 10,
           "dx": 0,
-          "dy": 72
+          "dy": 72,
+          "mx": -1.5,
+          "my": 1.5
         }
-      ]
+      ],
+      "delta_pieces": true
     },
     "668": {
       "graphic_id": 3716,
@@ -5912,6 +7513,26 @@
       "mirroring_mode": 0,
       "frame_count": 1,
       "pieces": [
+        {
+          "unit_id": 671,
+          "file_name": "slp_2394",
+          "angle_count": 1,
+          "frame_count": 1,
+          "dx": 0,
+          "dy": -72,
+          "mx": 1.5,
+          "my": -1.5
+        },
+        {
+          "unit_id": 671,
+          "file_name": "slp_4522",
+          "angle_count": 1,
+          "frame_count": 10,
+          "dx": 0,
+          "dy": -72,
+          "mx": 1.5,
+          "my": -1.5
+        },
         {
           "unit_id": 668,
           "file_name": "slp_4102",
@@ -5927,17 +7548,22 @@
           "angle_count": 1,
           "frame_count": 1,
           "dx": 0,
-          "dy": -72
+          "dy": 72,
+          "mx": -1.5,
+          "my": 1.5
         },
         {
           "unit_id": 671,
-          "file_name": "slp_2394",
+          "file_name": "slp_4522",
           "angle_count": 1,
-          "frame_count": 1,
+          "frame_count": 10,
           "dx": 0,
-          "dy": 72
+          "dy": 72,
+          "mx": -1.5,
+          "my": 1.5
         }
-      ]
+      ],
+      "delta_pieces": true
     },
     "669": {
       "graphic_id": 3728,
@@ -5946,6 +7572,26 @@
       "mirroring_mode": 0,
       "frame_count": 1,
       "pieces": [
+        {
+          "unit_id": 671,
+          "file_name": "slp_2394",
+          "angle_count": 1,
+          "frame_count": 1,
+          "dx": 0,
+          "dy": -72,
+          "mx": 1.5,
+          "my": -1.5
+        },
+        {
+          "unit_id": 671,
+          "file_name": "slp_4522",
+          "angle_count": 1,
+          "frame_count": 10,
+          "dx": 0,
+          "dy": -72,
+          "mx": 1.5,
+          "my": -1.5
+        },
         {
           "unit_id": 669,
           "file_name": "slp_4114",
@@ -5961,17 +7607,22 @@
           "angle_count": 1,
           "frame_count": 1,
           "dx": 0,
-          "dy": -72
+          "dy": 72,
+          "mx": -1.5,
+          "my": 1.5
         },
         {
           "unit_id": 671,
-          "file_name": "slp_2394",
+          "file_name": "slp_4522",
           "angle_count": 1,
-          "frame_count": 1,
+          "frame_count": 10,
           "dx": 0,
-          "dy": 72
+          "dy": 72,
+          "mx": -1.5,
+          "my": 1.5
         }
-      ]
+      ],
+      "delta_pieces": true
     },
     "670": {
       "graphic_id": 3740,
@@ -5980,6 +7631,26 @@
       "mirroring_mode": 0,
       "frame_count": 1,
       "pieces": [
+        {
+          "unit_id": 671,
+          "file_name": "slp_2394",
+          "angle_count": 1,
+          "frame_count": 1,
+          "dx": 0,
+          "dy": -72,
+          "mx": 1.5,
+          "my": -1.5
+        },
+        {
+          "unit_id": 671,
+          "file_name": "slp_4522",
+          "angle_count": 1,
+          "frame_count": 10,
+          "dx": 0,
+          "dy": -72,
+          "mx": 1.5,
+          "my": -1.5
+        },
         {
           "unit_id": 670,
           "file_name": "slp_4126",
@@ -5995,17 +7666,22 @@
           "angle_count": 1,
           "frame_count": 1,
           "dx": 0,
-          "dy": -72
+          "dy": 72,
+          "mx": -1.5,
+          "my": 1.5
         },
         {
           "unit_id": 671,
-          "file_name": "slp_2394",
+          "file_name": "slp_4522",
           "angle_count": 1,
-          "frame_count": 1,
+          "frame_count": 10,
           "dx": 0,
-          "dy": 72
+          "dy": 72,
+          "mx": -1.5,
+          "my": 1.5
         }
-      ]
+      ],
+      "delta_pieces": true
     },
     "671": {
       "graphic_id": 2096,
@@ -6022,8 +7698,17 @@
           "dx": 0,
           "dy": 0,
           "parent": true
+        },
+        {
+          "unit_id": 671,
+          "file_name": "slp_4522",
+          "angle_count": 1,
+          "frame_count": 10,
+          "dx": 0,
+          "dy": 0
         }
-      ]
+      ],
+      "delta_pieces": true
     },
     "672": {
       "graphic_id": 2108,
@@ -6040,8 +7725,17 @@
           "dx": 0,
           "dy": 0,
           "parent": true
+        },
+        {
+          "unit_id": 672,
+          "file_name": "slp_4523",
+          "angle_count": 1,
+          "frame_count": 10,
+          "dx": 0,
+          "dy": 0
         }
-      ]
+      ],
+      "delta_pieces": true
     },
     "673": {
       "graphic_id": 3752,
@@ -6074,8 +7768,25 @@
           "frame_count": 1,
           "dx": 0,
           "dy": 72
+        },
+        {
+          "unit_id": 673,
+          "file_name": "slp_2390",
+          "angle_count": 1,
+          "frame_count": 1,
+          "dx": 0,
+          "dy": -72
+        },
+        {
+          "unit_id": 673,
+          "file_name": "slp_2390",
+          "angle_count": 1,
+          "frame_count": 1,
+          "dx": 0,
+          "dy": 72
         }
-      ]
+      ],
+      "delta_pieces": true
     },
     "674": {
       "graphic_id": 3764,
@@ -6108,8 +7819,25 @@
           "frame_count": 1,
           "dx": 0,
           "dy": 72
+        },
+        {
+          "unit_id": 674,
+          "file_name": "slp_2402",
+          "angle_count": 1,
+          "frame_count": 1,
+          "dx": 0,
+          "dy": -72
+        },
+        {
+          "unit_id": 674,
+          "file_name": "slp_2402",
+          "angle_count": 1,
+          "frame_count": 1,
+          "dx": 0,
+          "dy": 72
         }
-      ]
+      ],
+      "delta_pieces": true
     },
     "675": {
       "graphic_id": 3790,
@@ -6897,13 +8625,33 @@
       "frame_count": 1
     },
     "788": {
-      "graphic_id": 6594,
-      "file_name": "slp_4914",
+      "graphic_id": 6595,
+      "file_name": "slp_4915",
       "angle_count": 5,
       "mirroring_mode": 0,
-      "frame_count": 9,
+      "frame_count": 1,
       "rotation_is_variant": true,
-      "variant_count": 5
+      "variant_count": 5,
+      "pieces": [
+        {
+          "unit_id": 788,
+          "file_name": "slp_4915",
+          "angle_count": 5,
+          "frame_count": 1,
+          "dx": 0,
+          "dy": 0,
+          "parent": true
+        },
+        {
+          "unit_id": 788,
+          "file_name": "slp_4914",
+          "angle_count": 5,
+          "frame_count": 9,
+          "dx": 0,
+          "dy": 0
+        }
+      ],
+      "delta_pieces": true
     },
     "789": {
       "graphic_id": 6497,
@@ -6912,6 +8660,26 @@
       "mirroring_mode": 0,
       "frame_count": 1,
       "pieces": [
+        {
+          "unit_id": 791,
+          "file_name": "slp_4884",
+          "angle_count": 1,
+          "frame_count": 1,
+          "dx": 72,
+          "dy": -36,
+          "mx": 1.5,
+          "my": 0.0
+        },
+        {
+          "unit_id": 791,
+          "file_name": "slp_4883",
+          "angle_count": 1,
+          "frame_count": 10,
+          "dx": 72,
+          "dy": -36,
+          "mx": 1.5,
+          "my": 0.0
+        },
         {
           "unit_id": 789,
           "file_name": "slp_4878",
@@ -6923,21 +8691,26 @@
         },
         {
           "unit_id": 791,
-          "file_name": "slp_4883",
+          "file_name": "slp_4884",
           "angle_count": 1,
-          "frame_count": 10,
+          "frame_count": 1,
           "dx": -72,
-          "dy": 36
+          "dy": 36,
+          "mx": -1.5,
+          "my": 0.0
         },
         {
           "unit_id": 791,
           "file_name": "slp_4883",
           "angle_count": 1,
           "frame_count": 10,
-          "dx": 72,
-          "dy": -36
+          "dx": -72,
+          "dy": 36,
+          "mx": -1.5,
+          "my": 0.0
         }
-      ]
+      ],
+      "delta_pieces": true
     },
     "790": {
       "graphic_id": 6500,
@@ -6946,6 +8719,26 @@
       "mirroring_mode": 0,
       "frame_count": 1,
       "pieces": [
+        {
+          "unit_id": 791,
+          "file_name": "slp_4884",
+          "angle_count": 1,
+          "frame_count": 1,
+          "dx": 72,
+          "dy": -36,
+          "mx": 1.5,
+          "my": 0.0
+        },
+        {
+          "unit_id": 791,
+          "file_name": "slp_4883",
+          "angle_count": 1,
+          "frame_count": 10,
+          "dx": 72,
+          "dy": -36,
+          "mx": 1.5,
+          "my": 0.0
+        },
         {
           "unit_id": 790,
           "file_name": "slp_4881",
@@ -6957,43 +8750,57 @@
         },
         {
           "unit_id": 791,
-          "file_name": "slp_4883",
+          "file_name": "slp_4884",
           "angle_count": 1,
-          "frame_count": 10,
+          "frame_count": 1,
           "dx": -72,
-          "dy": 36
+          "dy": 36,
+          "mx": -1.5,
+          "my": 0.0
         },
         {
           "unit_id": 791,
           "file_name": "slp_4883",
           "angle_count": 1,
           "frame_count": 10,
-          "dx": 72,
-          "dy": -36
+          "dx": -72,
+          "dy": 36,
+          "mx": -1.5,
+          "my": 0.0
         }
-      ]
+      ],
+      "delta_pieces": true
     },
     "791": {
-      "graphic_id": 6505,
-      "file_name": "slp_4883",
+      "graphic_id": 6506,
+      "file_name": "slp_4884",
       "angle_count": 1,
       "mirroring_mode": 0,
-      "frame_count": 10,
+      "frame_count": 1,
       "pieces": [
+        {
+          "unit_id": 791,
+          "file_name": "slp_4884",
+          "angle_count": 1,
+          "frame_count": 1,
+          "dx": 0,
+          "dy": 0,
+          "parent": true
+        },
         {
           "unit_id": 791,
           "file_name": "slp_4883",
           "angle_count": 1,
           "frame_count": 10,
           "dx": 0,
-          "dy": 0,
-          "parent": true
+          "dy": 0
         }
-      ]
+      ],
+      "delta_pieces": true
     },
     "792": {
-      "graphic_id": 6506,
-      "file_name": "slp_4884",
+      "graphic_id": 6497,
+      "file_name": "slp_4878",
       "angle_count": 1,
       "mirroring_mode": 0,
       "frame_count": 1,
@@ -7004,8 +8811,7 @@
           "angle_count": 1,
           "frame_count": 1,
           "dx": 72,
-          "dy": -36,
-          "parent": true
+          "dy": -36
         },
         {
           "unit_id": 792,
@@ -7013,7 +8819,8 @@
           "angle_count": 1,
           "frame_count": 1,
           "dx": 0,
-          "dy": 0
+          "dy": 0,
+          "parent": true
         },
         {
           "unit_id": 792,
@@ -7022,8 +8829,25 @@
           "frame_count": 1,
           "dx": -72,
           "dy": 36
+        },
+        {
+          "unit_id": 792,
+          "file_name": "slp_4883",
+          "angle_count": 1,
+          "frame_count": 10,
+          "dx": 72,
+          "dy": -36
+        },
+        {
+          "unit_id": 792,
+          "file_name": "slp_4883",
+          "angle_count": 1,
+          "frame_count": 10,
+          "dx": -72,
+          "dy": 36
         }
-      ]
+      ],
+      "delta_pieces": true
     },
     "793": {
       "graphic_id": 6518,
@@ -7032,6 +8856,26 @@
       "mirroring_mode": 0,
       "frame_count": 1,
       "pieces": [
+        {
+          "unit_id": 795,
+          "file_name": "slp_4884",
+          "angle_count": 1,
+          "frame_count": 1,
+          "dx": -72,
+          "dy": -36,
+          "mx": 0.0,
+          "my": -1.5
+        },
+        {
+          "unit_id": 795,
+          "file_name": "slp_4883",
+          "angle_count": 1,
+          "frame_count": 10,
+          "dx": -72,
+          "dy": -36,
+          "mx": 0.0,
+          "my": -1.5
+        },
         {
           "unit_id": 793,
           "file_name": "slp_4889",
@@ -7043,21 +8887,26 @@
         },
         {
           "unit_id": 795,
-          "file_name": "slp_4883",
+          "file_name": "slp_4884",
           "angle_count": 1,
-          "frame_count": 10,
+          "frame_count": 1,
           "dx": 72,
-          "dy": 36
+          "dy": 36,
+          "mx": 0.0,
+          "my": 1.5
         },
         {
           "unit_id": 795,
           "file_name": "slp_4883",
           "angle_count": 1,
           "frame_count": 10,
-          "dx": -72,
-          "dy": -36
+          "dx": 72,
+          "dy": 36,
+          "mx": 0.0,
+          "my": 1.5
         }
-      ]
+      ],
+      "delta_pieces": true
     },
     "794": {
       "graphic_id": 6521,
@@ -7066,6 +8915,26 @@
       "mirroring_mode": 0,
       "frame_count": 1,
       "pieces": [
+        {
+          "unit_id": 795,
+          "file_name": "slp_4884",
+          "angle_count": 1,
+          "frame_count": 1,
+          "dx": -72,
+          "dy": -36,
+          "mx": 0.0,
+          "my": -1.5
+        },
+        {
+          "unit_id": 795,
+          "file_name": "slp_4883",
+          "angle_count": 1,
+          "frame_count": 10,
+          "dx": -72,
+          "dy": -36,
+          "mx": 0.0,
+          "my": -1.5
+        },
         {
           "unit_id": 794,
           "file_name": "slp_4892",
@@ -7077,43 +8946,57 @@
         },
         {
           "unit_id": 795,
-          "file_name": "slp_4883",
+          "file_name": "slp_4884",
           "angle_count": 1,
-          "frame_count": 10,
+          "frame_count": 1,
           "dx": 72,
-          "dy": 36
+          "dy": 36,
+          "mx": 0.0,
+          "my": 1.5
         },
         {
           "unit_id": 795,
           "file_name": "slp_4883",
           "angle_count": 1,
           "frame_count": 10,
-          "dx": -72,
-          "dy": -36
+          "dx": 72,
+          "dy": 36,
+          "mx": 0.0,
+          "my": 1.5
         }
-      ]
+      ],
+      "delta_pieces": true
     },
     "795": {
-      "graphic_id": 6505,
-      "file_name": "slp_4883",
+      "graphic_id": 6506,
+      "file_name": "slp_4884",
       "angle_count": 1,
       "mirroring_mode": 0,
-      "frame_count": 10,
+      "frame_count": 1,
       "pieces": [
+        {
+          "unit_id": 795,
+          "file_name": "slp_4884",
+          "angle_count": 1,
+          "frame_count": 1,
+          "dx": 0,
+          "dy": 0,
+          "parent": true
+        },
         {
           "unit_id": 795,
           "file_name": "slp_4883",
           "angle_count": 1,
           "frame_count": 10,
           "dx": 0,
-          "dy": 0,
-          "parent": true
+          "dy": 0
         }
-      ]
+      ],
+      "delta_pieces": true
     },
     "796": {
-      "graphic_id": 6527,
-      "file_name": "slp_4884",
+      "graphic_id": 6518,
+      "file_name": "slp_4889",
       "angle_count": 1,
       "mirroring_mode": 0,
       "frame_count": 1,
@@ -7124,8 +9007,7 @@
           "angle_count": 1,
           "frame_count": 1,
           "dx": -72,
-          "dy": -36,
-          "parent": true
+          "dy": -36
         },
         {
           "unit_id": 796,
@@ -7133,7 +9015,8 @@
           "angle_count": 1,
           "frame_count": 1,
           "dx": 0,
-          "dy": 0
+          "dy": 0,
+          "parent": true
         },
         {
           "unit_id": 796,
@@ -7142,8 +9025,25 @@
           "frame_count": 1,
           "dx": 72,
           "dy": 36
+        },
+        {
+          "unit_id": 796,
+          "file_name": "slp_4883",
+          "angle_count": 1,
+          "frame_count": 1,
+          "dx": -72,
+          "dy": -36
+        },
+        {
+          "unit_id": 796,
+          "file_name": "slp_4883",
+          "angle_count": 1,
+          "frame_count": 1,
+          "dx": 72,
+          "dy": 36
         }
-      ]
+      ],
+      "delta_pieces": true
     },
     "797": {
       "graphic_id": 6539,
@@ -7163,11 +9063,33 @@
         },
         {
           "unit_id": 799,
+          "file_name": "slp_4884",
+          "angle_count": 1,
+          "frame_count": 1,
+          "dx": -144,
+          "dy": 0,
+          "mx": -1.5,
+          "my": -1.5
+        },
+        {
+          "unit_id": 799,
           "file_name": "slp_4883",
           "angle_count": 1,
           "frame_count": 10,
           "dx": -144,
-          "dy": 0
+          "dy": 0,
+          "mx": -1.5,
+          "my": -1.5
+        },
+        {
+          "unit_id": 799,
+          "file_name": "slp_4884",
+          "angle_count": 1,
+          "frame_count": 1,
+          "dx": 144,
+          "dy": 0,
+          "mx": 1.5,
+          "my": 1.5
         },
         {
           "unit_id": 799,
@@ -7175,9 +9097,12 @@
           "angle_count": 1,
           "frame_count": 10,
           "dx": 144,
-          "dy": 0
+          "dy": 0,
+          "mx": 1.5,
+          "my": 1.5
         }
-      ]
+      ],
+      "delta_pieces": true
     },
     "798": {
       "graphic_id": 6542,
@@ -7197,11 +9122,33 @@
         },
         {
           "unit_id": 799,
+          "file_name": "slp_4884",
+          "angle_count": 1,
+          "frame_count": 1,
+          "dx": -144,
+          "dy": 0,
+          "mx": -1.5,
+          "my": -1.5
+        },
+        {
+          "unit_id": 799,
           "file_name": "slp_4883",
           "angle_count": 1,
           "frame_count": 10,
           "dx": -144,
-          "dy": 0
+          "dy": 0,
+          "mx": -1.5,
+          "my": -1.5
+        },
+        {
+          "unit_id": 799,
+          "file_name": "slp_4884",
+          "angle_count": 1,
+          "frame_count": 1,
+          "dx": 144,
+          "dy": 0,
+          "mx": 1.5,
+          "my": 1.5
         },
         {
           "unit_id": 799,
@@ -7209,31 +9156,43 @@
           "angle_count": 1,
           "frame_count": 10,
           "dx": 144,
-          "dy": 0
+          "dy": 0,
+          "mx": 1.5,
+          "my": 1.5
         }
-      ]
+      ],
+      "delta_pieces": true
     },
     "799": {
-      "graphic_id": 6505,
-      "file_name": "slp_4883",
+      "graphic_id": 6506,
+      "file_name": "slp_4884",
       "angle_count": 1,
       "mirroring_mode": 0,
-      "frame_count": 10,
+      "frame_count": 1,
       "pieces": [
+        {
+          "unit_id": 799,
+          "file_name": "slp_4884",
+          "angle_count": 1,
+          "frame_count": 1,
+          "dx": 0,
+          "dy": 0,
+          "parent": true
+        },
         {
           "unit_id": 799,
           "file_name": "slp_4883",
           "angle_count": 1,
           "frame_count": 10,
           "dx": 0,
-          "dy": 0,
-          "parent": true
+          "dy": 0
         }
-      ]
+      ],
+      "delta_pieces": true
     },
     "800": {
-      "graphic_id": 6548,
-      "file_name": "slp_4884",
+      "graphic_id": 6539,
+      "file_name": "slp_4897",
       "angle_count": 1,
       "mirroring_mode": 0,
       "frame_count": 1,
@@ -7244,8 +9203,7 @@
           "angle_count": 1,
           "frame_count": 1,
           "dx": -144,
-          "dy": 0,
-          "parent": true
+          "dy": 0
         },
         {
           "unit_id": 800,
@@ -7253,7 +9211,8 @@
           "angle_count": 1,
           "frame_count": 1,
           "dx": 0,
-          "dy": 0
+          "dy": 0,
+          "parent": true
         },
         {
           "unit_id": 800,
@@ -7262,8 +9221,25 @@
           "frame_count": 1,
           "dx": 144,
           "dy": 0
+        },
+        {
+          "unit_id": 800,
+          "file_name": "slp_4883",
+          "angle_count": 1,
+          "frame_count": 1,
+          "dx": -144,
+          "dy": 0
+        },
+        {
+          "unit_id": 800,
+          "file_name": "slp_4883",
+          "angle_count": 1,
+          "frame_count": 1,
+          "dx": 144,
+          "dy": 0
         }
-      ]
+      ],
+      "delta_pieces": true
     },
     "801": {
       "graphic_id": 6560,
@@ -7272,6 +9248,26 @@
       "mirroring_mode": 0,
       "frame_count": 1,
       "pieces": [
+        {
+          "unit_id": 803,
+          "file_name": "slp_4884",
+          "angle_count": 1,
+          "frame_count": 1,
+          "dx": 0,
+          "dy": -72,
+          "mx": 1.5,
+          "my": -1.5
+        },
+        {
+          "unit_id": 803,
+          "file_name": "slp_4883",
+          "angle_count": 1,
+          "frame_count": 10,
+          "dx": 0,
+          "dy": -72,
+          "mx": 1.5,
+          "my": -1.5
+        },
         {
           "unit_id": 801,
           "file_name": "slp_4905",
@@ -7283,11 +9279,13 @@
         },
         {
           "unit_id": 803,
-          "file_name": "slp_4883",
+          "file_name": "slp_4884",
           "angle_count": 1,
-          "frame_count": 10,
+          "frame_count": 1,
           "dx": 0,
-          "dy": -72
+          "dy": 72,
+          "mx": -1.5,
+          "my": 1.5
         },
         {
           "unit_id": 803,
@@ -7295,9 +9293,12 @@
           "angle_count": 1,
           "frame_count": 10,
           "dx": 0,
-          "dy": 72
+          "dy": 72,
+          "mx": -1.5,
+          "my": 1.5
         }
-      ]
+      ],
+      "delta_pieces": true
     },
     "802": {
       "graphic_id": 6563,
@@ -7307,8 +9308,67 @@
       "frame_count": 1,
       "pieces": [
         {
+          "unit_id": 803,
+          "file_name": "slp_4884",
+          "angle_count": 1,
+          "frame_count": 1,
+          "dx": 0,
+          "dy": -72,
+          "mx": 1.5,
+          "my": -1.5
+        },
+        {
+          "unit_id": 803,
+          "file_name": "slp_4883",
+          "angle_count": 1,
+          "frame_count": 10,
+          "dx": 0,
+          "dy": -72,
+          "mx": 1.5,
+          "my": -1.5
+        },
+        {
           "unit_id": 802,
           "file_name": "slp_4908",
+          "angle_count": 1,
+          "frame_count": 1,
+          "dx": 0,
+          "dy": 0,
+          "parent": true
+        },
+        {
+          "unit_id": 803,
+          "file_name": "slp_4884",
+          "angle_count": 1,
+          "frame_count": 1,
+          "dx": 0,
+          "dy": 72,
+          "mx": -1.5,
+          "my": 1.5
+        },
+        {
+          "unit_id": 803,
+          "file_name": "slp_4883",
+          "angle_count": 1,
+          "frame_count": 10,
+          "dx": 0,
+          "dy": 72,
+          "mx": -1.5,
+          "my": 1.5
+        }
+      ],
+      "delta_pieces": true
+    },
+    "803": {
+      "graphic_id": 6506,
+      "file_name": "slp_4884",
+      "angle_count": 1,
+      "mirroring_mode": 0,
+      "frame_count": 1,
+      "pieces": [
+        {
+          "unit_id": 803,
+          "file_name": "slp_4884",
           "angle_count": 1,
           "frame_count": 1,
           "dx": 0,
@@ -7321,35 +9381,10 @@
           "angle_count": 1,
           "frame_count": 10,
           "dx": 0,
-          "dy": -72
-        },
-        {
-          "unit_id": 803,
-          "file_name": "slp_4883",
-          "angle_count": 1,
-          "frame_count": 10,
-          "dx": 0,
-          "dy": 72
+          "dy": 0
         }
-      ]
-    },
-    "803": {
-      "graphic_id": 6505,
-      "file_name": "slp_4883",
-      "angle_count": 1,
-      "mirroring_mode": 0,
-      "frame_count": 10,
-      "pieces": [
-        {
-          "unit_id": 803,
-          "file_name": "slp_4883",
-          "angle_count": 1,
-          "frame_count": 10,
-          "dx": 0,
-          "dy": 0,
-          "parent": true
-        }
-      ]
+      ],
+      "delta_pieces": true
     },
     "804": {
       "graphic_id": 6569,
@@ -7382,8 +9417,25 @@
           "frame_count": 1,
           "dx": 0,
           "dy": 72
+        },
+        {
+          "unit_id": 804,
+          "file_name": "slp_4883",
+          "angle_count": 1,
+          "frame_count": 1,
+          "dx": 0,
+          "dy": -72
+        },
+        {
+          "unit_id": 804,
+          "file_name": "slp_4883",
+          "angle_count": 1,
+          "frame_count": 1,
+          "dx": 0,
+          "dy": 72
         }
-      ]
+      ],
+      "delta_pieces": true
     },
     "805": {
       "graphic_id": 216,
@@ -7391,6 +9443,26 @@
       "angle_count": 1,
       "mirroring_mode": 0,
       "frame_count": 1,
+      "pieces": [
+        {
+          "unit_id": 805,
+          "file_name": "slp_376",
+          "angle_count": 1,
+          "frame_count": 1,
+          "dx": 0,
+          "dy": 0,
+          "parent": true
+        },
+        {
+          "unit_id": 805,
+          "file_name": "slp_4518",
+          "angle_count": 1,
+          "frame_count": 60,
+          "dx": 0,
+          "dy": 0
+        }
+      ],
+      "delta_pieces": true,
       "garrison_flags": [
         {
           "unit_id": 805,
@@ -7408,6 +9480,26 @@
       "angle_count": 1,
       "mirroring_mode": 0,
       "frame_count": 1,
+      "pieces": [
+        {
+          "unit_id": 806,
+          "file_name": "slp_388",
+          "angle_count": 1,
+          "frame_count": 1,
+          "dx": 0,
+          "dy": 0,
+          "parent": true
+        },
+        {
+          "unit_id": 806,
+          "file_name": "slp_4518",
+          "angle_count": 1,
+          "frame_count": 60,
+          "dx": 0,
+          "dy": 0
+        }
+      ],
+      "delta_pieces": true,
       "garrison_flags": [
         {
           "unit_id": 806,
@@ -7425,6 +9517,26 @@
       "angle_count": 1,
       "mirroring_mode": 0,
       "frame_count": 1,
+      "pieces": [
+        {
+          "unit_id": 807,
+          "file_name": "slp_400",
+          "angle_count": 1,
+          "frame_count": 1,
+          "dx": 0,
+          "dy": 0,
+          "parent": true
+        },
+        {
+          "unit_id": 807,
+          "file_name": "slp_4518",
+          "angle_count": 1,
+          "frame_count": 60,
+          "dx": 0,
+          "dy": 0
+        }
+      ],
+      "delta_pieces": true,
       "garrison_flags": [
         {
           "unit_id": 807,
@@ -7442,6 +9554,26 @@
       "angle_count": 1,
       "mirroring_mode": 0,
       "frame_count": 1,
+      "pieces": [
+        {
+          "unit_id": 808,
+          "file_name": "slp_400",
+          "angle_count": 1,
+          "frame_count": 1,
+          "dx": 0,
+          "dy": 0,
+          "parent": true
+        },
+        {
+          "unit_id": 808,
+          "file_name": "slp_4518",
+          "angle_count": 1,
+          "frame_count": 60,
+          "dx": 0,
+          "dy": 0
+        }
+      ],
+      "delta_pieces": true,
       "garrison_flags": [
         {
           "unit_id": 808,
@@ -7600,11 +9732,31 @@
       "frame_count": 1
     },
     "827": {
-      "graphic_id": 7239,
-      "file_name": "slp_5210",
+      "graphic_id": 7286,
+      "file_name": "slp_5239",
       "angle_count": 8,
       "mirroring_mode": 6,
-      "frame_count": 14
+      "frame_count": 1,
+      "pieces": [
+        {
+          "unit_id": 827,
+          "file_name": "slp_5239",
+          "angle_count": 8,
+          "frame_count": 1,
+          "dx": 0,
+          "dy": 0,
+          "parent": true
+        },
+        {
+          "unit_id": 827,
+          "file_name": "slp_5210",
+          "angle_count": 8,
+          "frame_count": 14,
+          "dx": 0,
+          "dy": 0
+        }
+      ],
+      "delta_pieces": true
     },
     "828": {
       "graphic_id": 7240,
@@ -7616,11 +9768,31 @@
       "variant_count": 5
     },
     "829": {
-      "graphic_id": 7239,
-      "file_name": "slp_5210",
+      "graphic_id": 7286,
+      "file_name": "slp_5239",
       "angle_count": 8,
       "mirroring_mode": 6,
-      "frame_count": 14
+      "frame_count": 1,
+      "pieces": [
+        {
+          "unit_id": 829,
+          "file_name": "slp_5239",
+          "angle_count": 8,
+          "frame_count": 1,
+          "dx": 0,
+          "dy": 0,
+          "parent": true
+        },
+        {
+          "unit_id": 829,
+          "file_name": "slp_5210",
+          "angle_count": 8,
+          "frame_count": 14,
+          "dx": 0,
+          "dy": 0
+        }
+      ],
+      "delta_pieces": true
     },
     "831": {
       "graphic_id": 7258,

@@ -33,6 +33,14 @@ for the batch, kernels the GUI thread ran itself included, is `join` (one per
 batch of at most 64 chunks). A chunk with no job path, or whose job declined,
 still reports `composite`.
 
+`repaint` times only the canvas's, edge ticks' and trigger rings' own paint() calls. Scene
+overlays added as plain Qt items (run marks and labels, ghosts, the Select
+region's fill and ants) paint outside it, so `viewport paint: N events` after
+it times each whole MapView.paintEvent(): those items, Qt's traversal and the
+label-cache refresh. The two overlap and never add; `steps/repaint` keeps
+counting item calls. An armed load's first-paint flush waits for the viewport
+event to end, so its row carries that frame's overlays too.
+
 Margin-warm ticks (descape.margin_warm) are idle-time work outside any
 step, so they are reported the same way, as a `warm:` bucket on the `perf
 view` line. It shows the longest tick and the longest single chunk
@@ -136,6 +144,11 @@ _repaint_durations: list[float] = []
 # name -> [calls, ms] for repaint_phase()s, and level-event ms inside repaints.
 _repaint_phases: dict[str, list] = {}
 _repaint_level_ms = 0.0
+# Whole MapView.paintEvent() ms, overlapping _repaint_durations, never added to it.
+_viewport_durations: list[float] = []
+# Open viewport_paint()s, and whether first_paint_done() fired inside one (flush at its exit).
+_viewport_depth = 0
+_first_paint_deferred = False
 # One (tick_ms, chunks, slowest_chunk_ms) per margin-warm tick.
 _warm_ticks: list[tuple[float, int, float]] = []
 # Kernel ms per chunk run on a margin-warm worker thread, timed there and
@@ -585,6 +598,44 @@ def repaint_phase(name: str):
     return _RepaintPhaseTimer(name)
 
 
+class _ViewportTimer:
+    __slots__ = ("_t0",)
+
+    def __enter__(self) -> Self:
+        global _viewport_depth
+        _viewport_depth += 1
+        self._t0 = time.perf_counter()
+        return self
+
+    def __exit__(self, *exc) -> None:
+        global _viewport_depth, _first_paint_deferred, _armed_label
+        end = time.perf_counter()
+        ms = (end - self._t0) * 1000
+        # Clamped: a reset() inside an open paint must not leave a negative depth.
+        _viewport_depth = max(0, _viewport_depth - 1)
+        if _viewport_depth:
+            return  # a nested event is inside the outer one's sample
+        _viewport_durations.append(ms)
+        # Its own detail: stall()'s union counts a nested repaint once.
+        _recent.append((end, ms, _op_label(), "viewport paint"))
+        _schedule_idle()
+        if not _first_paint_deferred:
+            return
+        _first_paint_deferred = False
+        # Even when the paint raised: the canvas's first-paint signal is one-shot.
+        if _armed_label is not None:
+            label = _armed_label
+            _armed_label = None
+            flush(label)
+
+
+def viewport_paint():
+    """Wall time of one whole viewport paint event (MapView.paintEvent())."""
+    if not _enabled:
+        return _NULL_PHASE
+    return _ViewportTimer()
+
+
 class _Where:
     __slots__ = ("_tag",)
 
@@ -664,8 +715,9 @@ def _levels_text(events: dict[tuple[str, int, str], _LevelAgg]) -> str | None:
             text += f" x{agg.count}"
         if agg.tiles:
             text += f" {agg.tiles} tiles"
-        if agg.split:
-            text += " [" + " ".join(f"{name} {ms:.1f}" for name, ms in agg.split.items()) + "]"
+        timings = [f"{name} {ms:.1f}" for name, ms in agg.split.items() if not name.startswith("missing ")]
+        if timings:
+            text += " [" + " ".join(timings) + "]"
         parts.append(f"{text} ({where_tag})")
     return "levels: " + ", ".join(parts)
 
@@ -1064,9 +1116,13 @@ def arm(label: str) -> None:
 def first_paint_done() -> None:
     """Pairs with arm(): if a label is armed, clears it and flushes the
     repaint duration(s) recorded since under that label. A no-op if nothing
-    is armed (disabled, or a paint that isn't a load's first)."""
-    global _armed_label
+    is armed (disabled, or a paint that isn't a load's first). Inside a
+    viewport paint the flush waits for that event's end (_ViewportTimer)."""
+    global _armed_label, _first_paint_deferred
     if not _enabled or _armed_label is None:
+        return
+    if _viewport_depth:
+        _first_paint_deferred = True
         return
     label = _armed_label
     _armed_label = None
@@ -1101,11 +1157,22 @@ def _repaint_summary() -> str:
     return f"{text} [{'; '.join(parts)}]"
 
 
+def _paint_text() -> str:
+    """The repaint summary, then `viewport paint: N events, Xms total (max Y)`;
+    either alone when only it was recorded, "" when neither was."""
+    parts = [_repaint_summary()] if _repaint_durations else []
+    v = _viewport_durations
+    if v:
+        parts.append(f"viewport paint: {len(v)} events, {sum(v):.0f}ms total (max {max(v):.1f})")
+    return ", ".join(parts)
+
+
 def _clear_repaints() -> None:
-    global _repaint_durations, _repaint_phases, _repaint_level_ms
+    global _repaint_durations, _repaint_phases, _repaint_level_ms, _viewport_durations
     _repaint_durations = []
     _repaint_phases = {}
     _repaint_level_ms = 0.0
+    _viewport_durations = []
 
 
 def _warm_summary() -> str:
@@ -1190,8 +1257,8 @@ def _flush_view() -> None:
     global _warm_ticks, _warm_worker, _warm_deferred, _level_warm_ticks, _level_warm_worst, _preframe_ticks
     _drain_gc()
     parts = []
-    if _repaint_durations:
-        parts.append(_repaint_summary())
+    if _repaint_durations or _viewport_durations:
+        parts.append(_paint_text())
     if _warm_ticks or _warm_worker or _warm_deferred or _level_warm_ticks:
         parts.append(_warm_summary())
     if _preframe_ticks:
@@ -1297,7 +1364,7 @@ def flush(label: str) -> None:
     n = len(_step_totals)
     brush = f", brush {_drag_brush}" if _drag_brush else ""
     _drag_brush = None
-    if n == 0 and not _repaint_durations:
+    if n == 0 and not _repaint_durations and not _viewport_durations:
         _current_step = {}
         return
     _write_pending_op()
@@ -1328,12 +1395,12 @@ def flush(label: str) -> None:
         if _current_step:
             # Phases after the last step(): the stroke-end handler's own split.
             lines.append("  | end: " + " ".join(f"{name} {ms:.1f}" for name, ms in _current_step.items()))
-    if _repaint_durations:
+    if _repaint_durations or _viewport_durations:
         if n:
-            lines.append(f"  | {_repaint_summary()}")
+            lines.append(f"  | {_paint_text()}")
         else:
             extra = "".join(f", {e}" for e in extras)
-            lines.append(f"perf {label}: {_repaint_summary()}{extra}{backend}")
+            lines.append(f"perf {label}: {_paint_text()}{extra}{backend}")
             extras = []
     lines.extend(f"  | {e}" for e in extras)
     debug_log.log("\n".join(lines))
@@ -1360,6 +1427,9 @@ def _fresh_state() -> dict[str, object]:
         "_repaint_durations": [],
         "_repaint_phases": {},
         "_repaint_level_ms": 0.0,
+        "_viewport_durations": [],
+        "_viewport_depth": 0,
+        "_first_paint_deferred": False,
         "_warm_ticks": [],
         "_warm_worker": [],
         "_warm_deferred": {},

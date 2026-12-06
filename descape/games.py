@@ -22,6 +22,8 @@ from dataclasses import dataclass
 from pathlib import Path
 
 _PACKAGE_DIR = Path(__file__).resolve().parent
+# Tables mapping one game's object ids to another's (Game.id_maps), outside every tables_dir.
+ID_MAPS_DIR = _PACKAGE_DIR / "id_maps"
 
 # The values of Game.reader, Game.art and Game.install that have code behind them.
 IMPLEMENTED_READERS = frozenset({"aoe2scenarioparser"})
@@ -31,9 +33,9 @@ AOE2DE_INSTALL = "aoe2de"
 AOC_INSTALL = "aoc_install"
 # Age of Empires II: HD Edition's own install (TASK-431).
 HD_INSTALL = "hd_install"
-IMPLEMENTED_INSTALLS = frozenset({AOE2DE_INSTALL, AOC_INSTALL, HD_INSTALL})
-# The 1997 game's own install (Age of Empires with Rise of Rome); not implemented until AOE1 is registered.
+# The 1997 game's own install (Age of Empires with Rise of Rome, TASK-515).
 AOE1_INSTALL = "aoe1_install"
+IMPLEMENTED_INSTALLS = frozenset({AOE2DE_INSTALL, AOC_INSTALL, HD_INSTALL, AOE1_INSTALL})
 # A DE game's .dat under its root.
 DE_DAT_SUBPATH = "resources/_common/dat/empires2_x2_p1.dat"
 
@@ -63,6 +65,8 @@ class Game:
     strings_files: tuple[str, ...] = ("key-value-strings-utf8.txt",)
     # The widgetui materials file naming this game's own icon files, when it has one.
     icon_materials: str | None = None
+    # The file suffix of its loose portraits and tech icons ("NNN_<set>.dds"); a derived root writes PNGs.
+    icon_suffix: str = ".dds"
     # AoE2ScenarioParser's unit, building, hero and tech enums name this game's ids.
     library_enums: bool = True
     # File > Data Mod applies: a data mod replaces this game's .dat.
@@ -86,10 +90,19 @@ class Game:
     derived_root: bool = False
     # scenario_format labels no game claims whose files this game's data shows only when picked by hand.
     hand_pick_formats: frozenset[str] = frozenset()
+    # This game's art holds a header-2 file's stored tree variants: drawn as stored, not as AoE2:DE imports them.
+    legacy_tree_variants: bool = False
+    # (scenario_format.id_space() label, table under descape/id_maps/): files storing those ids show through it.
+    id_maps: tuple[tuple[str, str], ...] = ()
 
     def root(self, install: Path) -> Path:
         """The folder holding this game's own resources/ tree under `install`."""
         return install if self.root_subpath is None else install / self.root_subpath
+
+    def id_map(self, space: str | None) -> Path | None:
+        """The table mapping `space`'s ids to this game's, None when it has none."""
+        name = dict(self.id_maps).get(space) if space is not None else None
+        return None if name is None else ID_MAPS_DIR / name
 
 
 AOE2 = Game(
@@ -109,14 +122,17 @@ ROR = Game(
     fallback="aoe2",
     # ScenarioVariant.ROR, the file header's unknown_value_2.
     variants=frozenset({2}),
-    # scenario_format.AOE1: Age of Empires (1997) and Rise of Rome files, shown with this game's data.
-    formats=frozenset({"aoe1-1.15"}),
+    # scenario_format.AOESCN: Age of Empires: Definitive Edition's files, shown with this game's data.
+    # They store AoE1 ids, many of them other objects here (TASK-516).
+    formats=frozenset({"aoescn"}),
     stamp_key="ror",
     strings_files=("key-value-pompeii-strings-utf8.txt",),
     icon_materials="morematerials.json",
     library_enums=False,
     data_mods=False,
     blank_template="blank_ror_120x120.aoe2scenario",
+    # scenario_format.IDS_AOE1: an Age of Empires 1.15 file's objects (TASK-515.08), and an .aoescn file's (TASK-516).
+    id_maps=(("ids-aoe1", "aoe1_to_ror.json"),),
 )
 # The 1999 game: Age of Kings files too, whose consts and civs The Conquerors kept. View-only.
 AOC = Game(
@@ -137,8 +153,11 @@ AOC = Game(
     strings_any_language=True,
     dat_subpaths=("Data/empires2_x1_p1.dat", "Data/empires2_x1.dat"),
     derived_root=True,
+    legacy_tree_variants=True,
+    # legacy_content writes interfac.drs' icon frames as PNGs.
+    icon_suffix=".png",
 )
-# The 1997 game with Rise of Rome. Unregistered: registering it needs its install kind and every PerGame entry.
+# The 1997 game with Rise of Rome (TASK-515). View-only.
 AOE1 = Game(
     id="aoe1",
     display_name="Age of Empires (Rise of Rome)",
@@ -151,7 +170,10 @@ AOE1 = Game(
     data_mods=False,
     writable=False,
     art="slp",
-    # Its 1.15 files stay Return of Rome's (ROR.formats) until its art draws.
+    # scenario_format.AOE1: the 1.15 band the base game and Rise of Rome both write.
+    formats=frozenset({"aoe1-1.15"}),
+    # Without its install a 1.15 file shows with Return of Rome's data, its ids mapped by ROR.id_maps:
+    # most of them name other objects there.
     stand_in="ror",
     strings_any_language=True,
     dat_subpaths=("data2/empires.dat",),
@@ -178,10 +200,14 @@ HD = Game(
     derived_root=True,
     # scenario_format.HD_DE.
     hand_pick_formats=frozenset({"hd-aoe2scenario"}),
+    # The 1999 game's tree graphics.
+    legacy_tree_variants=True,
+    # hd_content writes the icon SLPs' frames as PNGs.
+    icon_suffix=".png",
 )
 
 # Registry order is the Settings and New Map order.
-GAMES: list[Game] = [AOE2, ROR, AOC, HD]
+GAMES: list[Game] = [AOE2, ROR, AOE1, AOC, HD]
 # The game of every file no other game's `variants` claims.
 DEFAULT_ID = "aoe2"
 

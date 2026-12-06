@@ -33,6 +33,7 @@ from test_unit_sprites import CONST
 
 pytestmark = [
     pytest.mark.gui,
+    pytest.mark.half_tile_px,
     pytest.mark.skipif(not conftest.PYQT5_AVAILABLE, reason="PyQt5 not importable"),
 ]
 
@@ -459,7 +460,7 @@ def test_draw_through_existing_trees_splices_and_repaints_like_a_fresh_render(
     - Stroke B's end splices (a non-empty `changed`) with a remove + add on shared tiles.
     - Brush 9's batch is wider than brush 1's (over twice the stroke's 8 tiles), so the size applied.
     - No wholesale source rebuild at the stroke end or its redo.
-    - The undo splices too, except Flat 2D at brush 9 (A's oaks go back mid-list: the tail-insert guard).
+    - The undo splices too, Flat 2D at brush 9 included (A's oaks go back mid-list, placed by their next row).
     - mip 0 changes and equals a fresh render after the stroke, the undo and the redo.
     - With native active, mip 0 also equals a fresh numpy render after the stroke, and at brush 9
       after its undo and redo too (each numpy render costs ~0.7 s)."""
@@ -492,10 +493,9 @@ def test_draw_through_existing_trees_splices_and_repaints_like_a_fresh_render(
         _assert_numpy_fresh(window, fresh_style, after, "stroke")
 
         window.undo()
-        mid_list = style == "Flat" and size > 1
-        assert bool(calls["changed"][-1]) is not mid_list, f"undo took {calls['changed'][-1]}"
+        assert calls["changed"][-1], "the undo took the wholesale unit invalidation"
         undo_wholesale = calls["wholesale"]
-        assert undo_wholesale == 0 or mid_list
+        assert undo_wholesale == 0
         assert np.array_equal(_canvas(window), _fresh(window, fresh_style))
         assert np.array_equal(_canvas(window), before)
         if size > 1:
@@ -544,7 +544,7 @@ def test_draw_over_a_tile_another_unit_holds_repaints_only_its_bbox(
     removals, and rebuilds the levels (from the sprite memo); either way the stroke end
     repaints only the batch's bbox, eagerly or by evicting its chunks: never
     the whole canvas. Undo and redo take the same path, the component one
-    through _gaia_membership_diff(). With sprites, the contested unit is a
+    through _ordered_membership_diff(). With sprites, the contested unit is a
     real sprite, so the re-derived draw is what the pixel oracle checks."""
     if sprites:
         request.getfixturevalue("sprite_install")
@@ -700,11 +700,12 @@ def _assert_ref_index_current(window, step: str) -> None:
 
 
 @pytest.mark.parametrize("style", ["Stepped", "Sloped", "Flat"])
-def test_undo_and_redo_of_a_non_gaia_place_take_the_paste_shaped_path_except_on_flat(style, monkeypatch) -> None:
+def test_undo_and_redo_of_a_non_gaia_place_take_the_paste_shaped_path(style, monkeypatch) -> None:
     """A player-1 Place is a pure tail append, so its undo and redo take the
-    scoped membership path (_membership_diff()'s paste shape) on Stepped and
-    Sloped, and stay wholesale on Flat. Pixels and the reference index match
-    a fresh build after each."""
+    scoped membership path (_membership_diff()'s paste shape) in every style,
+    Flat included since TASK-739. Pixels and the reference index match a
+    fresh build after each."""
+    _splice_any_batch(monkeypatch)
     window = _styled_window(style)
     try:
         model = window._ensure_unit_edits()
@@ -716,10 +717,7 @@ def test_undo_and_redo_of_a_non_gaia_place_take_the_paste_shaped_path_except_on_
             _canvas(window)
             act()
             changed = calls["changed"][-1]
-            if style == "Flat":
-                assert changed is None, f"{step}: Flat took the scoped path"
-            else:
-                assert changed and len(changed) == 1 and changed[0].player_id == 1, f"{step}: took {changed}"
+            assert changed and len(changed) == 1 and changed[0].player_id == 1, f"{step}: took {changed}"
             assert np.array_equal(_canvas(window), _fresh(window, style)), step
             _assert_ref_index_current(window, step)
     finally:
@@ -728,11 +726,14 @@ def test_undo_and_redo_of_a_non_gaia_place_take_the_paste_shaped_path_except_on_
 
 
 @pytest.mark.parametrize("last", [True, False], ids=["last-unit", "mid-list"])
-@pytest.mark.parametrize("style", ["Stepped", "Sloped"])
+@pytest.mark.parametrize("style", ["Stepped", "Sloped", "Flat"])
 def test_undo_and_redo_of_a_convert_stay_wholesale(style, last, monkeypatch) -> None:
-    """A Convert moves a unit between lists: a mid-list one is no tail change,
-    and the list's last one is on both sides of the diff, so neither is
-    paste-shaped. Pixels and the reference index match a fresh build."""
+    """A Convert moves a unit between lists, so it is on both sides of either
+    membership diff and neither shape takes it (on Flat too, with the cost
+    ratio pinned off; the diff's own refusal is pinned by
+    test_membership_undo_splice.py). Pixels and the reference index match a
+    fresh build."""
+    _splice_any_batch(monkeypatch)
     window = _styled_window(style)
     try:
         model = window._ensure_unit_edits()
@@ -830,7 +831,7 @@ def test_undo_and_redo_of_a_mirror_map_with_units_and_elevation_run_the_unit_sou
 @pytest.mark.parametrize("style", ["Stepped", "Sloped"])
 def test_undo_and_redo_of_a_gaia_only_mirror_map_splice_through_the_gaia_diff(style, monkeypatch) -> None:
     """Mirror Map declares all nine players. Its record pruned to GAIA
-    (TASK-031.18) takes _gaia_membership_diff(), so the undo puts the removed
+    (TASK-031.18) takes _ordered_membership_diff(), so the undo puts the removed
     destination tree back mid-list by splice, where the tail shape refused it
     and repainted wholesale. Pixels match a fresh render after each step."""
     from descape.edit_history import UnitDiffRecord
@@ -866,9 +867,9 @@ def test_undo_and_redo_of_a_gaia_only_mirror_map_splice_through_the_gaia_diff(st
         assert np.array_equal(after, _fresh(window, style))
 
         diffs = []
-        real_gaia = window._gaia_membership_diff
+        real_gaia = window._ordered_membership_diff
         monkeypatch.setattr(
-            window, "_gaia_membership_diff", lambda now, then: (diffs.append(real_gaia(now, then)), diffs[-1])[1]
+            window, "_ordered_membership_diff", lambda now, then: (diffs.append(real_gaia(now, then)), diffs[-1])[1]
         )
         calls = _spy(window, monkeypatch)
         for step, act, expected in (("undo", window.undo, before), ("redo", window.redo, after)):
@@ -1351,7 +1352,16 @@ def _check_index_and_selection(window, step: str, selected: list) -> list:
     index = window.map_view._unit_index
     fresh = unit_pick.build_index(window.scenario, window._unit_filter)
     assert index is not None and set(index.by_key) == set(fresh.by_key), f"{step}: the pick index is stale"
-    assert index.by_tile == fresh.by_tile, f"{step}: the pick index is stale"
+    # Patched (TASK-764) rather than rebuilt: compare tile membership and rank by key, not raw `order`.
+    def keyed(ix):
+        key = lambda o: unit_pick.unit_key(ix.entries[o].player_id, ix.entries[o].unit)  # noqa: E731
+        return {tile: {key(o) for o in orders} for tile, orders in ix.by_tile.items()}
+
+    def ranked(ix):
+        return [unit_pick.unit_key(e.player_id, e.unit) for e in sorted(ix.live(), key=lambda e: e.rank)]
+
+    assert keyed(index) == keyed(fresh), f"{step}: the pick index is stale"
+    assert ranked(index) == ranked(fresh), f"{step}: the pick index ranks differently"
     expected = [k for k in selected if fresh.entry_for_key(k) is not None]
     assert window._selection == expected, f"{step}: selection"
     return expected
@@ -1440,7 +1450,7 @@ def test_the_over_cap_history_check_names_the_one_step_whose_units_went_stale(
 
 
 @pytest.mark.parametrize("style", ["Stepped", "Sloped", "Flat"])
-def test_the_gaia_membership_diff_is_uncapped_except_on_flat(style, monkeypatch) -> None:
+def test_the_ordered_membership_diff_is_uncapped_except_on_flat(style, monkeypatch) -> None:
     set_render_cache_global(monkeypatch, "UNIT_SPLICE_MAX_UNITS", OVER_CAP)
     _splice_any_batch(monkeypatch)
     window = _styled_window(style)

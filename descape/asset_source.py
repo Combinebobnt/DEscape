@@ -41,7 +41,7 @@ from pathlib import Path
 import platformdirs
 import yaml
 
-from descape import debug_log, game_dataset, games, perf_trace
+from descape import debug_log, game_dataset, games, mask_queue, perf_trace
 
 APP_NAME = "DEscape"
 
@@ -158,7 +158,8 @@ DEFAULT_LANGUAGE = "en"
 
 # GH #140: a unit's in-game portrait, by object_catalog.icon_for() index. Uncompressed RGBA or DXT5, 256 px.
 UNIT_ICON_DIR = "widgetui/textures/ingame/units"
-UNIT_ICON_NAME = "{icon:03d}_50730.dds"
+UNIT_ICON_STEM = "{icon:03d}_50730"
+UNIT_ICON_NAME = UNIT_ICON_STEM + ".dds"
 # GH #148: buildings index a separate set, named "{icon:03d}_<name>.dds" (007_castle.DDS).
 BUILDING_ICON_DIR = "widgetui/textures/ingame/buildings"
 # GH #67: Return of Rome renumbers portraits. Its icons.json maps an index to an atlas RefName, which
@@ -312,6 +313,8 @@ def clear_install_caches(changed: frozenset[str] | None = None) -> None:
         get_terrain_mask_array.cache_clear()
         _sized_terrain_mask.cache_clear()
         _masks_asked.clear()
+        if mask_queue.installed() is not None:
+            mask_queue.installed().reset()
         clear_wrap_padded()
         _icon_table_files.cache_clear()
         get_unit_icon.cache_clear()
@@ -422,6 +425,11 @@ def resource_string(key: int, lang: str | None = None) -> str | None:
     return _string_table(lang or get_language()).get(key)
 
 
+def _suffixed_roots(stack, install: Path) -> list[tuple[Path, str]]:
+    """Each root along the stack's chain with its game's icon_suffix (a derived root's portraits are PNGs)."""
+    return [(of.root(install), of.icon_suffix.lower()) for of in games.chain(stack.game)]
+
+
 def _find_file(folder: Path, match) -> Path | None:
     try:
         return next((p for p in sorted(folder.iterdir()) if match(p.name.lower())), None)
@@ -469,18 +477,18 @@ def unit_icon_path_in(
         return path
     # GH #67: without its icon table, the game's own icon set first, then each fallback's.
     # GH #363: a data mod's and its art mods' loose portraits beat those by name.
-    roots = [*layers, *stack.roots(install)]
+    roots = [*((layer, games.Game.icon_suffix) for layer in layers), *_suffixed_roots(stack, install)]
     if building:
         prefix = f"{icon:03d}_"
-        for root in roots:
-            path = _find_file(root / BUILDING_ICON_DIR, lambda name: name.startswith(prefix) and name.endswith(".dds"))
+        for root, suffix in roots:
+            path = _find_file(root / BUILDING_ICON_DIR, lambda name, s=suffix: name.startswith(prefix) and name.endswith(s))
             if path is not None:
                 return path
-    wanted = UNIT_ICON_NAME.format(icon=icon)
-    for root in roots:
+    for root, suffix in roots:
+        wanted = UNIT_ICON_STEM.format(icon=icon) + suffix
         folder = root / UNIT_ICON_DIR
         path = folder / wanted
-        path = path if path.is_file() else _find_file(folder, lambda name: name == wanted)
+        path = path if path.is_file() else _find_file(folder, lambda name, w=wanted: name == w)
         if path is not None:
             return path
     return None
@@ -709,8 +717,8 @@ def tech_icon_path(icon: int | None) -> Path | None:
         if path is not None:
             return path
     prefix = f"{icon:03d}_"
-    for root in stack.roots(install):
-        path = _find_file(root / TECH_ICON_DIR, lambda name: name.startswith(prefix) and name.endswith(".dds"))
+    for root, suffix in _suffixed_roots(stack, install):
+        path = _find_file(root / TECH_ICON_DIR, lambda name, s=suffix: name.startswith(prefix) and name.endswith(s))
         if path is not None:
             return path
     return None
@@ -838,6 +846,16 @@ def save_hd_install_to_config(path: Path | None) -> None:
         config.pop("hd_install", None)
     else:
         config["hd_install"] = str(path)
+    write_config_file(CONFIG_PATH, config)
+
+
+def save_aoe1_install_to_config(path: Path | None) -> None:
+    """Age of Empires' install (aoe1_content.install_path()), the same way."""
+    config = _config_for_write()
+    if path is None:
+        config.pop("aoe1_install", None)
+    else:
+        config["aoe1_install"] = str(path)
     write_config_file(CONFIG_PATH, config)
 
 
@@ -1243,8 +1261,12 @@ _masks_asked: set[tuple[str, int]] = set()
 def terrain_mask_at(name: str, size: int):
     """terrain/masks/<name> at `size` (terrain_texture_size()), the side of
     the texture it modulates, so it crops at that texture's offset. With no
-    file, whatever get_terrain_mask_array() serves: None, or a stand-in."""
-    mask = _sized_terrain_mask(name, size)
+    file, whatever get_terrain_mask_array() serves: None, or a stand-in.
+    Inside mask_queue.live() with a queue installed, from the queue instead:
+    raises mask_queue.MaskPending while the file is still loading."""
+    live, mask = mask_queue.live_lookup((name, size), lambda: terrain_mask_candidates(name)) if name else (False, None)
+    if not live:
+        mask = _sized_terrain_mask(name, size)
     if mask is None:
         mask = get_terrain_mask_array(name)
     _masks_asked.add((name, size))
@@ -1270,26 +1292,20 @@ def get_terrain_mask_array(name: str):
 
 @lru_cache(maxsize=128)  # every mask at each ladder size
 def _sized_terrain_mask(name: str, size: int):
-    """terrain/masks/<name> resized from the file (512 px) to (size, size).
-    The files mix L and RGB modes, so they go through RGB first. Only the red
-    band is resized: byte-identical to resizing RGB, a third of the cost at
-    1920 px (33 -> 11 ms, TASK-031.26)."""
+    """terrain/masks/<name> resized from the file (512 px) to (size, size),
+    through mask_queue.load_mask(), the loader the off-thread queue runs too."""
     path = game_dataset.resource_path(f"{TERRAIN_MASK_SUBPATH}/{name}") if name else None
-    if path is None or not path.is_file():
-        return None
-    import numpy as np
-    from PIL import Image
+    return mask_queue.load_mask(path if path is not None and path.is_file() else None, size)
 
-    try:
-        with Image.open(path) as img:
-            red = img.convert("RGB").getchannel("R")
-            if red.size != (size, size):
-                red = red.resize((size, size))
-            arr = np.ascontiguousarray(np.array(red))
-    except (OSError, ValueError):
-        return None
-    arr.flags.writeable = False
-    return arr
+
+def terrain_mask_candidates(name: str) -> tuple[Path, ...]:
+    """terrain/masks/<name> along the active dataset's root chain, unprobed:
+    what mask_queue.resolve() needs to find resource_path()'s file on its
+    worker. Empty without an install or a name."""
+    install = get_install_path()
+    if install is None or not name:
+        return ()
+    return tuple(root / TERRAIN_MASK_SUBPATH / name for root in game_dataset.stack().roots(install))
 
 
 # Texture prefetch pool, sized like margin_warm.WORKERS (not imported: that
@@ -1353,6 +1369,21 @@ def _run_prefetch_job() -> None:
             for _variant_key, future in wanted:
                 if not future.done():
                     future.set_exception(exc)
+
+
+def textures_loaded(terrain_ids, tile_pxs, angled: bool = False) -> bool:
+    """Whether prefetch can be skipped without changing its queue policy.
+
+    Pending loads do not count as resident: a prefetch may move queued work
+    forward or cancel the other variant. Missing files need no load. This
+    check leaves the cache's LRU order alone.
+    """
+    paths = {path for tid in terrain_ids if (path := get_terrain_texture_path(int(tid))) is not None}
+    sizes = {terrain_texture_size(px) for px in tile_pxs}
+    with _prefetch_lock:
+        return all((path, size, angled) in _textures for path in paths for size in sizes) and not any(
+            key[2] != angled and key[0] in paths for key in _pending
+        )
 
 
 def prefetch_terrain_textures(terrain_ids, tile_pxs, back: bool = False, angled: bool = False) -> int:
@@ -1451,3 +1482,5 @@ def shutdown_prefetch_pool() -> None:
         executor, _prefetch_executor = _prefetch_executor, None
     if executor is not None:
         executor.shutdown(wait=False, cancel_futures=True)
+    if mask_queue.installed() is not None:
+        mask_queue.installed().shutdown()

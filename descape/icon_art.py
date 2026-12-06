@@ -295,6 +295,15 @@ ICON_SHAPES: dict[str, tuple[Shape, ...]] = {
         ("rect", GREY, (5, 10, 14, 4.5)),
         ("rect", Role.INK, (4, 14.5, 16, 2.5)),
     ),
+    # A serif T standing on a strip of green ground.
+    "tool-text": (
+        ("poly", GREEN, (12, 15, 22, 19, 12, 23, 2, 19)),
+        ("rect", Role.INK, (4, 2, 16, 3)),
+        ("rect", Role.INK, (10.5, 2, 3, 15)),
+        ("rect", Role.INK, (7.5, 15, 9, 2)),
+        ("rect", Role.INK, (4, 2, 2, 5)),
+        ("rect", Role.INK, (18, 2, 2, 5)),
+    ),
     # Draw's brush over a tile split between two terrains: one replaced by the other.
     "tool-replace_brush": (
         ("poly", TAN, (12, 13, 12, 22, 2.5, 17.5)),

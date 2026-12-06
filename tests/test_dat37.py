@@ -64,7 +64,7 @@ def creatable(location: int) -> bytes:
     return p("9h", 0, 40, 1, 1, 20, 1, 4, 1, 0) + p("hhBh", 30, location, 1, 2)
 
 
-def dat37_bytes(*, civ_count: int = 17, wall_name: bytes = b"Wall_Small") -> bytes:
+def dat37_bytes(*, civ_count: int = 17, wall_name: bytes = b"Wall_Small", gaia_hoplite: bool = True) -> bytes:
     out = b"VER 3.7\0" + p("HH", 1, 2) + p("i", 7) + p("2f", 1.0, 0.5)
     out += p("H", 1) + p("30shhBB", b"Blue.col", 0, 0, 24, 1)
     out += p("H", 1) + p("hhHi", 5, 0, 1, 300000) + p("13sih", b"dock.wav", 5043, 100)
@@ -94,9 +94,13 @@ def dat37_bytes(*, civ_count: int = 17, wall_name: bytes = b"Wall_Small") -> byt
     for unit_id in (0, 9, 72, 93):
         pointers[unit_id] = 1
     units = academy + arrow + wall + hoplite
+    gaia_pointers = [0 if unit_id == 93 and not gaia_hoplite else pointer for unit_id, pointer in enumerate(pointers)]
     for k in range(civ_count):
         out += p("B20sHh", 1, b"Gaia" if k == 0 else b"Civ%d" % k, 2, -1) + p("2f", 200.0, 300.0) + p("B", 3)
-        out += p("H", 94) + p("94i", *pointers) + units
+        if k == 0 and not gaia_hoplite:
+            out += p("H", 94) + p("94i", *gaia_pointers) + academy + arrow + wall
+        else:
+            out += p("H", 94) + p("94i", *pointers) + units
     out += p("H", 1) + p("4h", 101, 0, -1, -1) + p("hhB", 0, 50, 1) + p("hhB", -1, 0, 0) * 2
     out += p("hhHHhhhhB", 1, 45, 7001, 8001, 30, 1, 1, 21, 4) + p("iiiH", 107001, 157001, 0, 15) + b"Light Transport"
     return out
@@ -165,6 +169,13 @@ def test_inline_tasks_become_unit_headers_and_must_agree_across_civs():
     changed = raw[::-1].replace(p("hhbh", 1, 0, 0, 7)[::-1], p("hhbh", 1, 0, 0, 8)[::-1], 1)[::-1]
     with pytest.raises(ValueError, match="tasks differ between civs"):
         dat37.parse_bytes(changed)
+
+
+def test_gaias_table_takes_a_unit_only_the_player_civs_hold():
+    """The shipped files keep the campaign heroes and the villager task units out of GAIA's table, which every generator reads."""
+    dat = dat37.parse_bytes(dat37_bytes(gaia_hoplite=False))
+    assert dat.civs[0].units[93] is dat.civs[1].units[93] and dat.civs[0].units[93].name == "Soldier-Phal1"
+    assert dat.civs[0].units[1] is None, "a slot no civ holds stays empty"
 
 
 def test_techs_keep_genieutils_six_required_slots():

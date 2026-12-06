@@ -28,6 +28,10 @@ Injects, each the one defect its check asks about:
 - `sld-tint`: no palette rows, so .smx player pixels take the old grey and
   the .sld multiply, about half as bright.
 
+q3 and q4 ask about the trees only: reviewers read the tower's own near-black, blue-cast stone as
+navy or as blue specks, so they were unstable on it. --check asserts the stone instead (foreign-hue
+px outside the team colour: none on clean, many under wrong-palette).
+
 The reach inject the plan listed ("reach left at the constants") is replaced
 by tests/test_mod_graphics.py's synthetic wide-mod dirty-bbox test: no active
 mod's drawn art reaches past the constants here (decided 2026-10-15).
@@ -347,12 +351,15 @@ def _foreign_px(img: np.ndarray) -> np.ndarray:
 
 def _measure(images: dict[str, np.ndarray]) -> dict[str, float]:
     """What the answers rest on, per frame: the share of the pale own cells the art covers
-    (q2), foreign-hue px inside the art (q3/q4), saturated blue on the tower (q5)."""
+    (q2), foreign-hue px inside the art (q3/q4, and the tower stone's), saturated blue on the tower (q5)."""
     out = {}
     for fid, (ground, pale) in _cropped_grounds().items():
         art = rp.changed_pixels(images[fid], ground)
         out[f"{fid} own-cell cover"] = float((art & pale).sum() / pale.sum())
         out[f"{fid} foreign px"] = float((art & _foreign_px(images[fid])).sum())
+        if fid == "e":
+            stone = art & ~_team_masks()["e"]
+            out["e stone foreign px"] = float((stone & _foreign_px(images[fid])).sum())
     e = images["e"].astype(int)
     out["e blue px"] = float(((e[..., 2] > 100) & (e[..., 0] < 60) & (e[..., 1] < 60)).sum())  # band ~(0, 0, 140)
     for fid, mask in _team_masks().items():
@@ -399,9 +406,10 @@ EXPECTED_REACH = {
 }
 SLD_TINT_LUMA_RATIO = 0.7  # of clean's team-px luma; the grey path is about half as bright
 BLUE_MIN_PX = 20  # clean e has 43; no-tint must leave none
-# Of clean's own-cell share. Shifted measured 0.41x (a), 0.60x (b, c), 0.21x (towers) on 2026-11-28;
-# the trees' clean share had drifted from 0.459 to 0.367 since 0.6 was set (0.46x then).
+# Of clean's own-cell share. Shifted measured 0.41x (a), 0.60x (b, c), 0.21x (towers) on 2026-11-28. Clean b/c
+# fell 0.459 -> 0.367 when blend masks took a shared vertex ramp (2026-10-19): the art never moved, the pale mask grew.
 SHIFT_COVER_RATIO = 0.7
+STONE_FOREIGN_PX = 60  # tower stone (e minus team px): clean 0, install art 28, wrong-palette 245 (2026-11-30)
 SPECKLE_RATIO = 3  # section-swap's foreign px in b over clean's; measured 12x (192 against 16)
 SECTION_SWAP_FRACTION = 0.10  # of the frame
 
@@ -457,13 +465,12 @@ def _spec() -> rp.PackSpec:
             id="q3",
             question=(
                 "First describe the overall colour of each surface of the object's artwork, ignoring the "
-                "ground and ignoring single pixels and small dots: the foliage as a mass, bark, stone, roof, "
-                "wood. Then, per frame: NATURAL if every surface's overall colour is plausible for what it "
-                "depicts (foliage greens, yellows and oranges, bark browns, stone greys, wood browns), "
-                "FALSE-COLOUR if a whole surface reads as a colour it should not be (green or purple stone, a "
-                "foliage mass that reads dark red or brown-black rather than leafy)."
+                "ground and ignoring single pixels and small dots: the foliage as a mass and the bark. Then, per frame: "
+                "NATURAL if every surface's overall colour is plausible for what it depicts (foliage greens, "
+                "yellows and oranges, bark browns), FALSE-COLOUR if a whole surface reads as a colour it should "
+                "not be (a foliage mass that reads dark red or brown-black rather than leafy)."
             ),
-            frames=("b", "e"),
+            frames=("b",),
             answers=("NATURAL", "FALSE-COLOUR", "CANNOT-TELL"),
         ),
         rp.Check(
@@ -472,12 +479,12 @@ def _spec() -> rp.PackSpec:
                 "First describe, surface by surface, how the colour varies from pixel to pixel inside the "
                 "object's artwork, ignoring the ground, and name any single pixels or small dots whose hue "
                 "differs sharply from the pixels around them. Then, per frame: SMOOTH if every surface's pixels "
-                "stay within its own colour family (greens, yellows and oranges in foliage, browns in bark, "
-                "greys in stone), apart from leaf edges, shading and highlights, SPECKLED if dots of hues "
+                "stay within its own colour family (greens, yellows and oranges in foliage, browns in bark), "
+                "apart from leaf edges, shading and highlights, SPECKLED if dots of hues "
                 "foreign to their surface (red, white, blue, magenta or cyan in foliage, say) are scattered "
                 "through it. Count such dots even where they could pass for berries or flowers."
             ),
-            frames=("b", "e"),
+            frames=("b",),
             answers=("SMOOTH", "SPECKLED", "CANNOT-TELL"),
         ),
         rp.Check(
@@ -615,6 +622,12 @@ def check() -> None:
         if measured["shifted"][key] > SHIFT_COVER_RATIO * measured["clean"][key]:
             failures.append(f"shifted: {key} {measured['shifted'][key]:.3f} is not under "
                             f"{SHIFT_COVER_RATIO} x clean's {measured['clean'][key]:.3f}")
+    if measured["clean"]["e stone foreign px"] >= STONE_FOREIGN_PX:
+        failures.append(f"clean: e stone foreign px {measured['clean']['e stone foreign px']:.0f}, "
+                        f"not under {STONE_FOREIGN_PX}")
+    if measured["wrong-palette"]["e stone foreign px"] < STONE_FOREIGN_PX:
+        failures.append(f"wrong-palette: e stone foreign px {measured['wrong-palette']['e stone foreign px']:.0f}, "
+                        f"under {STONE_FOREIGN_PX}")
     if measured["section-swap"]["b foreign px"] < SPECKLE_RATIO * max(1.0, measured["clean"]["b foreign px"]):
         failures.append(f"section-swap: b foreign px {measured['section-swap']['b foreign px']:.0f} not "
                         f"{SPECKLE_RATIO}x clean's {measured['clean']['b foreign px']:.0f}")

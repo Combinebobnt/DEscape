@@ -102,6 +102,10 @@ class _ViewerPrefabsMixin:
         if entry is None:
             self._log_status("Save as Prefab: the clipboard is empty")
             return
+        reason = prefabs.refusal(entry.block)
+        if reason is not None:  # before the name prompt, which would be asked for nothing
+            self._log_status(f"Save as Prefab refused: {reason}", level=debug_log.WARNING)
+            return
         name = self._ask_prefab_name(entry.label)
         if not name:
             return

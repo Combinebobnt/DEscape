@@ -31,13 +31,17 @@ Presets: `small` is a 68x50 region pasted at five anchors; `big` is a
 123x78 region (~2860 units on old-allies) at three anchors that keep it on
 the 240x240 map. --region/--anchors override the preset's.
 
+`--iso off` (Flat only) unchecks View > Isometric View before the style
+switch, so the run times top-down Flat (a FlatChunkCache); the default `on`
+keeps Flat + Isometric View, which renders through Stepped's IsoChunkCache.
+
 `--root DIR` imports descape (and testkit) from another checkout, so one copy
 of this script times a baseline worktree and a lane branch alike.
 
 Usage (from a DEscape checkout root):
   .venv/bin/python tools/bench_copy_paste.py [scenario] [--root DIR] [--style Stepped]
       [--scale 0.25] [--preset small|big] [--region 80,10,148,60]
-      [--anchors 160,10;160,70;...] [--sprites on|off] [--undo] [--no-elevation]
+      [--anchors 160,10;160,70;...] [--sprites on|off] [--iso on|off] [--undo] [--no-elevation]
 """
 
 from __future__ import annotations
@@ -162,9 +166,12 @@ def main() -> None:
     parser.add_argument("--region", help="x0,y0,x1,y1 in tiles (half-open); overrides the preset's")
     parser.add_argument("--anchors", help="x,y;x,y;... paste top-left tiles; overrides the preset's")
     parser.add_argument("--sprites", choices=("on", "off"), default="on")
+    parser.add_argument("--iso", choices=("on", "off"), default="on", help="off: top-down Flat (Flat only)")
     parser.add_argument("--undo", action="store_true", help="undo, then redo, after each paste")
     parser.add_argument("--no-elevation", action="store_true", help="paste terrain and units only")
     args = parser.parse_args()
+    if args.iso == "off" and args.style != "Flat":
+        parser.error("--iso off is for --style Flat (top-down Flat)")
     preset_region, preset_anchors = PRESETS[args.preset]
     region = _parse_box(args.region or preset_region)
     anchors = [_parse_box(a) for a in (args.anchors or preset_anchors).split(";") if a.strip()]
@@ -202,6 +209,8 @@ def main() -> None:
         viewer_canvas.MapCanvasItem.paint = timed_paint
         window = qt_window.stepped_window(args.scenario, show=False)
         try:
+            # Before the style switch, as the tests do: Flat with Isometric View on renders through Stepped's cache.
+            window.iso_action.setChecked(args.iso == "on")
             if args.style != window.terrain_style_combo.currentText():
                 window.terrain_style_combo.setCurrentText(args.style)
             window.move(0, 0)
@@ -218,7 +227,8 @@ def main() -> None:
             units = sum(len(u) for u in window.scenario.unit_manager.units)
             target = view.viewport_chunk_target()
             print(
-                f"{args.scenario.name} style={args.style} scale={args.scale} sprites={args.sprites} "
+                f"{args.scenario.name} style={args.style} iso={args.iso} cache={type(window._cache).__name__} "
+                f"scale={args.scale} sprites={args.sprites} "
                 f"preset={args.preset} elevation={'off' if args.no_elevation else 'on'} undo={args.undo} "
                 f"units {units} visible mip {target and target[0]} region {region}",
                 flush=True,

@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
-from collections.abc import Generator
+from collections.abc import Generator, Mapping
 from dataclasses import dataclass, field
+from types import MappingProxyType
+from typing import Self
 
 import numpy as np
 
@@ -13,6 +15,7 @@ from descape import (
     iso_geometry,
     mod_graphics,
     sprite_fade,
+    sprite_walk_ctx,
     unit_kind,
     unit_sprites,
     unit_state,
@@ -106,11 +109,8 @@ def unit_sprite_draws_at(
     if contribution is None:
         return []
     # by_anchor entries also carry the base rise and order; callers here place by pixel only.
-    return [
-        entry[:3]
-        for key in sorted(contribution.by_anchor, key=lambda k: (k[1], k[0]))
-        for entry in contribution.by_anchor[key]
-    ]
+    by_anchor = contribution.by_anchor
+    return [entry[:3] for key in sorted(by_anchor, key=lambda k: (k[1], k[0])) for entry in by_anchor[key]]
 
 
 @dataclass(frozen=True)
@@ -184,8 +184,9 @@ DRAPED_SPRITE_CONSTS: frozenset[int] = frozenset({1893, 1897})
 _ROR_DRAPED_SPRITE_CONSTS: frozenset[int] = frozenset({50, 1187, 1893, 1897})
 _DRAPED_BY_GAME = games.PerGame(
     "render: consts whose foundation terrain drapes under their sprite",
-    # The 1999 game and HD Edition: empty, their Farm 50 has no sprite to drape under.
-    {"aoe2": DRAPED_SPRITE_CONSTS, "ror": _ROR_DRAPED_SPRITE_CONSTS, "aoc": frozenset(), "hd": frozenset()},
+    # The 1999 game and HD Edition: empty, their Farm 50 has no sprite to drape under. Age of Empires:
+    # empty, its Farm 50's sprite is the field itself and its .dat gives no foundation terrain.
+    {"aoe2": DRAPED_SPRITE_CONSTS, "ror": _ROR_DRAPED_SPRITE_CONSTS, "aoe1": frozenset(), "aoc": frozenset(), "hd": frozenset()},
 )
 
 
@@ -361,8 +362,10 @@ def sprite_draws_by_anchor(
     ))
 
 
-@dataclass
-class _SpriteContribution:
+_NO_ENTRIES: Mapping = MappingProxyType({})
+
+
+class _SpriteContribution(tuple):
     """One unit's resolved contribution to a SpriteLayer -- Batch D's D2
     extraction, so D4's splice can re-resolve a single edited unit against
     an already-built layer instead of re-walking every unit. Exactly one of
@@ -376,12 +379,55 @@ class _SpriteContribution:
     contributes to more than one anchor tile (a town centre's `main` paints
     three tiles earlier than the rest of it). Every key is inside the unit's
     own footprint, which is what lets a single-unit splice treat them all as
-    this unit's alone."""
+    this unit's alone.
 
-    skip_id: int
-    by_anchor: dict[tuple[int, int], list[tuple[object, int, int, int, float]]]
-    bboxes: dict[tuple[int, int], tuple[int, int, int, int]]
-    farm_tiles: dict[tuple[int, int], tuple[int | None, tuple[int, int, int], int]]
+    Stored flat (TASK-031.86): (skip_id, farm_tiles, then per anchor in
+    by_anchor's order: anchor, bbox, n, its n draw entries). The memo holds
+    one per unit per level, and the per-unit dict, list and instance this
+    replaces were objects every full collection walked. runs() is the merge's
+    view; by_anchor and bboxes build fresh dicts for colder readers."""
+
+    __slots__ = ()
+
+    def __new__(cls, skip_id: int, by_anchor: Mapping, bboxes: Mapping, farm_tiles: Mapping) -> Self:
+        flat: list = [skip_id, farm_tiles or _NO_ENTRIES]
+        for key, entries in by_anchor.items():
+            flat += (key, bboxes[key], len(entries), *entries)
+        return super().__new__(cls, flat)
+
+    @property
+    def skip_id(self) -> int:
+        return self[0]
+
+    @property
+    def farm_tiles(self) -> Mapping[tuple[int, int], tuple[int | None, tuple[int, int, int], int]]:
+        return self[1]
+
+    def runs(self) -> Generator[tuple[tuple[int, int], tuple[int, int, int, int], int, int], None, None]:
+        """(anchor, bbox, start, stop) per anchor, the entries being self[start:stop]."""
+        at, end = 2, len(self)
+        while at < end:
+            n = self[at + 2]
+            yield self[at], self[at + 1], at + 3, at + 3 + n
+            at += 3 + n
+
+    def lifted(self, dy: int, rise_px: int) -> Self:
+        """A copy moved `dy` screen pixels down with every entry's rise set to
+        `rise_px` (TASK-050): a height-only memo miss. Draws, x, order, keys
+        and farm tiles are shared, never copied or mutated."""
+        flat: list = [self[0], self[1]]
+        for key, bbox, start, stop in self.runs():
+            flat += (key, (bbox[0], bbox[1] + dy, bbox[2], bbox[3] + dy), stop - start)
+            flat += [(e[0], e[1], e[2] + dy, rise_px, e[4]) for e in self[start:stop]]
+        return tuple.__new__(type(self), flat)
+
+    @property
+    def by_anchor(self) -> dict[tuple[int, int], list[tuple[object, int, int, int, float]]]:
+        return {key: list(self[start:stop]) for key, _bbox, start, stop in self.runs()}
+
+    @property
+    def bboxes(self) -> dict[tuple[int, int], tuple[int, int, int, int]]:
+        return {key: bbox for key, bbox, _start, _stop in self.runs()}
 
 
 def _sprite_keeps_own_point(unit_const: int) -> bool:
@@ -478,6 +524,30 @@ def _sprite_columns(
     return [(anchor, c0, c1, anchor != key) for anchor, c0, c1 in runs]
 
 
+def _sprite_paint_point(unit, span_x: int, span_y: int, own_point: bool) -> tuple[float, float]:
+    """(fx, fy): where a unit's sprite paints, in continuous tile coords. The
+    UNCLAMPED footprint centre, so a building hanging off a map edge still
+    anchors on its true centre, or the stored point for
+    _sprite_keeps_own_point() consts (`own_point`)."""
+    if own_point:
+        return unit.x, unit.y
+    return _sprite_axis_centre(unit.x, span_x), _sprite_axis_centre(unit.y, span_y)
+
+
+def _sprite_rise_px(unit, proj, elevations: np.ndarray, corner_rise: np.ndarray | None, fold) -> int:
+    """A unit's ground rise in screen pixels at its stored point. unit_rise_px()
+    takes the stored point's fractions inside its own tile (unit.x - ux), not
+    the paint point's fx/fy, which only the x/y placement uses. Mixing the two
+    is how this file has produced green-suite bugs before (the half-tile
+    floating-sprite bug map_point_to_screen records)."""
+    ux, uy = int(unit.x), int(unit.y)
+    if corner_rise is None:
+        return int(elevations[uy, ux]) * proj.elev_step
+    return iso_geometry.unit_rise_px(
+        corner_rise, ux, uy, unit.x - ux, unit.y - uy, iso_geometry.tile_nwse(fold, ux, uy)
+    )
+
+
 def _resolve_unit_sprite(
     scenario: LoadedScenario,
     proj: iso_geometry.IsoProjection,
@@ -495,6 +565,7 @@ def _resolve_unit_sprite(
     flag_hosts: frozenset[int] | None = None,
     sliced: bool = True,
     fold: np.ndarray | None = None,
+    ctx: sprite_walk_ctx.WalkContext | None = None,
 ) -> _SpriteContribution | None:
     """Resolves ONE unit to its sprite or farm-terrain-override contribution
     -- the per-unit body sprite_draws_by_anchor_sliced()'s loop inlined
@@ -531,7 +602,12 @@ def _resolve_unit_sprite(
     SPRITE_COLUMN_SLICING hold: a column run anchored off the piece's own key
     is a unit_sprites.slice_draw() of it, keyed on its column's front tile,
     with a bbox from its own shape. `sliced=False` keeps whole pieces, for
-    unit_sprite_draws_at()'s ghost."""
+    unit_sprite_draws_at()'s ghost.
+
+    `ctx` (the walk's sprite_walk_ctx.WalkContext, TASK-031.24) supplies the
+    per-player and per-const constants and memoizes piece lists; its
+    `flag_hosts` replaces the argument. None, every caller but the walk,
+    derives them per unit and is the walk's reference in tests."""
     mm = scenario.map_manager
     tile_w, tile_h = mm.map_width, mm.map_height
     half_w = proj.half_w
@@ -542,59 +618,59 @@ def _resolve_unit_sprite(
         return None
     rotation = stored_rotation(player_id, unit)
     rotation = overrides.get((player_id, i), rotation)
-    team_index = scenario.team_indices[player_id]
-    # Short-circuits, so the wall set is only looked up with the wall row on.
-    is_faded_wall = wall_alpha < 1.0 and unit.unit_const in unit_kind.wall_consts()
     ghost = unit_state.is_ghosted(unit)
-    art = player_art_for(scenario, player_id)
     reference_id = getattr(unit, "reference_id", None)
-    pieces = unit_sprites.sprite_pieces_for(
-        unit.unit_const, rotation, team_index, half_w,
-        tree_scale if unit.unit_const in TREE_UNIT_IDS else 1.0,
-        reference_id,
-        hero_glow=hero_glow and unit.unit_const in HERO_GLOW_CONSTS,
-        art=art,
-        alpha=(wall_alpha if is_faded_wall else 1.0) * (unit_state.GHOST_ALPHA if ghost else 1.0),
-    )
+    if ctx is None:
+        team_index = scenario.team_indices[player_id]
+        # Short-circuits, so the wall set is only looked up with the wall row on.
+        is_faded_wall = wall_alpha < 1.0 and unit.unit_const in unit_kind.wall_consts()
+        art = player_art_for(scenario, player_id)
+        pieces = unit_sprites.sprite_pieces_for(
+            unit.unit_const, rotation, team_index, half_w,
+            tree_scale if unit.unit_const in TREE_UNIT_IDS else 1.0,
+            reference_id,
+            hero_glow=hero_glow and unit.unit_const in HERO_GLOW_CONSTS,
+            art=art,
+            alpha=(wall_alpha if is_faded_wall else 1.0) * (unit_state.GHOST_ALPHA if ghost else 1.0),
+        )
+        terrain_id = _terrain_overlay_for(unit.unit_const) if with_farms else None
+        draped = terrain_id is not None and unit.unit_const in draped_sprite_consts()
+    else:
+        team_index = ctx.team_indices[player_id]
+        art = ctx.arts[player_id]
+        span, own_point, overlay, is_tree, is_hero, is_wall, draped = ctx.const(unit.unit_const)
+        pieces = ctx.pieces(
+            unit.unit_const, rotation, team_index, half_w, tree_scale if is_tree else 1.0, reference_id,
+            hero_glow and is_hero, art,
+            (wall_alpha if wall_alpha < 1.0 and is_wall else 1.0) * (unit_state.GHOST_ALPHA if ghost else 1.0),
+        )
+        terrain_id = overlay if with_farms else None
     # A pasture (draped_sprite_consts()) carries both: its drape plus its annex-tree art.
     farm_tiles: dict[tuple[int, int], tuple[int | None, tuple[int, int, int], int]] = {}
-    terrain_id = _terrain_overlay_for(unit.unit_const) if with_farms else None
-    if terrain_id is not None and (not pieces or unit.unit_const in draped_sprite_consts()):
-        player_color = scenario.player_colors[player_id]
+    if terrain_id is not None and (not pieces or draped):
+        player_color = (scenario.player_colors if ctx is None else ctx.player_colors)[player_id]
         farm_tiles = _farm_footprint_tiles(bounds, _drape_terrain(unit, terrain_id), _unit_color(unit, player_color))
     if not pieces:
         if not farm_tiles:
             return None
         return _SpriteContribution(
-            skip_id=id(unit), by_anchor={}, bboxes={}, farm_tiles=farm_tiles
+            skip_id=id(unit), by_anchor=_NO_ENTRIES, bboxes=_NO_ENTRIES, farm_tiles=farm_tiles
         )
+    if ctx is not None:
+        assert flag_hosts is None, "a walk context carries its own flag_hosts"
+        flag_hosts = ctx.flag_hosts
     if not ghost and reference_id in (garrison_host_ids(scenario) if flag_hosts is None else flag_hosts):
         # A new list: sprite_pieces_for()'s may be a cached one.
         pieces = [*pieces, *unit_sprites.garrison_flag_pieces_for(unit.unit_const, team_index, half_w, art)]
 
-    span_x, span_y = tile_span(unit.unit_const, NON_BUILDING_SPAN)
-    # The UNCLAMPED footprint start, so a building hanging off a map
-    # edge still anchors on its true centre rather than on the centre
-    # of whatever survived clamping.
-    fx = _sprite_axis_centre(unit.x, span_x)
-    fy = _sprite_axis_centre(unit.y, span_y)
+    if ctx is None:
+        span_x, span_y = tile_span(unit.unit_const, NON_BUILDING_SPAN)
+        own_point = _sprite_keeps_own_point(unit.unit_const)
+    else:
+        span_x, span_y = span
+    fx, fy = _sprite_paint_point(unit, span_x, span_y, own_point)
     ux, uy = int(unit.x), int(unit.y)
-    own_point = _sprite_keeps_own_point(unit.unit_const)
-    if own_point:
-        fx, fy = unit.x, unit.y
-    # own_fx/own_fy: sub-tile fractions INSIDE the unit's own tile, not
-    # to be confused with fx/fy above (where the footprint PAINTS, in
-    # continuous tile coords) -- unit_rise_px() needs the former, the
-    # x/y placement below needs the latter. Same names, different
-    # quantities is exactly how this file has produced green-suite bugs
-    # before (see the half-tile floating-sprite bug map_point_to_screen's
-    # docstring records).
-    own_fx, own_fy = unit.x - ux, unit.y - uy
-    rise_px = (
-        iso_geometry.unit_rise_px(corner_rise, ux, uy, own_fx, own_fy, iso_geometry.tile_nwse(fold, ux, uy))
-        if corner_rise is not None
-        else int(elevations[uy, ux]) * proj.elev_step
-    )
+    rise_px = _sprite_rise_px(unit, proj, elevations, corner_rise, fold)
     # The trailing `+ half_h` and rise_px-inside-the-round() are both
     # load-bearing; map_point_to_screen's own docstring records why.
     ax, ay = iso_geometry.map_point_to_screen(fx, fy, rise_px, proj)
@@ -661,6 +737,9 @@ class SpriteMemo:
     `entries` maps id(unit) to (unit, key, contribution). Holding the unit
     keeps its id from being reused while the entry lives; the `is` check on
     lookup guards it anyway. contribution may be None (resolved to nothing).
+    A key differing only in its height sample (_sprite_memo_key()) re-anchors
+    the contribution vertically instead of re-resolving it (TASK-050); an
+    unsampleable height on either side still re-resolves.
     The unit filter is not part of either: matches() runs before every
     lookup, since a garrison edit changes it without touching any key field.
 
@@ -682,9 +761,23 @@ def _sprite_memo_invariants(
     )
 
 
+def _walk_const_record(unit_const: int) -> sprite_walk_ctx.ConstRecord:
+    """One const's per-walk constants for sprite_walk_ctx.WalkContext, from the
+    helpers _resolve_unit_sprite() calls without a context."""
+    return (
+        tile_span(unit_const, NON_BUILDING_SPAN), _sprite_keeps_own_point(unit_const), _terrain_overlay_for(unit_const),
+        unit_const in TREE_UNIT_IDS, unit_const in HERO_GLOW_CONSTS, unit_const in unit_kind.wall_consts(),
+        unit_const in draped_sprite_consts(),
+    )
+
+
+def walk_context(scenario, flag_hosts: frozenset[int]) -> sprite_walk_ctx.WalkContext:
+    return sprite_walk_ctx.WalkContext(scenario, flag_hosts, _walk_const_record)
+
+
 def _sprite_memo_key(
-    scenario, heights: list, sloped: bool, overrides: dict, player_id: int, i: int, unit, flag_hosts: frozenset[int],
-    folds: list | None = None,
+    scenario, heights: list, sloped: bool, overrides: dict, player_id: int, i: int, unit,
+    ctx: sprite_walk_ctx.WalkContext, folds: list | None = None,
 ) -> tuple:
     """Every per-unit input of _resolve_unit_sprite() that isn't a memo
     invariant. `heights` is elevations (Stepped) or corner_rise (Sloped) as
@@ -693,10 +786,15 @@ def _sprite_memo_key(
     x/y and the tile's fold (`folds`, tile_folds() as nested lists; a fold
     can flip with all four corners unchanged) fully determine
     unit_rise_px(). An index the resolver would fail on
-    keys as None and the resolver decides. `flag_hosts` is the walk's
-    garrison_host_ids(): whether the unit draws a garrison flag is set by
+    keys as None and the resolver decides. The walk's `ctx` supplies team,
+    colour, art and `flag_hosts` (the walk's garrison_host_ids()): whether the unit draws a garrison flag is set by
     other units' links, which no field of its own carries (GH #203). The
-    Unit State fade (unit_state.is_ghosted()) is keyed too."""
+    Unit State fade (unit_state.is_ghosted()) is keyed too.
+
+    The height sample is the last element (TASK-050): a miss in it alone
+    reuses the contribution through _reanchor_contribution(). An input a
+    sprite's look or x depends on never goes there. Flat, so an exact hit
+    compares one tuple as before."""
     ux, uy = int(unit.x), int(unit.y)
     try:
         if sloped:
@@ -711,9 +809,35 @@ def _sprite_memo_key(
         unit.x, unit.y, unit.unit_const,
         overrides.get((player_id, i), stored_rotation(player_id, unit)),
         reference_id, player_id,
-        scenario.team_indices[player_id], scenario.player_colors[player_id], rise,
-        player_art_for(scenario, player_id), reference_id in flag_hosts, unit_state.is_ghosted(unit),
+        ctx.team_indices[player_id], ctx.player_colors[player_id],
+        ctx.arts[player_id], reference_id in ctx.flag_hosts, unit_state.is_ghosted(unit), rise,
     )
+
+
+def _reanchor_contribution(
+    contribution: _SpriteContribution | None, unit, proj, elevations, corner_rise, fold,
+    ctx: sprite_walk_ctx.WalkContext,
+) -> _SpriteContribution | None:
+    """A memoized contribution moved to its unit's live ground height
+    (TASK-050), for a key that differs from the memo's in its height sample
+    only. Nothing a sprite resolves (art, pieces, column slices, keys, order,
+    x) reads height, so only py, the bbox y bounds and each entry's rise move.
+    The old rise is the entries' own, so the old ay is recomputed exactly; dy
+    is the difference of the two rounded ays, never of the rises. None and a
+    farm-only contribution carry no vertical data and come back as they are."""
+    if contribution is None or len(contribution) == 2:
+        return contribution
+    old_rise = contribution[5][3]
+    new_rise = _sprite_rise_px(unit, proj, elevations, corner_rise, fold)
+    if new_rise == old_rise:
+        return contribution
+    span, own_point = ctx.const(unit.unit_const)[:2]
+    fx, fy = _sprite_paint_point(unit, *span, own_point)
+    dy = (
+        iso_geometry.map_point_to_screen(fx, fy, new_rise, proj)[1]
+        - iso_geometry.map_point_to_screen(fx, fy, old_rise, proj)[1]
+    )
+    return contribution.lifted(dy, new_rise)
 
 
 def _accumulate_contribution(
@@ -751,11 +875,16 @@ def _accumulate_contribution(
         farm_by_tile.update(contribution.farm_tiles)
     moved_type = unit_sprites.MovedSlice
     ordered = SUBTILE_SPRITE_ORDER
-    for key, piece_draws in contribution.by_anchor.items():
+    # contribution.runs() inlined: this is the warm walk's per-unit hot path.
+    stop, end = 2, len(contribution)
+    while stop < end:
+        key, own, start = contribution[stop], contribution[stop + 1], stop + 3
+        stop = start + contribution[stop + 2]
         merged = by_anchor.setdefault(key, [])
         # Where this contribution's next unmoved entry may go, at the earliest.
         lo = 0
-        for entry in piece_draws:
+        for i in range(start, stop):
+            entry = contribution[i]
             draw = entry[0]
             if ordered and type(draw) is not moved_type:
                 at, n, order = lo, len(merged), entry[4]
@@ -779,7 +908,6 @@ def _accumulate_contribution(
                 while at and type(merged[at - 1][0]) is moved_type:
                     at -= 1
             merged.insert(at, entry)
-        own = contribution.bboxes[key]
         bbox = bboxes.get(key)
         bboxes[key] = own if bbox is None else (
             min(bbox[0], own[0]),
@@ -830,7 +958,7 @@ def sprite_draws_by_anchor_sliced(
     stays untouched by later layer splices."""
     iso_geometry.require_fold(corner_rise, fold, "sprite_draws_by_anchor()")
     overrides = wall_variant_rotation_overrides(scenario)
-    flag_hosts = garrison_host_ids(scenario)
+    ctx = walk_context(scenario, garrison_host_ids(scenario))
     by_anchor: dict[tuple[int, int], list] = {}
     bboxes: dict[tuple[int, int], tuple[int, int, int, int]] = {}
     skip_ids: set[int] = set()
@@ -852,7 +980,7 @@ def sprite_draws_by_anchor_sliced(
             if memo is None:
                 contribution = _resolve_unit_sprite(
                     scenario, proj, elevations, unit_filter, corner_rise, overrides, with_farms,
-                    player_id, i, unit, tree_scale, hero_glow, wall_alpha, flag_hosts=flag_hosts, fold=fold,
+                    player_id, i, unit, tree_scale, hero_glow, wall_alpha, fold=fold, ctx=ctx,
                 )
             else:
                 if not unit_filter.matches(player_id, unit):
@@ -861,14 +989,19 @@ def sprite_draws_by_anchor_sliced(
                     if entry is not None:
                         entries[id(unit)] = entry
                     continue
-                key = _sprite_memo_key(scenario, heights, sloped, overrides, player_id, i, unit, flag_hosts, folds)
+                key = _sprite_memo_key(scenario, heights, sloped, overrides, player_id, i, unit, ctx, folds)
                 entry = old.get(id(unit))
                 if entry is not None and entry[0] is unit and entry[1] == key:
                     contribution = entry[2]
+                elif (
+                    entry is not None and entry[0] is unit and key[-1] is not None
+                    and entry[1][-1] is not None and entry[1][:-1] == key[:-1]
+                ):
+                    contribution = _reanchor_contribution(entry[2], unit, proj, elevations, corner_rise, fold, ctx)
                 else:
                     contribution = _resolve_unit_sprite(
                         scenario, proj, elevations, unit_filter, corner_rise, overrides, with_farms,
-                        player_id, i, unit, tree_scale, hero_glow, wall_alpha, flag_hosts=flag_hosts, fold=fold,
+                        player_id, i, unit, tree_scale, hero_glow, wall_alpha, fold=fold, ctx=ctx,
                     )
                 entries[id(unit)] = (unit, key, contribution)
             if contribution is not None:

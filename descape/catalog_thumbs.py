@@ -367,4 +367,10 @@ class ThumbLoader(QObject):
         while self._memo_bytes > MEMO_BYTES_CAP and len(self._memo) > 1:
             old, _value = self._memo.popitem(last=False)
             self._memo_bytes -= self._memo_sizes.pop(old)
-        self.ready.emit(const, px, icon, civ)
+        try:
+            self.ready.emit(const, px, icon, civ)
+        except RuntimeError:
+            # Any allocation since _deliver's check can run the cyclic GC, which may free a closed window and its child loader.
+            if not sip.isdeleted(self):
+                raise
+            self._pending = {}

@@ -198,7 +198,7 @@ def test_a_refused_inverse_snaps_and_says_so(monkeypatch) -> None:
 def test_a_successful_off_grid_placement_stays_quiet() -> None:
     """The other half: the fallback line must not fire on every off-grid click,
     or it stops meaning anything."""
-    from descape.viewer_common import OFF_GRID_FALLBACK_MESSAGE
+    from descape.viewer_common import BUILDINGS_ON_GRID_REASON, OFF_GRID_FALLBACK_MESSAGE
 
     window = _window()
     try:
@@ -206,6 +206,7 @@ def test_a_successful_off_grid_placement_stays_quiet() -> None:
         window.off_grid_check.setChecked(True)
         _place_at(window, _pos_in_tile(window, tx, ty, 0.15, 0.85))
         assert OFF_GRID_FALLBACK_MESSAGE not in window.status_log.toPlainText()
+        assert BUILDINGS_ON_GRID_REASON not in window.status_log.toPlainText()
     finally:
         _close(window)
 
@@ -268,6 +269,153 @@ def test_a_snapped_house_with_no_map_point_takes_the_far_corner_quietly(monkeypa
         assert OFF_GRID_FALLBACK_MESSAGE not in window.status_log.toPlainText()
     finally:
         _close(window)
+
+
+# --- GH #163: Off-grid keeps buildings bigger than 1x1 on the grid ------------
+
+
+_DOODAD_2X2_CONST = 856  # a 2x2 doodad: drawn at its stored point, so it keeps Off-grid
+
+
+def _status(window) -> str:
+    return window.status_log.toPlainText()
+
+
+@pytest.mark.parametrize(
+    ("off_grid", "modifiers"), [(True, Qt.NoModifier), (False, Qt.AltModifier)], ids=["off_grid", "alt"]
+)
+@pytest.mark.parametrize(
+    ("const", "expected"), [(_HOUSE_CONST, (0.0, 0.0)), (_BARRACKS_CONST, (0.5, 0.5))], ids=["house", "barracks"]
+)
+def test_off_grid_keeps_a_building_on_the_grid_and_says_so(off_grid, modifiers, const, expected) -> None:
+    from descape.viewer_common import BUILDING_KEPT_ON_GRID_MESSAGE
+
+    window = _window()
+    try:
+        tx, ty = _empty_tile(window)
+        window.off_grid_check.setChecked(off_grid)
+        entry = _place_at(window, _pos_in_tile(window, tx, ty, 0.2, 0.3), modifiers, const=const)
+        assert (entry.unit.x, entry.unit.y) == (tx + expected[0], ty + expected[1])
+        assert _status(window).count(BUILDING_KEPT_ON_GRID_MESSAGE) == 1
+    finally:
+        _close(window)
+
+
+@pytest.mark.parametrize("const", [_PLACE_CONST, _DOODAD_2X2_CONST], ids=["villager", "doodad_2x2"])
+def test_off_grid_still_takes_the_exact_point_for_a_non_building(const) -> None:
+    from descape.viewer_common import BUILDINGS_ON_GRID_REASON
+
+    window = _window()
+    try:
+        window.unrestricted_check.setChecked(True)  # a doodad may refuse the fixture's terrain
+        tx, ty = _empty_tile(window)
+        window.off_grid_check.setChecked(True)
+        # pick_object(), not _place_at(): a GAIA-only or editor-hidden doodad row needs the GAIA owner.
+        assert window.units_panel.pick_object(const)
+        window.place_unit_action.setChecked(True)
+        window.on_unit_place(_pos_in_tile(window, tx, ty, 0.2, 0.3), Qt.NoModifier)
+        entry = window.map_view._unit_index.entry_for_key(window._selection[0])
+        assert entry.unit.unit_const == const
+        tp = window.map_view._tile_pixels
+        assert abs(entry.unit.x - (tx + 0.2)) <= 1 / tp and abs(entry.unit.y - (ty + 0.3)) <= 1 / tp
+        assert BUILDINGS_ON_GRID_REASON not in _status(window)
+    finally:
+        _close(window)
+
+
+def test_a_plain_snapped_house_click_says_nothing() -> None:
+    from descape.viewer_common import BUILDINGS_ON_GRID_REASON
+
+    window = _window()
+    try:
+        tx, ty = _empty_tile(window)
+        _place_at(window, _pos_in_tile(window, tx, ty, 0.2, 0.3), const=_HOUSE_CONST)
+        assert BUILDINGS_ON_GRID_REASON not in _status(window)
+    finally:
+        _close(window)
+
+
+def test_a_refused_inverse_for_a_house_logs_one_combined_line(monkeypatch) -> None:
+    from descape.viewer_common import BUILDINGS_ON_GRID_REASON, OFF_GRID_FALLBACK_MESSAGE
+
+    window = _window()
+    try:
+        tx, ty = _empty_tile(window)
+        window.off_grid_check.setChecked(True)
+        monkeypatch.setattr(window.map_view, "_pick_map_point", lambda pos: None)
+        _place_at(window, _pos_in_tile(window, tx, ty, 0.2, 0.3), const=_HOUSE_CONST)
+        lines = [line for line in _status(window).splitlines() if "Off-grid" in line]
+        assert len(lines) == 1
+        assert OFF_GRID_FALLBACK_MESSAGE in lines[0] and BUILDINGS_ON_GRID_REASON in lines[0]
+    finally:
+        _close(window)
+
+
+def test_an_alt_move_keeps_a_house_on_the_grid() -> None:
+    from descape.viewer_common import BUILDING_KEPT_ON_GRID_MESSAGE
+
+    window = _window()
+    try:
+        _free_tiles(window, [(62, 62), (63, 62), (62, 63), (63, 63)])
+        (key,) = _add_units(window, [(_HOUSE_CONST, 63.0, 63.0)])
+        window.on_unit_move(key, _pos_in_tile(window, 66, 66, 0.4, 0.7), Qt.AltModifier)
+        moved = window.map_view._unit_index.entry_for_key(key)
+        assert (moved.unit.x, moved.unit.y) == (66.0, 67.0)
+        assert BUILDING_KEPT_ON_GRID_MESSAGE in _status(window)
+    finally:
+        _close(window)
+
+
+def test_an_off_grid_group_drag_holding_a_house_moves_by_whole_tiles(monkeypatch) -> None:
+    from descape.viewer_common import BUILDING_KEPT_ON_GRID_MESSAGE
+
+    window = _window()
+    try:
+        _free_tiles(window, [(62, 62), (63, 62), (62, 63), (63, 63), (66, 62)])
+        keys = _add_units(window, [(_HOUSE_CONST, 63.0, 63.0), (_PLACE_CONST, 66.3, 62.8)])
+        _select_keys(window, keys)
+        before = _positions(window, keys)
+        monkeypatch.setattr(window.map_view, "_pick_map_point", lambda pos: (70.25, 66.75))
+
+        _gesture(window, (62, 62), (70, 66), modifiers=Qt.AltModifier, tool="move")
+
+        after = _positions(window, keys)
+        dx, dy = after[0][0] - before[0][0], after[0][1] - before[0][1]
+        assert (dx, dy) != (0, 0) and dx.is_integer() and dy.is_integer()
+        assert after[1] == pytest.approx((before[1][0] + dx, before[1][1] + dy), abs=1e-4)
+        assert _status(window).count(BUILDING_KEPT_ON_GRID_MESSAGE) == 1
+    finally:
+        _close(window)
+
+
+def test_the_nudge_steps_a_whole_tile_for_a_house_and_a_tenth_for_a_villager() -> None:
+    from descape.viewer_common import BUILDINGS_ON_GRID_REASON
+
+    window = _window()
+    try:
+        _free_tiles(window, [(62, 62), (63, 62), (62, 63), (63, 63), (66, 62)])
+        house, villager = _add_units(window, [(_HOUSE_CONST, 63.0, 63.0), (_PLACE_CONST, 66.5, 62.5)])
+        _select_keys(window, [villager])
+        assert window.on_unit_nudge(1, 0, Qt.NoModifier)
+        assert _positions(window, [villager])[0] == pytest.approx((66.6, 62.5), abs=1e-4)
+        assert BUILDINGS_ON_GRID_REASON not in _status(window)
+
+        _select_keys(window, [house])
+        assert window.on_unit_nudge(1, 0, Qt.NoModifier)
+        assert _positions(window, [house]) == [(64.0, 63.0)]
+        assert BUILDINGS_ON_GRID_REASON in _status(window).splitlines()[-1]
+    finally:
+        _close(window)
+
+
+def test_grid_bound_axes_takes_only_a_buildings_wide_axes() -> None:
+    from descape.viewer_common import grid_bound_axes
+
+    assert grid_bound_axes(_HOUSE_CONST) == (True, True)
+    assert grid_bound_axes(63) == (True, False)  # a 4x1 gate: its 1-wide axis keeps the point
+    assert grid_bound_axes(_PLACE_CONST) == (False, False)
+    assert grid_bound_axes(_DOODAD_2X2_CONST) == (False, False)
+    assert grid_bound_axes(None) == (False, False)
 
 
 def test_a_snapped_move_puts_an_off_parity_house_on_the_grid() -> None:

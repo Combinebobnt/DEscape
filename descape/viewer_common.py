@@ -19,7 +19,7 @@ from __future__ import annotations
 import dataclasses
 import math
 
-from PyQt5.QtCore import QSize, Qt
+from PyQt5.QtCore import QRect, QSize, Qt
 from PyQt5.QtGui import (
     QColor,
     QFontMetricsF,
@@ -39,6 +39,7 @@ from PyQt5.QtWidgets import (
     QSpinBox,
     QStyle,
     QStyleOptionButton,
+    QStyleOptionComboBox,
 )
 
 from descape import (
@@ -48,7 +49,9 @@ from descape import (
     iso_geometry,
     object_catalog,
     settings,
+    sprite_art,
     tool_options,
+    unit_kind,
     unit_pick,
     unit_sprites,
 )
@@ -56,7 +59,7 @@ from descape.edit_history import (
     UnitDiffRecord,
 )
 from descape.render_units import NON_BUILDING_SPAN, unit_tile_bounds
-from descape.terrain_palette import tile_span
+from descape.terrain_palette import BUILDING_TILE_SPANS, tile_span
 from descape.unit_model import (
     span_low_corner,
 )
@@ -178,6 +181,30 @@ def _fit_combo_width(combo: QComboBox) -> None:
     is."""
     combo.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
     combo.setMinimumContentsLength(_COMBO_CONTENTS_CHARS)
+
+
+def combo_text_room(combo: QComboBox, width: int) -> int:
+    """The pixels a `width`-wide combo leaves its current text: Fusion's edit field, less the 1 px each side the label inset takes."""
+    option = QStyleOptionComboBox()
+    combo.initStyleOption(option)
+    option.rect = QRect(0, 0, width, combo.sizeHint().height())
+    return combo.style().subControlRect(QStyle.CC_ComboBox, option, QStyle.SC_ComboBoxEditField, combo).width() - 2
+
+
+def combo_item_text_width(combo: QComboBox) -> int:
+    """The widest item's text, by advance or ink, whichever reaches further."""
+    metrics = combo.fontMetrics()
+    texts = (combo.itemText(i) for i in range(combo.count()))
+    return max((max(metrics.horizontalAdvance(text), metrics.tightBoundingRect(text).right() + 1) for text in texts), default=0)
+
+
+def fit_combo_to_items(combo: QComboBox) -> None:
+    """Keep a content-sized combo from clipping its longest item: Qt sizes it from the text's bounding
+    rect, which some fonts put a pixel or two inside the advance, so Fusion cut the last glyph (TASK-757)."""
+    hint = combo.sizeHint().width()
+    short = combo_item_text_width(combo) - combo_text_room(combo, hint)
+    if short > 0:
+        combo.setMinimumWidth(hint + short)
 
 
 def _swatch_icon(rgb: tuple[int, int, int]) -> QIcon:
@@ -494,6 +521,33 @@ OFF_GRID_FALLBACK_MESSAGE = (
     "Off-grid: no exact point under the cursor here, snapped to the grid instead"
 )
 
+# GH #163: AoE2:DE keeps an off-grid building's stored point, but its editor draws it on the tile grid.
+BUILDINGS_ON_GRID_REASON = "AoE2:DE draws buildings bigger than 1x1 on the tile grid"
+BUILDING_KEPT_ON_GRID_MESSAGE = f"Off-grid: {BUILDINGS_ON_GRID_REASON}, so it was kept on the grid where it spans more than one tile"
+
+
+def grid_bound_axes(unit_const: int | None) -> tuple[bool, bool]:
+    """Per axis, whether Off-grid, Alt and the arrow nudge keep `unit_const`
+    on the tile grid there: a building's span>1 axis (GH #163). A 1-wide
+    axis (a gate's), a mobile unit, a doodad or other object keep the point."""
+    span = BUILDING_TILE_SPANS.get(unit_const) if unit_const is not None else None
+    if span is None or unit_const in unit_kind.mobile_unit_consts():
+        return False, False
+    return span[0] > 1, span[1] > 1
+
+
+def holds_grid_bound_building(units) -> bool:
+    """Whether any of `units` is a building bigger than 1x1 (grid_bound_axes())."""
+    return any(any(grid_bound_axes(unit.unit_const)) for unit in units)
+
+
+def off_grid_status(fell_back: bool, kept_on_grid: bool) -> str | None:
+    """The one status line an Off-grid commit logs, or None: the inverse's
+    fallback, a building kept on the grid, or both in one line."""
+    if fell_back:
+        return f"{OFF_GRID_FALLBACK_MESSAGE} ({BUILDINGS_ON_GRID_REASON} anyway)" if kept_on_grid else OFF_GRID_FALLBACK_MESSAGE
+    return BUILDING_KEPT_ON_GRID_MESSAGE if kept_on_grid else None
+
 
 # GH #54: the minimap rebuilds once this long after the last change, and
 # again at the retry interval while textures it drew in palette colours load.
@@ -567,9 +621,9 @@ def _garrison_referrers(model, unit) -> list:
 
 
 def _team_colors(scenario) -> tuple[tuple[int, int, int], ...]:
-    """Each player's sprite tint, indexed by player_id: TEAM_COLORS at the
-    file's team index, the lookup the sprite tint itself makes (TASK-115)."""
-    team = unit_sprites.TEAM_COLORS
+    """Each player's sprite tint, indexed by player_id: the active game's team
+    colours at the file's team index, the lookup the sprite tint itself makes (TASK-115)."""
+    team = sprite_art.team_colors()
     return tuple(team[index % len(team)] for index in scenario.team_indices)
 
 

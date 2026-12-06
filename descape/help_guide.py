@@ -119,7 +119,7 @@ def keys_markdown(
         lines.append(f"| {_md_escape(settings.WHEEL_SLOT_LABELS[slot])} | {_md_escape(label)} |")
     unbound = 0
     section = None
-    for action_id, label, _default in settings.REBINDABLE_ACTIONS:
+    for action_id, label, _default in settings.keybind_rows():
         key = bindings.get(action_id, "")
         if not key:
             unbound += 1

@@ -81,6 +81,17 @@ def test_a_pooled_post_stroke_repaint_sums_prepare_join_and_composite(phases, wa
     assert f" post_stroke_composite={want} " in bench_gui_drag.gh180_gates({**_SECTIONS, "draw": draw}, stalls)
 
 
+def test_a_viewport_paint_suffix_leaves_the_post_stroke_composite_alone():
+    """TASK-644 appends `viewport paint: N events, ...` after the repaint brackets."""
+    line = "perf view: repaint: 27 calls, 60ms total (max 50.0) [composite 7.0 x2; blit 1.0 x2; other 1.0]"
+    draw = [*_SECTIONS["draw"][:4], line]
+    with_vp = [*_SECTIONS["draw"][:4], f"{line}, viewport paint: 27 events, 90ms total (max 70.0)"]
+    stalls = dict.fromkeys(("draw", "undo1", "undo2"), (0.0, 0.0, 0.0))
+    want = bench_gui_drag.gh180_gates({**_SECTIONS, "draw": draw}, stalls)
+    assert bench_gui_drag.gh180_gates({**_SECTIONS, "draw": with_vp}, stalls) == want
+    assert " post_stroke_composite=7x2 " in want
+
+
 def test_the_post_stroke_composite_is_the_first_after_the_drag_line_not_before():
     sections = {**_SECTIONS, "draw": [_SECTIONS["draw"][4], *_SECTIONS["draw"][:4]]}
     stalls = dict.fromkeys(("draw", "undo1", "undo2"), (0.0, 0.0, 0.0))

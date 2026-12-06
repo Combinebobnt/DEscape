@@ -30,6 +30,7 @@ from descape.autosave_dialog import size_text
 
 COL_NAME, COL_SOURCE, COL_MODIFIED, COL_SIZE = range(4)
 SORT_ROLE = Qt.UserRole + 1
+SOURCE_MAX_SHARE = 0.3
 NO_PROFILE_TEXT = "No AoE2:DE profile folder found. Set one in Settings > Mods."
 NO_FILES_TEXT = "No scenarios in the profile or mod folders."
 
@@ -79,9 +80,15 @@ class ScenarioBrowserDialog(QDialog):
         self.tree.setHeaderLabels(["Name", "Source", "Modified", "Size"])
         self.tree.setRootIsDecorated(False)
         self.tree.setUniformRowHeights(True)
-        self.tree.header().setSectionResizeMode(COL_NAME, QHeaderView.Stretch)
-        for column in (COL_SOURCE, COL_MODIFIED, COL_SIZE):
-            self.tree.header().setSectionResizeMode(column, QHeaderView.ResizeToContents)
+        header = self.tree.header()
+        header.setStretchLastSection(False)
+        header.setSectionResizeMode(COL_NAME, QHeaderView.Stretch)
+        header.setSectionResizeMode(COL_SOURCE, QHeaderView.Interactive)
+        for column in (COL_MODIFIED, COL_SIZE):
+            header.setSectionResizeMode(column, QHeaderView.ResizeToContents)
+        self._source_user_sized = False
+        self._sizing_source = False
+        header.sectionResized.connect(self._on_section_resized)
         self.tree.setSortingEnabled(True)
         self.tree.sortByColumn(COL_MODIFIED, Qt.DescendingOrder)  # a scenario just saved in-game is on top
         self.tree.itemActivated.connect(lambda item, _column: self._open_item(item))
@@ -137,10 +144,29 @@ class ScenarioBrowserDialog(QDialog):
                 item.setData(column, SORT_ROLE, key)
             for column in range(4):
                 item.setToolTip(column, str(entry.path))
+            item.setToolTip(COL_SOURCE, f"{entry.source}\n{entry.path}")  # the column may elide it
             self.tree.addTopLevelItem(item)
         self._total = len(entries)
         self.tree.setSortingEnabled(True)
+        self._size_source_column()
         self._apply_filter()
+
+    def _size_source_column(self) -> None:
+        """Source fits its text up to a share of the dialog, so one long mod title can't squeeze Name.
+        A width the user dragged is kept."""
+        if self._source_user_sized:
+            return
+        cap = int(self.width() * SOURCE_MAX_SHARE)
+        fitted = max(self.tree.sizeHintForColumn(COL_SOURCE), self.tree.header().sectionSizeHint(COL_SOURCE))
+        self._sizing_source = True
+        try:
+            self.tree.header().resizeSection(COL_SOURCE, min(fitted, cap))
+        finally:
+            self._sizing_source = False
+
+    def _on_section_resized(self, column: int, _old: int, _new: int) -> None:
+        if column == COL_SOURCE and not self._sizing_source:
+            self._source_user_sized = True
 
     def visible_items(self) -> list[QTreeWidgetItem]:
         items = (self.tree.topLevelItem(i) for i in range(self.tree.topLevelItemCount()))

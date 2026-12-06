@@ -74,7 +74,7 @@ _VIEW_LAYER_LABELS = textwrap.fill(
     width=76,
     subsequent_indent="# ",
 )
-_THEME_PRESETS = textwrap.fill(", ".join(themes.PRESETS), width=76, subsequent_indent="# ")
+_THEME_PRESETS = textwrap.fill(", ".join(themes.THEME_CHOICES), width=76, subsequent_indent="# ")
 _THEME_ROLES = textwrap.fill(", ".join(themes.ROLE_IDS), width=76, subsequent_indent="# ")
 _WHEEL_SLOTS = ", ".join(settings.WHEEL_SLOTS)
 _WHEEL_ACTIONS = ", ".join(settings.WHEEL_ACTIONS)
@@ -186,6 +186,13 @@ aoe2de_install: /path/to/steamapps/common/AoE2DE
 # the HD_INSTALL_PATH env var (checked first). No default.
 # hd_install: /path/to/steamapps/common/Age2HD
 
+# Path to your Age of Empires install with Rise of Rome, the folder holding
+# language.dll, data/ and data2/. Optional: with it, Settings > Advanced >
+# Game data can show Age of Empires .scn/.scx files with that game's own
+# data, view-only. Also settable from Settings > Advanced, or via the
+# AOE1_INSTALL_PATH env var (checked first). No default.
+# aoe1_install: /path/to/Age of Empires
+
 # Language folder under the install's resources/ (e.g. de, fr, es) that
 # trigger reference pickers resolve real object/tech display names from --
 # see object_catalog.py's resolve_name(). Only takes effect with
@@ -255,6 +262,8 @@ trigger_rename_double_click: true
 
 # App-chrome theme preset, Settings > Appearance. One of:
 # {_THEME_PRESETS}.
+# `{themes.SYSTEM_THEME}` follows the OS light/dark setting: {themes.SYSTEM_PRESETS["light"]} when
+# light, {themes.SYSTEM_PRESETS["dark"]} when dark; it takes no theme_colors.
 # An unknown id falls back to the default. A config with no `theme` but the
 # retired `dark_mode: true` reads as dark. Default: {themes.THEME_DEFAULT}.
 theme: {themes.THEME_DEFAULT}

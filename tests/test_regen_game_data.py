@@ -186,7 +186,7 @@ def test_the_stamp_is_kept_out_of_the_bundled_data_and_carries_its_fields():
     # packaging/descape.spec bundles every descape/**/*.json, so the stamp must not live there.
     assert (ROOT / "descape") not in regen.STAMP_PATH.parents
     stamp = regen.load_stamp(regen.STAMP_PATH)
-    assert sorted(stamp) == ["_comment", "aoc", "dat", "genieutils", "hd", "refreshed", "ror", "steam_buildid", "tables"]
+    assert sorted(stamp) == ["_comment", "aoc", "aoe1", "dat", "genieutils", "hd", "refreshed", "ror", "steam_buildid", "tables"]
     assert sorted(stamp["dat"]) == ["sha256", "size"]
     assert sorted(stamp["ror"]) == ["dat", "genieutils", "refreshed", "steam_buildid", "tables"]
     # The 1999 game: _dat57.py's digest in place of genieutils-py's version, and its archives' sizes.
@@ -195,6 +195,9 @@ def test_the_stamp_is_kept_out_of_the_bundled_data_and_carries_its_fields():
     # HD Edition (TASK-431): the same, with its art folders' file counts.
     assert sorted(stamp["hd"]) == ["dat", "dat57", "folder_counts", "install_files", "refreshed", "steam_buildid", "tables"]
     assert stamp["hd"]["dat57"] == regen.dat57_digest(), "tools/_dat57.py changed: regenerate --dataset hd"
+    # Age of Empires (TASK-515): _dat37.py's digest, with the _dat57.py records it reads through.
+    assert sorted(stamp["aoe1"]) == ["dat", "dat37", "install_files", "refreshed", "steam_buildid", "tables"]
+    assert stamp["aoe1"]["dat37"] == regen.dat37_digest(), "tools/_dat37.py or _dat57.py changed: regenerate --dataset aoe1"
     assert regen.STAMP_PATH.read_text(encoding="utf-8") == regen.stamp_text(stamp), "the stamp was edited by hand"
 
 
@@ -439,8 +442,8 @@ def test_regenerating_into_another_tables_dir_needs_its_own_stamp(tmp_path):
 def _refused_only(world, dataset: str, refused: Path) -> None:
     """One refusal line, after all's AoE2 header; all stops there, before any RoR write."""
     header = ["=== Age of Empires II ==="] if dataset == "all" else []
-    # Under all, the world has no 1999 or HD Edition install, which notes say first.
-    skipped = tuple(f"note: no {game.display_name} .dat (no install set)" for game in (games.AOC, games.HD))
+    # Under all, the world has no Age of Empires, 1999 or HD Edition install, which notes say first.
+    skipped = tuple(f"note: no {game.display_name} .dat (no install set)" for game in (games.AOE1, games.AOC, games.HD))
     lines = [line for line in world.lines if not line.startswith(skipped)]
     assert lines == [*header, f"refusing to write into a subscribed-mods (mods/subscribed/) folder: {refused}"]
     assert not world.tables.exists() and not world.stamp.exists()
@@ -538,7 +541,7 @@ def test_a_registered_game_gets_its_own_dataset_tables_and_stamp_section(world):
         assert after["dat"] != before["dat"]
         fake_dat.unlink()
         assert world.run("--status") == regen.EXIT_OK, world.text
-        assert f"note: no Fake Game .dat at {fake_dat}: skipping its tables" in world.lines[:3]
+        assert f"note: no Fake Game .dat at {fake_dat}: skipping its tables" in world.lines[:4]
     with pytest.raises(SystemExit):
         world.run("--dataset", "fake")
 
@@ -613,6 +616,24 @@ def test_the_hd_context_reads_dat57_and_its_own_build_id_and_folders(tmp_path):
     assert list(fingerprint["folder_counts"].values()) == [3, 0, 2, 1]
     assert set(fingerprint["install_files"]) == {path.as_posix() for path in regen.HD_INSTALL_FILES}
     assert regen.steam_buildid(install, None) is None
+
+
+def test_an_aoe1_install_is_read_whatever_its_spelling(tmp_path):
+    """As the app and the generators match it: a copy spelled `Data2/Empires.dat` or `data/terrain.drs` is not stale."""
+    install = tmp_path / "aoe"
+    (install / "Data2").mkdir(parents=True)
+    (install / "Data2" / "Empires.dat").write_bytes(b"aoe1 dat")
+    (install / "DATA").mkdir()
+    for path in regen.AOE1_INSTALL_FILES:
+        if path.parts[0] == "data":
+            (install / "DATA" / path.name.swapcase()).write_bytes(b"12345")
+    assert regen.dat_subpath(games.AOE1, install) == Path("Data2/Empires.dat")
+    ctx = regen.dataset_context(regen.Context(), games.AOE1, install)
+    fingerprint, _buildid = regen._read_install(install, regen.replace(ctx, out=lambda _line: None))
+    assert fingerprint["size"] == len(b"aoe1 dat")
+    assert fingerprint["install_files"] == {
+        path.as_posix(): 5 if path.parts[0] == "data" else None for path in regen.AOE1_INSTALL_FILES
+    }, "keyed by the canonical spelling, sized from the install's"
 
 
 def test_an_hd_section_records_its_folder_counts_and_a_new_slp_is_a_new_build(world, tmp_path):

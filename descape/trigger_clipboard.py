@@ -110,6 +110,8 @@ class TriggerBlock:
     inbound: tuple = ()
     # GH #67: the game data active at copy time; a paste under the other game's is refused.
     dataset: str = dataclasses.field(default_factory=game_dataset.active)
+    # GH #318: the file an imported block was read from, never on the clipboard; "" for a copy.
+    source_name: str = ""
 
 
 @dataclass(frozen=True)
@@ -537,10 +539,11 @@ def _count(n: int, noun: str) -> str:
     return f"{n} {noun}{'' if n == 1 else 's'}"
 
 
-def paste_report(result: PasteResult) -> str:
-    """One status line for a cross-document paste: what the user has to
-    re-set by hand."""
-    head = f"Pasted {_count(len(result.triggers), 'trigger')} from another scenario"
+def paste_report(result: PasteResult, source_name: str = "") -> str:
+    """One status line for a cross-document paste, or an import from
+    `source_name` (GH #318): what the user has to re-set by hand."""
+    triggers = _count(len(result.triggers), "trigger")
+    head = f"Imported {triggers} from {source_name}" if source_name else f"Pasted {triggers} from another scenario"
     parts = []
     if result.cleared_trigger_links or result.cleared_unit_refs:
         cleared = [

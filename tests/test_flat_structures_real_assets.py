@@ -18,10 +18,16 @@ camera's 2:1 squash, which no frame choice removes.
 Needs AOE2DE_INSTALL_PATH rather than the configured install, for the reason
 tests/test_sprite_variant14_real_assets.py's docstring spells out. Not
 `corpus`-marked, per tests/test_wall_variants_real_assets.py: it decodes a few
-dozen frames already on disk, so it earns the default tier.
+dozen frames already on disk, so it earns the default tier. The thin-cliff
+checks' 1999 games (aoc, hd, aoe1) are `slow` and opt in by their own
+install variables (AOC_INSTALL_PATH, HD_INSTALL_PATH, AOE1_INSTALL_PATH),
+since each builds its game's root once per module.
 """
 
 from __future__ import annotations
+
+import os
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -33,6 +39,8 @@ from descape import (
     game_dataset,
     games,
     gate_orientation,
+    legacy_content,
+    sprite_art,
     terrain_palette,
     unit_sprites,
 )
@@ -194,26 +202,65 @@ def test_no_gate_loses_a_piece_to_the_turn(tool):
 # or 0.1 degrees, 1x3 frames 7/8 read 87.7-91.0, and 0.85-0.95 of the ink lands
 # inside except Limestone's 3x1 frame 11 at 0.75. Dropping the de-project branch
 # turns the first test red in both games; de-projecting every frame, the second.
+# The 1999 games (TASK-760, 2026-12-04, slow, opt-in by install variable): one
+# SLP per const holding only its piece's frames, so 265 and 266 have 4 runs and
+# no cross frame. Reach 0.969-1.0, axis gap at most 7.1 (aoc, hd) and 7.0
+# (aoe1), inside 0.755 and 0.726. Without art_scale in the de-projection aoe1's
+# runs reach 0.708-0.812, red. Reach bounds a run from below only: one scaled
+# too large clips at its footprint and still reads 1.0. The scale's value is the
+# table's, pinned by tests/test_classic_draw_lists.py.
 
 CLIFF_TILE_PX = 32
 # A frame keeps this much of its unclipped de-projected ink on its own footprint.
 CLIFF_INSIDE_MIN = 0.7
+# A run's ink spans this much of its footprint's long side.
+CLIFF_REACH_MIN = 0.9
 # The frames that run along each thin span's long side: 3x1 along x, 1x3 along y.
 _CLIFF_RUN = {(3, 1): ((10, 11), 0.0), (1, 3): ((7, 8), 90.0)}
 
 
-@pytest.fixture(params=[game.id for game in games.GAMES])
-def cliff_game(request, tool):
-    """Each registered game's dataset active, skipped where its root has no resources or its art no walker."""
+# Read at import: conftest unsets each inside every test (TASK-760, test_aoc_corpus's pattern).
+_OWN_INSTALLS = {
+    game.install: os.environ.get(legacy_content.recipe(game.install).INSTALL_ENV)
+    for game in games.GAMES if game.derived_root
+}
+
+
+@pytest.fixture(scope="module")
+def roots_dir(tmp_path_factory) -> Path:
+    return tmp_path_factory.mktemp("flat_cliff_game_roots")
+
+
+@pytest.fixture(params=[
+    pytest.param(game.id, marks=pytest.mark.slow) if game.derived_root else game.id for game in games.GAMES
+])
+def cliff_game(request, tool, roots_dir):
+    """Each registered game's dataset active, skipped where its own install is not configured, its root
+    has no resources or its art no walker. A derived-root game (slow) builds its root once per module
+    from its install variable, and skips without it."""
     game = games.get(request.param)
     if game.art not in unit_sprites.WALKED_ART:
         pytest.skip(f"no walker for {game.display_name}'s {game.art} art yet")
-    if not (game.root(asset_source.get_install_path()) / "resources").is_dir():
-        pytest.skip(f"the install has no {game.display_name} resources")
-    with game_dataset.activated(game.id):
+    with pytest.MonkeyPatch.context() as mp:
+        if game.derived_root:
+            recipe, install = legacy_content.recipe(game.install), _OWN_INSTALLS[game.install]
+            if not install:
+                pytest.skip(f"set {recipe.INSTALL_ENV} to a {game.display_name} install")
+            mp.setenv(recipe.INSTALL_ENV, install)
+            mp.setattr(recipe, "CACHE_ROOT", roots_dir / game.install)
+            asset_source.clear_install_caches(None)
+            assert recipe.ensure_root() is not None, f"{install} is not an install validate_install() accepts"
+            asset_source.clear_install_caches(None)
+        if not game_dataset.configured(game):
+            # Else its root falls back to the DE install, which has resources/ but none of its art (TASK-756).
+            pytest.skip(f"no {game.display_name} install configured")
+        if not game.derived_root and not (game.root(asset_source.get_install_path()) / "resources").is_dir():
+            pytest.skip(f"the install has no {game.display_name} resources")
+        with game_dataset.activated(game.id):
+            unit_sprites.clear_caches()
+            yield tool
         unit_sprites.clear_caches()
-        yield tool
-    unit_sprites.clear_caches()
+    asset_source.clear_install_caches(None)  # configured() was cached True under the variable just restored
 
 
 def _thin_cliffs() -> list[tuple[str, int, tuple[int, int]]]:
@@ -232,7 +279,8 @@ def _inside_share(const: int, frame: int, span: tuple[int, int]) -> float:
     """The share of the frame's de-projected ink, unclipped, that lands on its footprint (native scale)."""
     entry = unit_sprites.graphic_map()[const]
     (piece,) = unit_sprites._native_pieces_for(const, entry, float(frame), unit_sprites.FLAT_ANGLE_ZERO_OFFSET_DEG)
-    tile, pad = unit_sprites.NATIVE_TILE_W // 2, 6
+    # Against the art's own tile: Age of Empires' 32 px half diamond (art_scale 1.5).
+    tile, pad = round(unit_sprites.NATIVE_TILE_W // 2 / unit_sprites._art_scale(entry)), 6
     sx, sy = span
     out = flat_deproject.deprojected(
         piece.main, piece.hotspot_x, piece.hotspot_y, tile, tile, (sx + 2 * pad) * tile, (sy + 2 * pad) * tile,
@@ -241,15 +289,29 @@ def _inside_share(const: int, frame: int, span: tuple[int, int]) -> float:
     return float(ink[pad * tile : (pad + sy) * tile, pad * tile : (pad + sx) * tile].sum() / max(1, ink.sum()))
 
 
+def _placeholder(const: int, frame: int) -> bool:
+    """A 1999 cliff SLP's empty slot (TASK-760): the walked frame's box no more
+    than 3 x 3 px, aoc's 2x3 dot included. A .sld family holds every frame."""
+    if game_dataset.game().art != "slp":
+        return False
+    entry = unit_sprites.graphic_map()[const]
+    (index,) = unit_sprites._frame_key(const, entry, float(frame), unit_sprites.FLAT_ANGLE_ZERO_OFFSET_DEG)
+    box = unit_sprites._sld_index(entry["file_name"]).frames[index & ~sprite_art.FLIP]
+    return box.width <= 3 and box.height <= 3
+
+
 def test_every_thin_cliff_straight_lies_along_its_flat_footprint(cliff_game):
-    """Frames 7, 8, 10 and 11 draw on every thin piece of every family; the
-    two that run along the piece's long side read that axis and keep at
-    least CLIFF_INSIDE_MIN of their ink on the footprint."""
+    """The two frames that run along a thin piece's long side draw on every
+    thin piece of every family, read that axis, reach CLIFF_REACH_MIN of it
+    and keep at least CLIFF_INSIDE_MIN of their ink on the footprint. The
+    cross pair draws too wherever its art frame is not a placeholder."""
     tool, failures, checked = cliff_game, [], 0
     for family, const, span in _thin_cliffs():
         runs, axis = _CLIFF_RUN[span]
         fw, fh = span[0] * CLIFF_TILE_PX, span[1] * CLIFF_TILE_PX
         for frame in sorted(unit_sprites.FLAT_DEPROJECT_CLIFF_FRAMES):
+            if frame not in runs and _placeholder(const, frame):
+                continue
             icon = unit_sprites.icon_for(const, float(frame), 0, fw, fh)
             if icon is None:
                 failures.append(f"{family} {const} frame {frame}: no icon")
@@ -257,9 +319,15 @@ def test_every_thin_cliff_straight_lies_along_its_flat_footprint(cliff_game):
             if frame not in runs:
                 continue
             checked += 1
-            got = tool.principal_axis_deg(icon.rgba[..., 3])
+            alpha = icon.rgba[..., 3]
+            got = tool.principal_axis_deg(alpha)
             if tool.axis_gap_deg(got, axis) > tool.TOLERANCE_DEG:
                 failures.append(f"{family} {const} frame {frame}: axis {got:.1f}, want {axis}")
+            long_axis = 0 if axis == 0.0 else 1
+            ink = np.flatnonzero((alpha > 0).any(axis=long_axis))  # the columns of an x-run, rows of a y-run
+            reach = (np.ptp(ink) + 1) / (fw, fh)[long_axis]
+            if reach < CLIFF_REACH_MIN:
+                failures.append(f"{family} {const} frame {frame}: reaches {reach:.3f} of its footprint")
             share = _inside_share(const, frame, span)
             if share < CLIFF_INSIDE_MIN:
                 failures.append(f"{family} {const} frame {frame}: {share:.2f} of its ink inside")

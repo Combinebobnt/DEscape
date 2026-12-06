@@ -11,6 +11,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Literal
 
+from descape import scenario_format
 from descape.scenario_io import LoadedScenario
 from descape.unit_references import all_units
 
@@ -20,6 +21,13 @@ Severity = Literal["error", "warning", "info"]
 MAX_FINDINGS_PER_CHECK = 200
 
 _TRIGGERS_UNAVAILABLE = "triggers could not be parsed for this file"
+# Age of Empires 1.15 and AoE:DE bodies end with Units: nothing failed to parse.
+_TRIGGERS_NOT_STORED = "this file's format stores no triggers"
+
+
+def triggers_unavailable(loaded: LoadedScenario) -> str:
+    """Why a file's triggers can't be shown, for a trigger_read_supported of False."""
+    return _TRIGGERS_NOT_STORED if scenario_format.is_aoe1_era(loaded.source_format) else _TRIGGERS_UNAVAILABLE
 
 
 @dataclass(frozen=True)

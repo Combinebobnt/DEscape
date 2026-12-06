@@ -1070,9 +1070,12 @@ def _check_frames(spec: rp.PackSpec, check_id: str) -> tuple[str, ...]:
 
 
 # (const, rotation): an archer, a spearman and a farmer with a hoe, and a market, each at a facing
-# where the nearest gather breaks the most thin parts (measured: ink components per figure). The
-# units get frames of their own, or the market's width would set their enlargement.
-_SHRINK_GROUPS = {"figures": ((4, 0.0), (93, 3.142), (259, 1.571)), "building": ((84, 0.0),)}
+# where the nearest gather breaks thin parts (measured: ink components per figure). The units get
+# frames of their own, or the market's width would set their enlargement. The archer faces 1.963,
+# not round 1's 0.0, whose 1x bow limb is three components in the art itself (SHRINK_FIGURE_1X_COMPONENTS).
+_SHRINK_GROUPS = {"figures": ((4, 1.963), (93, 3.142), (259, 1.571)), "building": ((84, 0.0),)}
+# Every figure in a 1x frame is one ink component, so the specificity frames carry no native gap.
+SHRINK_FIGURE_1X_COMPONENTS = 1
 _SHRINK_TEAM = 1
 # frame id -> (group, half_w): 0.67x and 0.33x (the 64 and 32 px/tile levels at Default), and 1x,
 # where neither filter changes a pixel, so neither symptom can occur.
@@ -1138,16 +1141,18 @@ def _shrink_inject(name: str | None):
         unit_sprites.clear_slice_cache()
 
 
-def _shrink_lineup(frame_id: str, frames: dict | None = None) -> tuple[np.ndarray, list[tuple[np.ndarray, int, int]]]:
+def _shrink_lineup(
+    frame_id: str, frames: dict | None = None, groups: dict | None = None
+) -> tuple[np.ndarray, list[tuple[np.ndarray, int, int]]]:
     """(frame, figures): the frame's group left to right, hotspots on one baseline, each piece
     painted onto the grey ground; figures are (rgba, x0, y0), each figure's own pieces flattened
-    by source-over at its place in the frame, for the --check measurements. `frames` is the
-    pack's frame table (default sprite_shrink's)."""
+    by source-over at its place in the frame, for the --check measurements. `frames` and `groups`
+    are the pack's frame and group tables (default sprite_shrink's)."""
     from descape import unit_sprites
 
     group, half_w = (frames or _SHRINK_FRAMES)[frame_id]
     placed = []
-    for const, rotation in _SHRINK_GROUPS[group]:
+    for const, rotation in (groups or _SHRINK_GROUPS)[group]:
         pieces = unit_sprites.sprite_pieces_for(const, rotation, _SHRINK_TEAM, half_w)
         if not pieces:
             raise SystemExit(f"sprite_shrink: const {const} draws no sprite on this install")
@@ -1333,6 +1338,15 @@ def _check_sprite_shrink() -> None:
         except rp.PackError as exc:
             failures.append(str(exc))
 
+    with _shrink_inject(None):
+        for fid in _SHRINK_SPECIFICITY:
+            if _SHRINK_FRAMES[fid][0] != "figures":
+                continue
+            counts = [rp.components(rgba[..., 3] > 0) for rgba, _x0, _y0 in _shrink_lineup(fid)[1]]
+            print(f"{fid}: ink components per figure {counts}")
+            if any(count != SHRINK_FIGURE_1X_COMPONENTS for count in counts):
+                failures.append(f"{fid}: a figure's own art is {counts} ink components at 1x, a native gap the specificity check would see")
+
     edges = _shrink_edges()
     images = {None: clean}
     reach: dict[str, dict[str, tuple[int, int]]] = {}
@@ -1422,6 +1436,8 @@ _GROW_FRAMES = {
     "figures_3": ("icons", 64),
 }
 _GROW_SPECIFICITY = ("figures_2", "building_2")
+# The archer keeps sprite_shrink's round 1 facing here: this pack's verdicts were measured on it.
+_GROW_GROUPS = {**_SHRINK_GROUPS, "figures": ((4, 0.0), (93, 3.142), (259, 1.571))}
 _GROW_ENLARGED = ("figures_1", "building_1", "figures_3")
 # building_2 is 776 px wide, so no whole factor lands it in the band: its middle columns only.
 _GROW_CROP_W = 740
@@ -1438,7 +1454,7 @@ def _grow_icon_lineup() -> tuple[np.ndarray, list[tuple[np.ndarray, int, int]]]:
 
     tile_px = _GROW_FRAMES["figures_3"][1]
     icons = []
-    for const, rotation in _SHRINK_GROUPS["figures"]:
+    for const, rotation in _GROW_GROUPS["figures"]:
         icon = unit_sprites.icon_for(const, rotation, _SHRINK_TEAM, tile_px, tile_px)
         if icon is None:
             raise SystemExit(f"sprite_grow: const {const} draws no icon on this install")
@@ -1458,7 +1474,7 @@ def _grow_icon_lineup() -> tuple[np.ndarray, list[tuple[np.ndarray, int, int]]]:
 def _grow_lineup(frame_id: str) -> tuple[np.ndarray, list[tuple[np.ndarray, int, int]]]:
     if _GROW_FRAMES[frame_id][0] == "icons":
         return _grow_icon_lineup()
-    frame, figures = _shrink_lineup(frame_id, _GROW_FRAMES)
+    frame, figures = _shrink_lineup(frame_id, _GROW_FRAMES, _GROW_GROUPS)
     if frame.shape[1] > _GROW_CROP_W:
         x0 = (frame.shape[1] - _GROW_CROP_W) // 2
         frame = frame[:, x0:x0 + _GROW_CROP_W]
@@ -2114,6 +2130,28 @@ def _sloped_masks(frame_id: str, frames=_SLOPED_FRAMES, crop_l0=_SLOPED_CROP_L0)
     return ink[:-step], field, band
 
 
+def _drape_failures(mask: np.ndarray, masks: tuple, where: str) -> tuple[str, list[str]]:
+    """(note, failures) for a drape inject: fields leave their ground, no object
+    pixel moves with them. The bite counts every changed pixel off object ink,
+    not only those on the clean field: this map's ground under its farms is the
+    farm texture itself, so a field's vacated footprint differs only by its
+    outline, and the larger the lift the more of the change lands off it."""
+    ink, field, _band = masks
+    field = field & ~ink
+    moved, on_ink = int(np.count_nonzero(mask & ~ink)), int(np.count_nonzero(mask & ink))
+    on_field = int(np.count_nonzero(mask & field))
+    note = (
+        f", off-ink {moved}px vs fields {int(field.sum())}px (on them {on_field}), "
+        f"object ink {on_ink}/{int(ink.sum())}px"
+    )
+    failures = []
+    if moved < 0.25 * np.count_nonzero(field):
+        failures.append(f"{where}: changed {moved} px off object ink, under a quarter of {int(field.sum())} field px")
+    if on_ink > 0.01 * np.count_nonzero(ink):
+        failures.append(f"{where}: changed {on_ink} object px, over 1% of {int(ink.sum())}")
+    return note, failures
+
+
 def _check_sloped_mip() -> None:
     """--check for sloped_mip: spec coupling, frame band, the clean frames
     byte-identical at the app's chunk size, each inject's reach (printed) and
@@ -2169,15 +2207,8 @@ def _check_sloped_mip() -> None:
             if bound == "one-chunk" and frame_id in _SLOPED_ROW_SHIFT_FRAMES:
                 failures += one_chunk.failures(mask, where)
             if name == "drape-rise" and frame_id in _SLOPED_REACH[name]:
-                # Fields leave their ground; no object pixel moves with them.
-                ink, field, _band = masks[frame_id]
-                field = field & ~ink
-                moved, on_ink = int(np.count_nonzero(mask & field)), int(np.count_nonzero(mask & ink))
-                note = f", fields {moved}/{int(field.sum())}px, object ink {on_ink}/{int(ink.sum())}px"
-                if moved < 0.25 * np.count_nonzero(field):
-                    failures.append(f"{where}: moved {moved} of {int(field.sum())} field px, under a quarter")
-                if on_ink > 0.01 * np.count_nonzero(ink):
-                    failures.append(f"{where}: changed {on_ink} object px, over 1% of {int(ink.sum())}")
+                note, bites = _drape_failures(mask, masks[frame_id], where)
+                failures += bites
             elif name == "building-step" and frame_id in _SLOPED_REACH[name]:
                 # A building one elev_step high changes only its own ink and the step above it.
                 band = masks[frame_id][2]
@@ -2568,15 +2599,8 @@ def _check_sloped_fine() -> None:
             if bound == "one-block" and frame_id in _FINE_BLOCK_FRAMES:
                 failures += one_block.failures(mask, where)
             if name == "fine-drape" and frame_id in _FINE_REACH[name]:
-                # Fields leave their ground; no object pixel moves with them.
-                ink, field, _band = masks[frame_id]
-                field = field & ~ink
-                moved, on_ink = int(np.count_nonzero(mask & field)), int(np.count_nonzero(mask & ink))
-                note = f", fields {moved}/{int(field.sum())}px, object ink {on_ink}/{int(ink.sum())}px"
-                if moved < 0.25 * np.count_nonzero(field):
-                    failures.append(f"{where}: moved {moved} of {int(field.sum())} field px, under a quarter")
-                if on_ink > 0.01 * np.count_nonzero(ink):
-                    failures.append(f"{where}: changed {on_ink} object px, over 1% of {int(ink.sum())}")
+                note, bites = _drape_failures(mask, masks[frame_id], where)
+                failures += bites
             if changed:
                 touched[frame_id] = (changed, rp.largest_component_px(mask))
                 delta = np.abs(clean[frame_id].astype(np.int16) - injected[frame_id]).sum(axis=-1).max()
@@ -3146,25 +3170,43 @@ def _layers_cleared(scenario, on: bool):
             tile.layer = layer
 
 
-def _one_tile_pick(map_key: str) -> tuple[int, int]:
-    """The tile one-tile-plain draws plainly on this map: of the tiles within 2 of its frames' shared
-    centre that a higher neighbour bleeds into and that carry no layer, the one whose blended block
-    differs from its plain crop in the most pixels (the first in row order on a tie)."""
+# The tile one-tile-plain draws plainly per map, pinned (TASK-763): a ranked pick drifted between tied
+# tiles. Each must be unlayered, keyed, and border an outranking ground that contrasts with it.
+_ONE_TILE_PLAIN = {"river": (53, 190), "island": (126, 93)}
+# Round 4's (53, 194) at 62 drew no hard edge; round 3's (55, 194) at 88 did.
+BORDER_ONE_TILE_CONTRAST_MIN = 75.0
+
+
+def _plain_mean_rgb(tile) -> np.ndarray:
+    block = np.asarray(render_paint._top_block(tile, BORDER_TILE_PX))
+    if block.shape[2] == 4:
+        return block[block[..., 3] > 0][:, :3].astype(np.float64).mean(axis=0)
+    return block.reshape(-1, block.shape[2]).astype(np.float64).mean(axis=0)
+
+
+def _one_tile_contrast(map_key: str, xy: tuple[int, int]) -> tuple[float, tuple[int, int] | None]:
+    """Of the tile's edge neighbours of a different, higher-priority terrain (the only ones that bleed
+    into it), the largest summed |mean RGB| difference between its plain block and theirs."""
     scenario, _elevations = _border_scene(map_key)
     mm = scenario.map_manager
-    cx, cy = next(c for fid, (m, _s, c, _z, _on) in _BORDER_FRAMES.items() if m == map_key and fid in _BORDER_BLENDED)
-    ys, xs = np.mgrid[cy - 2 : cy + 3, cx - 2 : cx + 3]
-    xs, ys = xs.ravel(), ys.ravel()
-    best = None
-    for x, y, key in zip(xs.tolist(), ys.tolist(), render_paint._blend_keys(scenario, xs, ys), strict=True):
-        if key is None or key[1] >= 0 or not key[2]:
+    x, y = xy
+    tile = mm.terrain[y * mm.map_width + x]
+    table = terrain_blend.BLEND_TABLE
+    own_prio = table[tile.terrain_id].priority if tile.terrain_id in table else None
+    own_rgb = _plain_mean_rgb(tile)
+    best: tuple[float, tuple[int, int] | None] = (0.0, None)
+    for nx, ny in ((x - 1, y), (x + 1, y), (x, y - 1), (x, y + 1)):
+        if not (0 <= nx < mm.map_width and 0 <= ny < mm.map_height):
             continue
-        tile = mm.terrain[y * mm.map_width + x]
-        blended = render_paint._top_block(tile, BORDER_TILE_PX, blend=key)
-        changed = int(np.count_nonzero(rp.changed_pixels(blended, render_paint._top_block(tile, BORDER_TILE_PX))))
-        if best is None or changed > best[0]:
-            best = (changed, x, y)
-    return best[1], best[2]
+        n = mm.terrain[ny * mm.map_width + nx]
+        if n.terrain_id == tile.terrain_id or n.terrain_id not in table or own_prio is None:
+            continue
+        if table[n.terrain_id].priority <= own_prio:
+            continue
+        contrast = float(np.abs(_plain_mean_rgb(n) - own_rgb).sum())
+        if contrast > best[0]:
+            best = (contrast, (nx, ny))
+    return best
 
 
 def _flipped_blend_mask(real):
@@ -3244,7 +3286,7 @@ BORDER_COARSE_INJECT = "blend-off"
 def _border_frame_images(inject: str | None) -> dict[str, np.ndarray]:
     plain_tiles = {}
     if inject == "one-tile-plain":
-        plain_tiles = {id(_border_scene(m)[0]): _one_tile_pick(m) for m in BORDER_MAPS}
+        plain_tiles = {id(_border_scene(m)[0]): _ONE_TILE_PLAIN[m] for m in BORDER_MAPS}
     with _BorderInject(inject, plain_tiles):
         return {
             fid: _border_render(fid, blend=on and inject != "blend-off")
@@ -3260,7 +3302,9 @@ def _ground_borders_spec() -> rp.PackSpec:
     frames' patches, whose oracle stays the in-game capture (round 1's island_edges could not tell
     the two apart, since layer patches sit on the shoreline). Round 3 (TASK-284): island_shore's
     clean answer is SOFT once same-terrain seams conform, with blend-off, polarity-flip,
-    one-tile-plain and seam-conform-off (its localized control) as its matching injects."""
+    one-tile-plain and seam-conform-off (its localized control) as its matching injects. Round 5
+    (TASK-763): river_transitions' detached clause covers only water, sand, grass and the shallows,
+    and one-tile-plain's tiles are pinned."""
     captions = {
         "river": (
             "Angled view: a river with sandy banks running through grassland, shallow water with plants at the "
@@ -3332,12 +3376,12 @@ def _ground_borders_spec() -> rp.PackSpec:
                 "First, in your own words, describe how one of them (say, the water's edge) changes as you follow "
                 "it.\n\n"
                 "Then the closed question. Is any transition broken: does it stop, or jump sideways, at a straight "
-                "cell edge; change width abruptly from one cell to the next; or does a band or blob of one ground "
-                "sit detached inside the other, separated from the place where the two grounds meet by a strip of "
-                "the other ground? NOT broken: (1) a transition whose width or course varies gradually; "
-                f"(2) {texture_features}; (3) the frame's own edges; (4) a separate patch of a third ground (such "
-                "as the cells of orange-brown earth or dirt) that sits wholly inside another ground in the "
-                "plain-cells frame too. Only a band or blob that is detached in the river frame but joined to its "
+                "cell edge; change width abruptly from one cell to the next; or does a band or blob of water, "
+                "sand, grass or shallows sit detached inside another ground, separated from the place where the "
+                "two grounds meet by a strip of the other ground? NOT broken: (1) a transition whose width or "
+                f"course varies gradually; (2) {texture_features}; (3) the frame's own edges; (4) a patch of "
+                "orange-brown earth, dirt or paved road, wherever it sits and whatever its edges touch: such a "
+                "patch never counts as detached. Only a band or blob that is detached in the river frame but joined to its "
                 "own ground in the plain-cells frame counts as detached.\n\n"
                 "Answer BROKEN if at least one transition is broken anywhere, CONTINUOUS if each runs on unbroken."
             ),
@@ -3578,7 +3622,8 @@ def _check_ground_borders() -> None:
     edge wholly the neighbour's (overhead), same-terrain neighbours' masks agreeing along their shared
     edge within rounding (overhead), each inject's reach (printed), neither the control nor the
     specificity frame reached by any inject, every coarse-class inject reaching every blended frame,
-    one-tile-plain bounded to one tile's area per style under blend-off's delta, seam-conform-off
+    one-tile-plain bounded to one tile's area per style under blend-off's delta, each one-tile-plain
+    pin still an unlayered keyed tile contrasting with an outranking neighbour, seam-conform-off
     breaking the same-terrain bound and edge-residue still breaking the residue bound."""
     reason = _border_prerequisites()
     if reason:
@@ -3655,7 +3700,21 @@ def _check_ground_borders() -> None:
         reach[name] = touched
         shown = ", ".join(f"{fid} {px}px/{comp}max" for fid, (px, comp) in sorted(touched.items()))
         print(f"reach: {name} -> {shown or 'nothing'}")
-    print(f"one-tile-plain tiles: {', '.join(f'{m} {_one_tile_pick(m)}' for m in BORDER_MAPS)}")
+    pins_shown = []
+    for map_key, (px, py) in _ONE_TILE_PLAIN.items():
+        scenario = _border_scene(map_key)[0]
+        key = render_paint._blend_keys(scenario, np.array([px]), np.array([py]))[0]
+        if key is None or key[1] >= 0 or not key[2]:
+            failures.append(f"one-tile-plain: {map_key} pin {(px, py)} is no longer an unlayered keyed tile")
+        contrast, neighbour = _one_tile_contrast(map_key, (px, py))
+        if contrast < BORDER_ONE_TILE_CONTRAST_MIN:
+            failures.append(
+                f"one-tile-plain: {map_key} pin {(px, py)} contrasts {contrast:.0f} with its strongest outranking "
+                f"neighbour {neighbour}, under {BORDER_ONE_TILE_CONTRAST_MIN:.0f}"
+            )
+        tid = scenario.map_manager.terrain[py * scenario.map_manager.map_width + px].terrain_id
+        pins_shown.append(f"{map_key} {(px, py)} terrain {tid}, neighbour {neighbour} contrast {contrast:.0f}")
+    print(f"one-tile-plain tiles: {'; '.join(pins_shown)}")
 
     # Each seam bound's own inject must break it, and conform_edges must not hide edge-residue.
     with _BorderInject("seam-conform-off"):
@@ -3690,7 +3749,8 @@ def _check_ground_borders() -> None:
         f"unkeyed overhead tiles are unchanged by blending; every single-neighbour bleeding edge is wholly the "
         f"neighbour's; same-terrain neighbours agree along their shared edge within rounding; all "
         f"{len(BORDER_INJECTS)} injects bite every blended frame and none reaches {_BORDER_SPECIFICITY} or the "
-        f"plain-cells control; one-tile-plain stays within one tile's area; seam-conform-off and edge-residue "
+        f"plain-cells control; one-tile-plain stays within one tile's area and each pin contrasts at least "
+        f"{BORDER_ONE_TILE_CONTRAST_MIN:.0f} with an outranking neighbour; seam-conform-off and edge-residue "
         f"each break their own seam bound"
     )
 

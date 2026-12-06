@@ -491,9 +491,9 @@ class _LeveledChunkCache(_ChunkCacheBase):
         A refused batch, or any batch with splice_levels=False (the caller knows
         a later elevation patch will bump the gen anyway, so a level splice would
         be wasted), first tries _update_units_by_tile_in_place(): units_by_tile
-        does not depend on elevation, so a membership-only batch patches it in
-        place and bumps the gen, leaving every level stale exactly as the
-        wholesale path does. A zero-length `units_in_place` phase marks it.
+        does not depend on elevation, so a membership-only batch, plus same-tile,
+        same-owner changes (a reshaped wall), patches it in place and bumps the
+        gen, leaving every level stale exactly as the wholesale path does. A zero-length `units_in_place` phase marks it.
 
         A garrison flag flip on a host outside `changed` is the caller's to
         add (viewer._flag_flip_splices()); every path here stamps the live
@@ -852,6 +852,24 @@ class _LeveledChunkCache(_ChunkCacheBase):
                     self._units_version, self._level_heights(lvl), self._level_fold(),
                 )
         return pack
+
+    def opening_pack_cold(self, mip: int) -> bool:
+        if not (self.with_units and self.sprites_enabled and self.pools_chunks()):
+            return False
+        if mip in self._composited_mips or self._defers_patch(mip):
+            return False
+        return self._levels[mip].unit_pack is None
+
+    def derive_opening_pack(self, mip: int) -> None:
+        # One source-wise derive replaces the per-reduced-chunk candidate ensures (TASK-031.79).
+        if not self.opening_pack_cold(mip):
+            return
+        lvl = self._level(mip)
+        pack = native_composite._units_of(self._native_units(lvl, mip))
+        if pack is None:
+            return
+        with perf_trace.repaint_phase("prepare"):
+            pack.derive_pending()
 
     def _derive_pack_over(self, mip: int, rects: list[tuple[int, int, int, int]]) -> None:
         # Resolves the level (a build or deferred flush) and pack the first prepare would.

@@ -71,3 +71,18 @@ def test_desktop_file_has_required_keys() -> None:
     section = parser["Desktop Entry"]
     for key in ("Type", "Name", "Exec", "Icon", "Categories"):
         assert section.get(key, "").strip(), f"DEscape.desktop missing key {key!r}"
+
+
+def test_frozen_self_check_lists_every_legacy_structure() -> None:
+    """entry_frozen's self-check names each legacy band it expects bundled; a band added under
+    descape/versions/legacy/ without its entry goes unchecked in the frozen build (1.15 and
+    3.13 were, TASK-516). Read by AST: importing the entry point runs nothing it shouldn't."""
+    import ast
+
+    tree = ast.parse((ROOT / "packaging" / "entry_frozen.py").read_text(encoding="utf-8"))
+    listed = next(
+        ast.literal_eval(node.value) for node in tree.body
+        if isinstance(node, ast.Assign) and any(getattr(t, "id", "") == "_LEGACY_VERSIONS" for t in node.targets)
+    )
+    shipped = sorted(p.parent.name[1:] for p in (ROOT / "descape" / "versions" / "legacy").glob("v*/structure.json"))
+    assert sorted(listed) == shipped

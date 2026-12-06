@@ -16,7 +16,7 @@ import pytest
 from test_drs import drs as tools_drs
 from test_drs import pack_drs, pack_slp
 
-from descape import asset_source, drs_archive, game_dataset, games, legacy_content
+from descape import asset_source, drs_archive, game_dataset, games, legacy_content, smx_decoder
 
 import conftest
 
@@ -64,14 +64,18 @@ def _strings(at: dict[int, str]) -> dict[int, list[str]]:
     return blocks
 
 
-def make_install(root: Path, lang: int = LANG_EN, palette: bool = True, palette_text: bytes = PALETTE_TEXT) -> Path:
-    """A Conquerors install: Graphics.drs in a copied install's own case, one override archive, the rest beside it."""
+def make_install(
+    root: Path, lang: int = LANG_EN, palette: bool = True, palette_text: bytes = PALETTE_TEXT, icons: dict | None = None
+) -> Path:
+    """A Conquerors install: Graphics.drs in a copied install's own case, one override archive, the rest beside it.
+    icons: interfac.drs' icon SLPs by id."""
     data = root / "Data"
     data.mkdir(parents=True)
     pack_drs(data / "Graphics.drs", {b" pls": {2: OTHER, 5168: STOCK}})
     pack_drs(data / "gamedata_x1_p1.drs", {b" pls": {5168: PATCHED}})
     pack_drs(data / "terrain.drs", {b" pls": {15000: b"grass"}})
-    pack_drs(data / "interfac.drs", {b"anib": {50500: palette_text} if palette else {50501: b"x"}})
+    members = {b"anib": {50500: palette_text} if palette else {50501: b"x"}}
+    pack_drs(data / "interfac.drs", {**members, b" pls": icons} if icons else members)
     (data / "empires2_x1_p1.dat").write_bytes(b"read at regen time only")
     (data / "blendomatic.dat").write_bytes(b"blend")
     (root / "language.dll").write_bytes(pack_pe(_strings({ARCHER: "Archer", ARCHER + 1: 'Say "hi"\r\nthere'}), lang))
@@ -117,6 +121,32 @@ def test_a_root_mirrors_des_layout(tmp_path):
     assert lines == [f'{ARCHER} "Archer (x1)"', f'{ARCHER + 1} "Say \\"hi\\"\\nthere"'], "a later DLL wins"
 
 
+def test_the_icon_slps_are_the_portraits_the_lookups_find(tmp_path, monkeypatch):
+    """Stage 5: each interfac.drs icon frame a PNG named by its icon id, found through Game.icon_suffix;
+    player colour transparent over the neutral ramp's shading, for catalog_thumbs.tinted()."""
+    from test_slp_art import ROWS
+    from test_slp_art import pack_slp as pack_art
+
+    units = pack_art([(ROWS, (0, 0)), ([ROWS[0], ROWS[3]], (0, 0))])
+    icons = {50730: units, 50705: pack_art([([ROWS[3]], (0, 0))]), 50729: b"not an slp"}
+    monkeypatch.setenv(legacy_content.INSTALL_ENV, str(make_install(tmp_path / "aoc", icons=icons)))
+    root = legacy_content.ensure_root()
+    asset_source.clear_install_caches(None)
+    game_dataset.set_active(game_dataset.AOC)
+    assert dict(legacy_content.PORTRAIT_SETS) == {
+        50730: asset_source.UNIT_ICON_DIR, 50705: asset_source.BUILDING_ICON_DIR, 50729: asset_source.TECH_ICON_DIR
+    }
+    assert asset_source.unit_icon_path(1) == root / asset_source.UNIT_ICON_DIR / "001_50730.png"
+    assert asset_source.unit_icon_path(0, building=True) == root / asset_source.BUILDING_ICON_DIR / "000_50705.png"
+    assert asset_source.unit_icon_path(2) is None and asset_source.tech_icon_path(0) is None, "a bad set is skipped"
+    arr = asset_source.get_unit_icon(0)
+    player = arr[2, :4]
+    assert (player[:, 3] == 0).all(), "player colour is transparent"
+    shades = smx_decoder.player_shades([PALETTE[128 + i % 8] for i in range(256)])
+    assert player[:, 0].tolist() == [shades[i] for i in (1, 3, 4, 4)], "its shading kept: the neutral ramp's grey"
+    assert arr[3, 0].tolist() == [*PALETTE[1], 255] and arr[0, 1].tolist() == [*PALETTE[5], 255]
+
+
 def test_a_current_root_is_reused_and_a_changed_install_keys_a_new_one(tmp_path, monkeypatch):
     path = make_install(tmp_path / "aoc")
     builds = []
@@ -134,6 +164,12 @@ def test_a_current_root_is_reused_and_a_changed_install_keys_a_new_one(tmp_path,
 def test_an_install_is_validated_before_anything_builds(tmp_path):
     path = make_install(tmp_path / "aoc")
     assert legacy_content.validate_install(path)[0]
+    # A partial copy without The Conquerors' strings would name its units by .dat code.
+    (path / "language_x1.dll").rename(path / "elsewhere.dll")
+    ok, message = legacy_content.validate_install(path)
+    assert not ok and "language_x1.dll" in message
+    (path / "elsewhere.dll").rename(path / "LANGUAGE_X1.DLL")
+    assert legacy_content.validate_install(path)[0], "matched case-insensitively"
     (path / "Data" / "empires2_x1_p1.dat").rename(path / "Data" / "empires2.dat")
     ok, message = legacy_content.validate_install(path)
     assert not ok and "Age of Kings-only" in message

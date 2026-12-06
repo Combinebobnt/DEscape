@@ -42,7 +42,7 @@ from AoE2ScenarioParser.datasets.buildings import BuildingInfo
 from AoE2ScenarioParser.objects.data_objects.terrain_tile import TerrainTile
 from AoE2ScenarioParser.objects.data_objects.unit import Unit
 
-from descape import asset_source, game_dataset, legacy_content, legacy_convert, object_catalog
+from descape import asset_source, game_dataset, id_map, legacy_content, legacy_convert, object_catalog
 from descape.elevation_tools import set_tile_elevation
 from descape.iso_geometry import MAX_ELEVATION
 from descape.legacy_convert import ConversionReport
@@ -93,7 +93,10 @@ def load(path, **kwargs) -> LoadedScenario:
     """load_map_and_units() (its keyword options pass through), then the file's game
     data made active (GH #67, game_dataset.file_game()), so names, footprints and
     is_building() read Return of Rome's for a RoR file. A 1999 or HD Edition file's derived root
-    (legacy_content.recipe()) is built first when its install is set; a failed build leaves it its stand-in's."""
+    (legacy_content.recipe()) is built first when its install is set; a failed build leaves it its stand-in's.
+    An Age of Empires 1.15 file shown with Return of Rome's data (its own install unset), and an
+    .aoescn file, have Return of Rome's consts, through descape/id_map.py; with other data, their
+    stored AoE1 ones."""
     loaded = load_map_and_units(path, **kwargs)
     _activate(loaded)
     return loaded
@@ -107,6 +110,7 @@ def _activate(loaded) -> None:
         asset_source.clear_install_caches(None)  # the built root, or the failure configured() now reads
         game = game_dataset.file_game(loaded)
     game_dataset.set_active(game.id)
+    id_map.sync(loaded, game)
 
 # IMPORTANT: any new elevation-writing helper added to this module must go
 # through set_tile_elevation() above, never assign a tile's `elevation`

@@ -8,6 +8,7 @@ from PyQt5.QtCore import Qt
 from PyQt5.QtWidgets import QMessageBox
 
 from descape import macro
+from descape.hover_memory import HoverMemory
 from tests.conftest import close_window, terrain_edit_window
 
 GRASS, WATER = 0, 1
@@ -102,6 +103,43 @@ def test_a_cursor_run_lands_the_extent_on_the_anchor(recorded) -> None:
             got = mm.terrain[(y + 7) * mm.map_width + x + 40]
             assert (got.terrain_id, got.elevation) == (want.terrain_id, want.elevation)
         assert replay._region == (62, 29, 68, 35)
+    finally:
+        close_window(replay)
+
+
+def test_the_last_hovered_tile_is_one_the_pointer_rested_on_not_one_it_crossed() -> None:
+    """TASK-726: the way to the menu bar crosses the map, and those tiles must not replace the one the user picked."""
+    clock = [0.0]
+    memory = HoverMemory(clock=lambda: clock[0])
+    for t, tile in [(0.0, (40, 40)), (1.0, (40, 39)), (1.05, (40, 38)), (1.1, None)]:
+        clock[0] = t
+        memory.move(tile)
+    assert memory.last == (40, 40)
+    for t, tile in [(2.0, (50, 50)), (3.0, None)]:
+        clock[0] = t
+        memory.move(tile)
+    assert memory.last == (50, 50)
+
+
+def test_a_cursor_run_with_the_pointer_off_the_map_lands_on_the_last_hovered_tile(recorded) -> None:
+    """TASK-726: a menu pick moves the pointer off the map, clearing the hovered tile."""
+    _window, _before, recording = recorded
+    mac = _macro(recording, macro.ANCHOR_CURSOR)
+    x0, y0, _x1, _y1 = macro.extent(mac)
+    replay = terrain_edit_window()
+    try:
+        _quiet(replay)
+        replay._region = None
+        replay._hover_memory.settle_s = 0
+        replay.on_hover((x0 + 40, y0 + 7))
+        replay.on_hover(None)
+        outcome = replay.run_macro(mac)
+        assert outcome.applied, outcome.message
+        assert f"last hovered tile {x0 + 40}, {y0 + 7}" in outcome.message
+        assert replay._region == (62, 29, 68, 35)
+        replay._confirm_discard_changes = lambda: True
+        replay.load_scenario(replay.scenario.path)
+        assert replay._hover_memory.last is None
     finally:
         close_window(replay)
 

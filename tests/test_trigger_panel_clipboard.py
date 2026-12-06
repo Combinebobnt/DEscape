@@ -636,7 +636,7 @@ def test_gh137_the_trigger_menu_offers_cut_copy_paste_first() -> None:
         panel.select_trigger(1)
         menu = panel.trigger_context_menu(panel._item_for_index[1])
         assert _texts(menu) == [
-            "Cut", "Copy", "Paste", "Rename", "Move Up", "Move Down", "Move to Top", "Move to Bottom",
+            "Cut", "Copy", "Paste", "Import Triggers from Scenario…", "Rename", "Move Up", "Move Down", "Move to Top", "Move to Bottom",
             "Renumber IDs to Display Order", "", "Select Section", "Select Tag",
         ]
         assert menu.toolTipsVisible()

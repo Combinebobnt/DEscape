@@ -521,6 +521,24 @@ def test_the_own_x2_probe_is_any_x2_file_in_the_games_own_root(install):  # noqa
     assert unit_sprites.own_x2_art_installed(), "the default is the active game"
 
 
+def test_the_own_art_probe_needs_an_art_file_not_just_the_root(install):  # noqa: F811
+    from descape import games
+
+    root = games.ROR.root(asset_source.get_install_path())
+    graphics = root / unit_sprites.GRAPHICS_SUBPATH
+    steps = [
+        ("no root", lambda: None, False),
+        ("a root holding only dat JSONs (TASK-515.09)", lambda: (root / "resources/_common/dat").mkdir(parents=True), False),
+        ("an empty graphics folder", lambda: graphics.mkdir(parents=True), False),
+        ("one art file", lambda: (graphics / f"{FILE_NAME}.sld").write_bytes(b""), True),
+    ]
+    for label, make, expected in steps:
+        make()
+        unit_sprites.clear_caches()
+        assert unit_sprites.own_art_installed(games.ROR) is expected, label
+    assert unit_sprites.own_art_installed(games.AOE2), "a game without its own root"
+
+
 @_GUI[0]
 @_GUI[1]
 @pytest.mark.parametrize("ror", [True, False], ids=["ror", "aoe2"])

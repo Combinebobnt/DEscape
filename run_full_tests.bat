@@ -15,4 +15,4 @@ if not exist ".venv\Scripts\python.exe" (
 )
 
 REM A tautology rather than -m "": selects every item.
-.venv\Scripts\python.exe -m pytest -n auto --maxprocesses 8 --dist loadgroup -m "corpus or not corpus" --corpus-full %*
+.venv\Scripts\python.exe -m pytest -n auto --maxprocesses 8 --dist loadgroup -m "corpus or not corpus" --corpus-full --default-tile-px %*

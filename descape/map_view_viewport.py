@@ -420,6 +420,7 @@ class _MapViewViewportMixin:
         zoom frames' settle wait (retarget_preframes()), and the minimap's
         viewport box (on_view_moved, GH #54)."""
         self._sync_region_ant_timer()
+        self._layout_handles()
         self.retarget_preframes()
         self.on_view_moved()
         if not self._viewport_poll_timer.isActive():

@@ -148,7 +148,7 @@ def test_a_float_and_redock_round_trip_keeps_the_pages_in_the_panel() -> None:
         window.panel_dock.setFloating(False)
         _settle()
         assert window.dockWidgetArea(window.panel_dock) == Qt.LeftDockWidgetArea
-        assert window.panel_dock.widget() is window.left_stack
+        assert window.panel_dock.widget().widget() is window.left_stack
         window.mode_combo.setCurrentText("Units")
         assert window.left_stack.currentWidget() is window.units_panel
         assert window.units_panel.isVisible()
@@ -411,5 +411,91 @@ def test_widening_on_mode_entry_docked_floating_and_closed() -> None:
         window._widen_left_column(TriggerPanel.MIN_USEFUL_WIDTH)
         _settle()
         assert window.panel_dock.isHidden() and window.panel_dock.width() == before
+    finally:
+        conftest.close_window(window)
+
+
+def _entry_row_reachable(window) -> bool:
+    """TASK-750: scrolled into view, the trigger panel's entry button row sits inside the editor panel's viewport."""
+    from PyQt5.QtCore import QPoint, QRect
+
+    scroll, button = window.panel_dock.widget(), window.trigger_panel.entry_copy_button
+    scroll.ensureWidgetVisible(button, 0, 0)
+    _settle()
+    viewport = scroll.viewport()
+    top_left = button.mapTo(viewport, QPoint(0, 0))
+    return viewport.rect().contains(QRect(top_left, button.size()))
+
+
+def test_a_short_window_scrolls_the_panel_instead_of_overlapping_trigger_details() -> None:
+    """TASK-750: at 1024x600 the panel and Trigger Details together outgrow the column; the
+    panel used to keep its minimum and draw its entry buttons over the Trigger Details title bar."""
+    from PyQt5.QtCore import QPoint
+
+    from descape.scenario_io import BLANK_TEMPLATE_PATH
+
+    window = conftest.shown_window(1024, 600)
+    try:
+        window.load_scenario(BLANK_TEMPLATE_PATH)
+        window.mode_combo.setCurrentText("Triggers")
+        _settle()
+        panel, details = window.panel_dock, window.trigger_detail_dock
+        assert details.isVisible() and not details.isFloating()
+        panel_bottom = panel.mapTo(window, QPoint(0, panel.height())).y()
+        assert panel_bottom <= details.mapTo(window, QPoint(0, 0)).y(), "the two docks overlap"
+        assert panel.widget().verticalScrollBar().isVisible()
+        assert _entry_row_reachable(window)
+
+        window.resize(1500, 900)
+        _settle()
+        assert not panel.widget().verticalScrollBar().isVisible(), "a column with room does not scroll"
+        assert window.left_stack.height() == panel.widget().viewport().height()
+    finally:
+        conftest.close_window(window)
+
+
+def test_a_short_floating_panel_scrolls_to_its_trigger_buttons() -> None:
+    from descape.scenario_io import BLANK_TEMPLATE_PATH
+
+    window = _window()
+    try:
+        window.load_scenario(BLANK_TEMPLATE_PATH)
+        window.mode_combo.setCurrentText("Triggers")
+        window.panel_dock.setFloating(True)
+        _settle()
+        window.panel_dock.resize(window.panel_dock.width(), 250)
+        _settle()
+        scroll = window.panel_dock.widget()
+        assert window.panel_dock.isFloating() and window.panel_dock.height() <= 250
+        assert scroll.verticalScrollBar().isVisible()
+        assert scroll.viewport().width() >= window.left_stack.minimumWidth(), "the bar takes no width from the page"
+        assert _entry_row_reachable(window)
+    finally:
+        conftest.close_window(window)
+
+
+def test_a_click_on_a_no_focus_panel_button_leaves_the_map_focused() -> None:
+    """TASK-750 review: the panel's scroll area takes no focus, so a click on a NoFocus button
+    (here a catalog category) leaves the map the focus its arrow-key nudge needs."""
+    from PyQt5.QtCore import Qt
+    from PyQt5.QtTest import QTest
+
+    from descape.scenario_io import BLANK_TEMPLATE_PATH
+
+    window = _window()
+    try:
+        window.load_scenario(BLANK_TEMPLATE_PATH)
+        window.mode_combo.setCurrentText("Units")
+        window.activateWindow()
+        window.map_view.setFocus()
+        _settle()
+        assert window.focusWidget() is window.map_view
+        buttons = window.units_panel.catalog_view.category_buttons
+        button = next(b for b in buttons.values() if not b.isChecked())
+        assert button.focusPolicy() == Qt.NoFocus
+        QTest.mouseClick(button, Qt.LeftButton)
+        _settle()
+        assert button.isChecked(), "the click landed"
+        assert window.focusWidget() is window.map_view, window.focusWidget()
     finally:
         conftest.close_window(window)

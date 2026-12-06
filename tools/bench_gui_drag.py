@@ -858,7 +858,7 @@ def _run_clicks(args) -> list[str]:
         _pump(1.0)
         if view._unit_index is None:
             raise SystemExit("--clicks: Units mode built no pick index")
-        units = len(view._unit_index.entries)
+        units = view._unit_index.live_count()
         window.mode_combo.setCurrentText("Terrain")
         window._on_tool_selected("set_level")
         window.brush_size_spin.setValue(args.clicks_brush)

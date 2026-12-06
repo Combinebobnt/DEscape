@@ -1,0 +1,1978 @@
+{
+ "_comment": "AoE1 (and AoE:DE) object id -> the Return of Rome id that shows it, and the key that matched (tools/gen_aoe1_ror_id_map.py). Factual id correspondence, no game text.",
+ "_source": {
+  "aoe1_catalog": "a0ed18db42b30ce2a5ffe0571c302d51c8b78b3dd688e22a6c9bd6138e11f450",
+  "aoe1_scatter": "db5c3e70bda5d9d3e3e49ca5e3a68c648a678c6c2edccd2db56040276ae162ed",
+  "aoe2de_strings": "a1ca1e451ea4e34364702e9dc6240e43751c73f08e2e3f3d3e65a05272ef2197",
+  "aoede_dat": "4d0ac723cb029b9b3356ea006fb90fc1c353ea383db2ea4771ae3c3b5d6bd7e2",
+  "aoede_strings": "7eff2e490499d1b17700629c7223d2a6290a27bfdd67946dbda0111c2c5e96ea",
+  "language.dll": "3fca20f2f48dc029c0793f32a906a82c5e0fd99292a9f9843c4266d3aba5d0f5",
+  "languagex.dll": "4d574896a6b94a451fc5c20497e1d34c440f3b7d8a93219d4c82470516155a39",
+  "ror_catalog": "8dbb7589f5b66accaa1794fd3f5ddd5884206ad0139f128428a45bf685dce5ca",
+  "ror_scatter": "b4e843565d308efd6b42d10bebe0cc6ba32d10887e7fe9a860ea10edd7ad1e1f"
+ },
+ "units": {
+  "0": {
+   "how": "unit",
+   "ror": 103
+  },
+  "1": {
+   "how": "unit",
+   "ror": 1031
+  },
+  "10": {
+   "how": "unit",
+   "ror": 16
+  },
+  "100": {
+   "how": "fallback",
+   "ror": 1733
+  },
+  "101": {
+   "how": "unit",
+   "ror": 101
+  },
+  "102": {
+   "how": "name",
+   "ror": 102
+  },
+  "103": {
+   "how": "unit",
+   "ror": 562
+  },
+  "104": {
+   "how": "unit",
+   "ror": 104
+  },
+  "105": {
+   "how": "unit",
+   "ror": 562
+  },
+  "106": {
+   "how": "fallback",
+   "ror": 301
+  },
+  "108": {
+   "how": "unit",
+   "ror": 44
+  },
+  "109": {
+   "how": "unit",
+   "ror": 109
+  },
+  "11": {
+   "how": "unit",
+   "ror": 279
+  },
+  "110": {
+   "how": "unit",
+   "ror": 110
+  },
+  "112": {
+   "how": "name",
+   "ror": 274
+  },
+  "113": {
+   "how": "forest",
+   "ror": 351
+  },
+  "114": {
+   "how": "forest",
+   "ror": 351
+  },
+  "115": {
+   "how": "hand",
+   "ror": 809
+  },
+  "116": {
+   "how": "unit",
+   "ror": 84
+  },
+  "117": {
+   "how": "unit",
+   "ror": 117
+  },
+  "118": {
+   "how": "unit",
+   "ror": 118
+  },
+  "119": {
+   "how": "unit",
+   "ror": 56
+  },
+  "12": {
+   "how": "unit",
+   "ror": 12
+  },
+  "120": {
+   "how": "unit",
+   "ror": 120
+  },
+  "121": {
+   "how": "forest",
+   "ror": 351
+  },
+  "122": {
+   "how": "unit",
+   "ror": 122
+  },
+  "123": {
+   "how": "unit",
+   "ror": 123
+  },
+  "124": {
+   "how": "unit",
+   "ror": 124
+  },
+  "125": {
+   "how": "unit",
+   "ror": 125
+  },
+  "126": {
+   "how": "unit",
+   "ror": 1029
+  },
+  "127": {
+   "how": "fallback",
+   "ror": 83
+  },
+  "129": {
+   "how": "forest",
+   "ror": 351
+  },
+  "13": {
+   "how": "unit",
+   "ror": 13
+  },
+  "130": {
+   "how": "hand",
+   "ror": 809
+  },
+  "131": {
+   "how": "hand",
+   "ror": 809
+  },
+  "132": {
+   "how": "unit",
+   "ror": 12
+  },
+  "133": {
+   "how": "unit",
+   "ror": 45
+  },
+  "134": {
+   "how": "hand",
+   "ror": 349
+  },
+  "135": {
+   "how": "forest",
+   "ror": 350
+  },
+  "136": {
+   "how": "forest",
+   "ror": 350
+  },
+  "137": {
+   "how": "forest",
+   "ror": 350
+  },
+  "138": {
+   "how": "fallback",
+   "ror": 411
+  },
+  "139": {
+   "how": "fallback",
+   "ror": 411
+  },
+  "14": {
+   "how": "unit",
+   "ror": 15
+  },
+  "140": {
+   "how": "hand",
+   "ror": 1717
+  },
+  "141": {
+   "how": "name",
+   "ror": 349
+  },
+  "142": {
+   "how": "forest",
+   "ror": 411
+  },
+  "143": {
+   "how": "forest",
+   "ror": 411
+  },
+  "144": {
+   "how": "name",
+   "ror": 349
+  },
+  "145": {
+   "how": "name",
+   "ror": 349
+  },
+  "146": {
+   "how": "name",
+   "ror": 349
+  },
+  "147": {
+   "how": "forest",
+   "ror": 411
+  },
+  "148": {
+   "how": "fallback",
+   "ror": 411
+  },
+  "149": {
+   "how": "fallback",
+   "ror": 411
+  },
+  "15": {
+   "how": "unit",
+   "ror": 17
+  },
+  "150": {
+   "how": "hand",
+   "ror": 2583
+  },
+  "151": {
+   "how": "hand",
+   "ror": 2583
+  },
+  "152": {
+   "how": "hand",
+   "ror": 2583
+  },
+  "153": {
+   "how": "hand",
+   "ror": 2583
+  },
+  "154": {
+   "how": "unit",
+   "ror": 70
+  },
+  "155": {
+   "how": "unit",
+   "ror": 155
+  },
+  "156": {
+   "how": "unit",
+   "ror": 156
+  },
+  "157": {
+   "how": "fallback",
+   "ror": 22
+  },
+  "158": {
+   "how": "unit",
+   "ror": 52
+  },
+  "159": {
+   "how": "unit",
+   "ror": 25
+  },
+  "16": {
+   "how": "unit",
+   "ror": 11
+  },
+  "161": {
+   "how": "forest",
+   "ror": 350
+  },
+  "162": {
+   "how": "unit",
+   "ror": 601
+  },
+  "163": {
+   "how": "unit",
+   "ror": 52
+  },
+  "164": {
+   "how": "name-nonum",
+   "ror": 709
+  },
+  "165": {
+   "how": "name-nonum",
+   "ror": 709
+  },
+  "166": {
+   "how": "name-nonum",
+   "ror": 709
+  },
+  "167": {
+   "how": "hand",
+   "ror": 301
+  },
+  "168": {
+   "how": "hand",
+   "ror": 301
+  },
+  "169": {
+   "how": "name-nonum",
+   "ror": 709
+  },
+  "17": {
+   "how": "unit",
+   "ror": 545
+  },
+  "170": {
+   "how": "hand",
+   "ror": 301
+  },
+  "171": {
+   "how": "hand",
+   "ror": 301
+  },
+  "172": {
+   "how": "hand",
+   "ror": 301
+  },
+  "173": {
+   "how": "hand",
+   "ror": 301
+  },
+  "174": {
+   "how": "hand",
+   "ror": 301
+  },
+  "175": {
+   "how": "hand",
+   "ror": 301
+  },
+  "176": {
+   "how": "hand",
+   "ror": 301
+  },
+  "177": {
+   "how": "hand",
+   "ror": 301
+  },
+  "178": {
+   "how": "hand",
+   "ror": 1033
+  },
+  "179": {
+   "how": "hand",
+   "ror": 1033
+  },
+  "18": {
+   "how": "unit",
+   "ror": 37
+  },
+  "180": {
+   "how": "hand",
+   "ror": 1033
+  },
+  "181": {
+   "how": "hand",
+   "ror": 710
+  },
+  "182": {
+   "how": "hand",
+   "ror": 710
+  },
+  "183": {
+   "how": "hand",
+   "ror": 710
+  },
+  "184": {
+   "how": "name-nonum",
+   "ror": 623
+  },
+  "185": {
+   "how": "name-nonum",
+   "ror": 623
+  },
+  "186": {
+   "how": "name",
+   "ror": 623
+  },
+  "187": {
+   "how": "hand",
+   "ror": 241
+  },
+  "188": {
+   "how": "hand",
+   "ror": 241
+  },
+  "189": {
+   "how": "hand",
+   "ror": 241
+  },
+  "19": {
+   "how": "unit",
+   "ror": 539
+  },
+  "190": {
+   "how": "hand",
+   "ror": 241
+  },
+  "191": {
+   "how": "hand",
+   "ror": 241
+  },
+  "192": {
+   "how": "forest",
+   "ror": 350
+  },
+  "193": {
+   "how": "forest",
+   "ror": 350
+  },
+  "194": {
+   "how": "forest",
+   "ror": 350
+  },
+  "195": {
+   "how": "forest",
+   "ror": 411
+  },
+  "197": {
+   "how": "forest",
+   "ror": 350
+  },
+  "198": {
+   "how": "forest",
+   "ror": 350
+  },
+  "199": {
+   "how": "unit",
+   "ror": 234
+  },
+  "20": {
+   "how": "unit",
+   "ror": 21
+  },
+  "203": {
+   "how": "forest",
+   "ror": 350
+  },
+  "204": {
+   "how": "fallback",
+   "ror": 1733
+  },
+  "205": {
+   "how": "fallback",
+   "ror": 1733
+  },
+  "206": {
+   "how": "fallback",
+   "ror": 1733
+  },
+  "207": {
+   "how": "fallback",
+   "ror": 26
+  },
+  "208": {
+   "how": "fallback",
+   "ror": 26
+  },
+  "209": {
+   "how": "fallback",
+   "ror": 26
+  },
+  "21": {
+   "how": "unit",
+   "ror": 442
+  },
+  "210": {
+   "how": "fallback",
+   "ror": 26
+  },
+  "211": {
+   "how": "fallback",
+   "ror": 26
+  },
+  "212": {
+   "how": "fallback",
+   "ror": 26
+  },
+  "213": {
+   "how": "fallback",
+   "ror": 26
+  },
+  "214": {
+   "how": "fallback",
+   "ror": 26
+  },
+  "215": {
+   "how": "fallback",
+   "ror": 26
+  },
+  "216": {
+   "how": "fallback",
+   "ror": 26
+  },
+  "217": {
+   "how": "fallback",
+   "ror": 26
+  },
+  "218": {
+   "how": "fallback",
+   "ror": 26
+  },
+  "219": {
+   "how": "fallback",
+   "ror": 26
+  },
+  "22": {
+   "how": "fallback",
+   "ror": 1733
+  },
+  "221": {
+   "how": "fallback",
+   "ror": 26
+  },
+  "222": {
+   "how": "fallback",
+   "ror": 26
+  },
+  "223": {
+   "how": "fallback",
+   "ror": 26
+  },
+  "224": {
+   "how": "fallback",
+   "ror": 26
+  },
+  "226": {
+   "how": "forest",
+   "ror": 350
+  },
+  "227": {
+   "how": "unit",
+   "ror": 230
+  },
+  "228": {
+   "how": "fallback",
+   "ror": 2
+  },
+  "229": {
+   "how": "fallback",
+   "ror": 74
+  },
+  "23": {
+   "how": "fallback",
+   "ror": 1733
+  },
+  "230": {
+   "how": "unit",
+   "ror": 232
+  },
+  "231": {
+   "how": "unit",
+   "ror": 233
+  },
+  "233": {
+   "how": "unit",
+   "ror": 239
+  },
+  "234": {
+   "how": "unit",
+   "ror": 181
+  },
+  "235": {
+   "how": "unit",
+   "ror": 184
+  },
+  "236": {
+   "how": "hand",
+   "ror": 79
+  },
+  "237": {
+   "how": "unit",
+   "ror": 106
+  },
+  "238": {
+   "how": "fallback",
+   "ror": 1733
+  },
+  "239": {
+   "how": "fallback",
+   "ror": 74
+  },
+  "24": {
+   "how": "fallback",
+   "ror": 1733
+  },
+  "240": {
+   "how": "fallback",
+   "ror": 74
+  },
+  "241": {
+   "how": "hand",
+   "ror": 1733
+  },
+  "242": {
+   "how": "fallback",
+   "ror": 1733
+  },
+  "243": {
+   "how": "same-id",
+   "ror": 243
+  },
+  "244": {
+   "how": "unit",
+   "ror": 50
+  },
+  "245": {
+   "how": "unit",
+   "ror": 282
+  },
+  "246": {
+   "how": "fallback",
+   "ror": 1733
+  },
+  "247": {
+   "how": "fallback",
+   "ror": 1733
+  },
+  "248": {
+   "how": "unit",
+   "ror": 1574
+  },
+  "249": {
+   "how": "fallback",
+   "ror": 1733
+  },
+  "25": {
+   "how": "unit",
+   "ror": 873
+  },
+  "250": {
+   "how": "unit",
+   "ror": 420
+  },
+  "251": {
+   "how": "unit",
+   "ror": 579
+  },
+  "252": {
+   "how": "fallback",
+   "ror": 26
+  },
+  "253": {
+   "how": "fallback",
+   "ror": 26
+  },
+  "254": {
+   "how": "hand",
+   "ror": 26
+  },
+  "255": {
+   "how": "fallback",
+   "ror": 26
+  },
+  "256": {
+   "how": "fallback",
+   "ror": 26
+  },
+  "257": {
+   "how": "fallback",
+   "ror": 26
+  },
+  "258": {
+   "how": "fallback",
+   "ror": 26
+  },
+  "259": {
+   "how": "unit",
+   "ror": 214
+  },
+  "26": {
+   "how": "fallback",
+   "ror": 301
+  },
+  "260": {
+   "how": "hand",
+   "ror": 69
+  },
+  "261": {
+   "how": "fallback",
+   "ror": 26
+  },
+  "262": {
+   "how": "unit",
+   "ror": 22
+  },
+  "263": {
+   "how": "hand",
+   "ror": 69
+  },
+  "264": {
+   "how": "same-id",
+   "ror": 264
+  },
+  "265": {
+   "how": "same-id",
+   "ror": 265
+  },
+  "266": {
+   "how": "same-id",
+   "ror": 266
+  },
+  "267": {
+   "how": "same-id",
+   "ror": 267
+  },
+  "268": {
+   "how": "same-id",
+   "ror": 268
+  },
+  "269": {
+   "how": "same-id",
+   "ror": 269
+  },
+  "27": {
+   "how": "fallback",
+   "ror": 301
+  },
+  "270": {
+   "how": "same-id",
+   "ror": 270
+  },
+  "271": {
+   "how": "same-id",
+   "ror": 271
+  },
+  "272": {
+   "how": "same-id",
+   "ror": 272
+  },
+  "273": {
+   "how": "hand",
+   "ror": 272
+  },
+  "274": {
+   "how": "unit",
+   "ror": 1574
+  },
+  "275": {
+   "how": "fallback",
+   "ror": 1733
+  },
+  "276": {
+   "how": "unit",
+   "ror": 276
+  },
+  "277": {
+   "how": "unit",
+   "ror": 691
+  },
+  "278": {
+   "how": "unit",
+   "ror": 236
+  },
+  "279": {
+   "how": "unit",
+   "ror": 542
+  },
+  "28": {
+   "how": "fallback",
+   "ror": 301
+  },
+  "280": {
+   "how": "unit",
+   "ror": 588
+  },
+  "281": {
+   "how": "unit",
+   "ror": 474
+  },
+  "282": {
+   "how": "unit",
+   "ror": 473
+  },
+  "283": {
+   "how": "unit",
+   "ror": 569
+  },
+  "29": {
+   "how": "fallback",
+   "ror": 301
+  },
+  "291": {
+   "how": "unit",
+   "ror": 359
+  },
+  "292": {
+   "how": "unit",
+   "ror": 114
+  },
+  "293": {
+   "how": "same-id",
+   "ror": 293
+  },
+  "294": {
+   "how": "fallback",
+   "ror": 1733
+  },
+  "295": {
+   "how": "fallback",
+   "ror": 1733
+  },
+  "296": {
+   "how": "fallback",
+   "ror": 301
+  },
+  "297": {
+   "how": "unit",
+   "ror": 8
+  },
+  "298": {
+   "how": "unit",
+   "ror": 115
+  },
+  "299": {
+   "how": "unit",
+   "ror": 448
+  },
+  "30": {
+   "how": "fallback",
+   "ror": 301
+  },
+  "300": {
+   "how": "fallback",
+   "ror": 1733
+  },
+  "301": {
+   "how": "hand",
+   "ror": 1796
+  },
+  "302": {
+   "how": "fallback",
+   "ror": 301
+  },
+  "303": {
+   "how": "fallback",
+   "ror": 26
+  },
+  "304": {
+   "how": "name-nonum",
+   "ror": 623
+  },
+  "305": {
+   "how": "name-nonum",
+   "ror": 623
+  },
+  "306": {
+   "how": "name-nonum",
+   "ror": 623
+  },
+  "307": {
+   "how": "name-nonum",
+   "ror": 623
+  },
+  "308": {
+   "how": "name-nonum",
+   "ror": 623
+  },
+  "309": {
+   "how": "name-nonum",
+   "ror": 623
+  },
+  "31": {
+   "how": "fallback",
+   "ror": 301
+  },
+  "310": {
+   "how": "name-nonum",
+   "ror": 623
+  },
+  "311": {
+   "how": "name-nonum",
+   "ror": 623
+  },
+  "312": {
+   "how": "name-nonum",
+   "ror": 623
+  },
+  "313": {
+   "how": "name-nonum",
+   "ror": 623
+  },
+  "314": {
+   "how": "name-nonum",
+   "ror": 623
+  },
+  "315": {
+   "how": "name-nonum",
+   "ror": 623
+  },
+  "316": {
+   "how": "name-nonum",
+   "ror": 623
+  },
+  "317": {
+   "how": "name-nonum",
+   "ror": 623
+  },
+  "318": {
+   "how": "name-nonum",
+   "ror": 623
+  },
+  "319": {
+   "how": "name-nonum",
+   "ror": 623
+  },
+  "32": {
+   "how": "fallback",
+   "ror": 301
+  },
+  "320": {
+   "how": "name-nonum",
+   "ror": 623
+  },
+  "321": {
+   "how": "name-nonum",
+   "ror": 623
+  },
+  "322": {
+   "how": "name-nonum",
+   "ror": 623
+  },
+  "323": {
+   "how": "name-nonum",
+   "ror": 623
+  },
+  "324": {
+   "how": "name-nonum",
+   "ror": 623
+  },
+  "325": {
+   "class": 11,
+   "from": "aoede",
+   "how": "fallback",
+   "ror": 1733
+  },
+  "326": {
+   "how": "fallback",
+   "ror": 1733
+  },
+  "327": {
+   "how": "fallback",
+   "ror": 1733
+  },
+  "328": {
+   "how": "fallback",
+   "ror": 1733
+  },
+  "329": {
+   "how": "fallback",
+   "ror": 1733
+  },
+  "330": {
+   "how": "unit",
+   "ror": 600
+  },
+  "331": {
+   "how": "fallback",
+   "ror": 1733
+  },
+  "332": {
+   "how": "name-nonum",
+   "ror": 623
+  },
+  "333": {
+   "how": "name-nonum",
+   "ror": 623
+  },
+  "334": {
+   "how": "name-nonum",
+   "ror": 623
+  },
+  "335": {
+   "how": "fallback",
+   "ror": 26
+  },
+  "336": {
+   "how": "fallback",
+   "ror": 26
+  },
+  "337": {
+   "how": "hand",
+   "ror": 1733
+  },
+  "338": {
+   "how": "unit",
+   "ror": 329
+  },
+  "339": {
+   "how": "unit",
+   "ror": 1372
+  },
+  "34": {
+   "how": "fallback",
+   "ror": 1733
+  },
+  "340": {
+   "how": "fallback",
+   "ror": 301
+  },
+  "341": {
+   "how": "fallback",
+   "ror": 26
+  },
+  "342": {
+   "how": "fallback",
+   "ror": 26
+  },
+  "343": {
+   "how": "hand",
+   "ror": 1250
+  },
+  "344": {
+   "how": "fallback",
+   "ror": 301
+  },
+  "345": {
+   "how": "unit",
+   "ror": 1134
+  },
+  "346": {
+   "how": "fallback",
+   "ror": 1733
+  },
+  "347": {
+   "how": "unit",
+   "ror": 7
+  },
+  "348": {
+   "how": "fallback",
+   "ror": 301
+  },
+  "349": {
+   "how": "fallback",
+   "ror": 301
+  },
+  "35": {
+   "how": "unit",
+   "ror": 280
+  },
+  "350": {
+   "how": "fallback",
+   "ror": 301
+  },
+  "351": {
+   "how": "fallback",
+   "ror": 301
+  },
+  "352": {
+   "how": "fallback",
+   "ror": 301
+  },
+  "353": {
+   "how": "fallback",
+   "ror": 301
+  },
+  "354": {
+   "how": "fallback",
+   "ror": 301
+  },
+  "355": {
+   "how": "fallback",
+   "ror": 301
+  },
+  "356": {
+   "how": "fallback",
+   "ror": 301
+  },
+  "357": {
+   "how": "fallback",
+   "ror": 301
+  },
+  "358": {
+   "how": "fallback",
+   "ror": 301
+  },
+  "359": {
+   "how": "fallback",
+   "ror": 301
+  },
+  "36": {
+   "how": "unit",
+   "ror": 550
+  },
+  "360": {
+   "how": "unit",
+   "ror": 1103
+  },
+  "361": {
+   "how": "fallback",
+   "ror": 1733
+  },
+  "362": {
+   "how": "unit",
+   "ror": 200
+  },
+  "363": {
+   "how": "fallback",
+   "ror": 26
+  },
+  "365": {
+   "how": "forest",
+   "ror": 411
+  },
+  "366": {
+   "how": "forest",
+   "ror": 411
+  },
+  "367": {
+   "how": "forest",
+   "ror": 411
+  },
+  "368": {
+   "how": "fallback",
+   "ror": 1733
+  },
+  "369": {
+   "how": "unit",
+   "ror": 1029
+  },
+  "37": {
+   "how": "unit",
+   "ror": 38
+  },
+  "370": {
+   "how": "fallback",
+   "ror": 53
+  },
+  "371": {
+   "class": 28,
+   "from": "aoede",
+   "how": "unit",
+   "ror": 530
+  },
+  "372": {
+   "how": "fallback",
+   "ror": 74
+  },
+  "373": {
+   "how": "fallback",
+   "ror": 1733
+  },
+  "374": {
+   "how": "fallback",
+   "ror": 26
+  },
+  "375": {
+   "how": "unit",
+   "ror": 138
+  },
+  "376": {
+   "how": "unit",
+   "ror": 135
+  },
+  "377": {
+   "how": "unit",
+   "ror": 136
+  },
+  "378": {
+   "how": "unit",
+   "ror": 151
+  },
+  "379": {
+   "how": "unit",
+   "ror": 9
+  },
+  "38": {
+   "how": "unit",
+   "ror": 283
+  },
+  "380": {
+   "how": "unit",
+   "ror": 76
+  },
+  "381": {
+   "how": "unit",
+   "ror": 183
+  },
+  "382": {
+   "how": "unit",
+   "ror": 197
+  },
+  "383": {
+   "how": "unit",
+   "ror": 158
+  },
+  "384": {
+   "how": "unit",
+   "ror": 163
+  },
+  "385": {
+   "how": "hand",
+   "ror": 1148
+  },
+  "386": {
+   "how": "unit",
+   "ror": 164
+  },
+  "387": {
+   "how": "fallback",
+   "ror": 26
+  },
+  "388": {
+   "how": "fallback",
+   "ror": 1733
+  },
+  "389": {
+   "how": "fallback",
+   "ror": 26
+  },
+  "39": {
+   "how": "unit",
+   "ror": 39
+  },
+  "390": {
+   "how": "fallback",
+   "ror": 26
+  },
+  "391": {
+   "how": "forest",
+   "ror": 350
+  },
+  "392": {
+   "how": "forest",
+   "ror": 350
+  },
+  "393": {
+   "how": "forest",
+   "ror": 411
+  },
+  "394": {
+   "how": "unit",
+   "ror": 165
+  },
+  "395": {
+   "how": "fallback",
+   "ror": 1733
+  },
+  "396": {
+   "how": "hand",
+   "ror": 96
+  },
+  "397": {
+   "how": "unit",
+   "ror": 161
+  },
+  "398": {
+   "how": "fallback",
+   "ror": 74
+  },
+  "399": {
+   "how": "fallback",
+   "ror": 26
+  },
+  "4": {
+   "how": "unit",
+   "ror": 4
+  },
+  "40": {
+   "how": "unit",
+   "ror": 1370
+  },
+  "400": {
+   "class": 14,
+   "from": "aoede",
+   "how": "name",
+   "ror": 1359
+  },
+  "401": {
+   "class": 14,
+   "from": "aoede",
+   "how": "name",
+   "ror": 1358
+  },
+  "402": {
+   "class": 14,
+   "from": "aoede",
+   "how": "hand",
+   "ror": 1363
+  },
+  "403": {
+   "class": 14,
+   "from": "aoede",
+   "how": "hand",
+   "ror": 1363
+  },
+  "404": {
+   "class": 14,
+   "from": "aoede",
+   "how": "hand",
+   "ror": 1363
+  },
+  "405": {
+   "class": 14,
+   "from": "aoede",
+   "how": "hand",
+   "ror": 1363
+  },
+  "406": {
+   "class": 14,
+   "from": "aoede",
+   "how": "hand",
+   "ror": 1362
+  },
+  "407": {
+   "class": 14,
+   "from": "aoede",
+   "how": "hand",
+   "ror": 1362
+  },
+  "408": {
+   "class": 14,
+   "from": "aoede",
+   "how": "hand",
+   "ror": 1362
+  },
+  "409": {
+   "class": 14,
+   "from": "aoede",
+   "how": "hand",
+   "ror": 1362
+  },
+  "41": {
+   "how": "unit",
+   "ror": 5
+  },
+  "410": {
+   "class": 14,
+   "from": "aoede",
+   "how": "hand",
+   "ror": 1365
+  },
+  "411": {
+   "class": 14,
+   "from": "aoede",
+   "how": "hand",
+   "ror": 1351
+  },
+  "412": {
+   "class": 14,
+   "from": "aoede",
+   "how": "hand",
+   "ror": 1351
+  },
+  "413": {
+   "class": 14,
+   "from": "aoede",
+   "how": "hand",
+   "ror": 1351
+  },
+  "414": {
+   "class": 14,
+   "from": "aoede",
+   "how": "hand",
+   "ror": 1351
+  },
+  "416": {
+   "class": 14,
+   "from": "aoede",
+   "how": "hand",
+   "ror": 623
+  },
+  "417": {
+   "class": 14,
+   "from": "aoede",
+   "how": "hand",
+   "ror": 1148
+  },
+  "418": {
+   "class": 15,
+   "from": "aoede",
+   "how": "hand",
+   "ror": 2731
+  },
+  "419": {
+   "class": 15,
+   "from": "aoede",
+   "how": "hand",
+   "ror": 1250
+  },
+  "420": {
+   "class": 15,
+   "from": "aoede",
+   "how": "hand",
+   "ror": 2731
+  },
+  "421": {
+   "class": 15,
+   "from": "aoede",
+   "how": "hand",
+   "ror": 2731
+  },
+  "422": {
+   "class": 15,
+   "from": "aoede",
+   "how": "name",
+   "ror": 411
+  },
+  "423": {
+   "class": 15,
+   "from": "aoede",
+   "how": "hand",
+   "ror": 1248
+  },
+  "424": {
+   "class": 15,
+   "from": "aoede",
+   "how": "hand",
+   "ror": 2567
+  },
+  "425": {
+   "class": 15,
+   "from": "aoede",
+   "how": "name",
+   "ror": 1250
+  },
+  "426": {
+   "class": 15,
+   "from": "aoede",
+   "how": "hand",
+   "ror": 1349
+  },
+  "427": {
+   "class": 15,
+   "from": "aoede",
+   "how": "name",
+   "ror": 1349
+  },
+  "428": {
+   "class": 15,
+   "from": "aoede",
+   "how": "name",
+   "ror": 350
+  },
+  "429": {
+   "class": 15,
+   "from": "aoede",
+   "how": "hand",
+   "ror": 350
+  },
+  "43": {
+   "how": "fallback",
+   "ror": 26
+  },
+  "430": {
+   "class": 15,
+   "from": "aoede",
+   "how": "hand",
+   "ror": 1347
+  },
+  "431": {
+   "class": 15,
+   "from": "aoede",
+   "how": "name",
+   "ror": 1347
+  },
+  "432": {
+   "class": 11,
+   "from": "aoede",
+   "how": "fallback",
+   "ror": 1733
+  },
+  "434": {
+   "class": 12,
+   "from": "aoede",
+   "how": "unit",
+   "ror": 1
+  },
+  "435": {
+   "class": 18,
+   "from": "aoede",
+   "how": "unit",
+   "ror": 2
+  },
+  "436": {
+   "class": 18,
+   "from": "aoede",
+   "how": "unit",
+   "ror": 166
+  },
+  "437": {
+   "class": 6,
+   "from": "aoede",
+   "how": "unit",
+   "ror": 167
+  },
+  "438": {
+   "class": 28,
+   "from": "aoede",
+   "how": "unit",
+   "ror": 168
+  },
+  "439": {
+   "class": 0,
+   "from": "aoede",
+   "how": "unit",
+   "ror": 169
+  },
+  "440": {
+   "class": 12,
+   "from": "aoede",
+   "how": "unit",
+   "ror": 170
+  },
+  "441": {
+   "class": 28,
+   "from": "aoede",
+   "how": "unit",
+   "ror": 171
+  },
+  "442": {
+   "class": 28,
+   "from": "aoede",
+   "how": "unit",
+   "ror": 172
+  },
+  "443": {
+   "class": 6,
+   "from": "aoede",
+   "how": "unit",
+   "ror": 173
+  },
+  "444": {
+   "class": 0,
+   "from": "aoede",
+   "how": "unit",
+   "ror": 174
+  },
+  "445": {
+   "class": 36,
+   "from": "aoede",
+   "how": "unit",
+   "ror": 175
+  },
+  "446": {
+   "class": 23,
+   "from": "aoede",
+   "how": "unit",
+   "ror": 176
+  },
+  "447": {
+   "class": 35,
+   "from": "aoede",
+   "how": "unit",
+   "ror": 177
+  },
+  "448": {
+   "class": 11,
+   "from": "aoede",
+   "how": "fallback",
+   "ror": 1733
+  },
+  "449": {
+   "class": 11,
+   "from": "aoede",
+   "how": "fallback",
+   "ror": 1733
+  },
+  "45": {
+   "how": "unit",
+   "ror": 45
+  },
+  "450": {
+   "class": 11,
+   "from": "aoede",
+   "how": "fallback",
+   "ror": 1733
+  },
+  "451": {
+   "class": 11,
+   "from": "aoede",
+   "how": "fallback",
+   "ror": 1733
+  },
+  "452": {
+   "class": 11,
+   "from": "aoede",
+   "how": "fallback",
+   "ror": 1733
+  },
+  "453": {
+   "class": 11,
+   "from": "aoede",
+   "how": "fallback",
+   "ror": 1733
+  },
+  "454": {
+   "class": 11,
+   "from": "aoede",
+   "how": "fallback",
+   "ror": 1733
+  },
+  "455": {
+   "class": 11,
+   "from": "aoede",
+   "how": "fallback",
+   "ror": 1733
+  },
+  "456": {
+   "class": 11,
+   "from": "aoede",
+   "how": "fallback",
+   "ror": 1733
+  },
+  "457": {
+   "class": 11,
+   "from": "aoede",
+   "how": "fallback",
+   "ror": 1733
+  },
+  "458": {
+   "class": 11,
+   "from": "aoede",
+   "how": "fallback",
+   "ror": 1733
+  },
+  "459": {
+   "class": 11,
+   "from": "aoede",
+   "how": "fallback",
+   "ror": 1733
+  },
+  "46": {
+   "how": "unit",
+   "ror": 1132
+  },
+  "460": {
+   "class": 11,
+   "from": "aoede",
+   "how": "fallback",
+   "ror": 1733
+  },
+  "461": {
+   "class": 11,
+   "from": "aoede",
+   "how": "fallback",
+   "ror": 1733
+  },
+  "462": {
+   "class": 11,
+   "from": "aoede",
+   "how": "fallback",
+   "ror": 1733
+  },
+  "463": {
+   "class": 11,
+   "from": "aoede",
+   "how": "fallback",
+   "ror": 1733
+  },
+  "464": {
+   "class": 11,
+   "from": "aoede",
+   "how": "fallback",
+   "ror": 1733
+  },
+  "465": {
+   "class": 11,
+   "from": "aoede",
+   "how": "fallback",
+   "ror": 1733
+  },
+  "466": {
+   "class": 11,
+   "from": "aoede",
+   "how": "fallback",
+   "ror": 1733
+  },
+  "467": {
+   "class": 11,
+   "from": "aoede",
+   "how": "fallback",
+   "ror": 1733
+  },
+  "468": {
+   "class": 11,
+   "from": "aoede",
+   "how": "fallback",
+   "ror": 1733
+  },
+  "469": {
+   "class": 11,
+   "from": "aoede",
+   "how": "fallback",
+   "ror": 1733
+  },
+  "47": {
+   "how": "fallback",
+   "ror": 301
+  },
+  "470": {
+   "class": 11,
+   "from": "aoede",
+   "how": "fallback",
+   "ror": 1733
+  },
+  "471": {
+   "class": 11,
+   "from": "aoede",
+   "how": "fallback",
+   "ror": 1733
+  },
+  "472": {
+   "class": 11,
+   "from": "aoede",
+   "how": "fallback",
+   "ror": 1733
+  },
+  "473": {
+   "class": 11,
+   "from": "aoede",
+   "how": "fallback",
+   "ror": 1733
+  },
+  "474": {
+   "class": 11,
+   "from": "aoede",
+   "how": "fallback",
+   "ror": 1733
+  },
+  "475": {
+   "class": 11,
+   "from": "aoede",
+   "how": "fallback",
+   "ror": 1733
+  },
+  "476": {
+   "class": 11,
+   "from": "aoede",
+   "how": "fallback",
+   "ror": 1733
+  },
+  "477": {
+   "class": 11,
+   "from": "aoede",
+   "how": "fallback",
+   "ror": 1733
+  },
+  "478": {
+   "class": 11,
+   "from": "aoede",
+   "how": "fallback",
+   "ror": 1733
+  },
+  "479": {
+   "class": 11,
+   "from": "aoede",
+   "how": "fallback",
+   "ror": 1733
+  },
+  "48": {
+   "how": "unit",
+   "ror": 1301
+  },
+  "480": {
+   "class": 11,
+   "from": "aoede",
+   "how": "fallback",
+   "ror": 1733
+  },
+  "481": {
+   "class": 14,
+   "from": "aoede",
+   "how": "fallback",
+   "ror": 301
+  },
+  "482": {
+   "class": 11,
+   "from": "aoede",
+   "how": "fallback",
+   "ror": 1733
+  },
+  "483": {
+   "class": 11,
+   "from": "aoede",
+   "how": "fallback",
+   "ror": 1733
+  },
+  "484": {
+   "class": 11,
+   "from": "aoede",
+   "how": "fallback",
+   "ror": 1733
+  },
+  "49": {
+   "how": "unit",
+   "ror": 49
+  },
+  "5": {
+   "how": "unit",
+   "ror": 24
+  },
+  "50": {
+   "how": "unit",
+   "ror": 50
+  },
+  "51": {
+   "how": "hand",
+   "ror": 1796
+  },
+  "52": {
+   "how": "name",
+   "ror": 457
+  },
+  "53": {
+   "how": "name",
+   "ror": 456
+  },
+  "54": {
+   "how": "fallback",
+   "ror": 301
+  },
+  "55": {
+   "how": "fallback",
+   "ror": 301
+  },
+  "56": {
+   "how": "name-nonum",
+   "ror": 349
+  },
+  "58": {
+   "how": "unit",
+   "ror": 198
+  },
+  "59": {
+   "how": "same-id",
+   "ror": 59
+  },
+  "6": {
+   "how": "unit",
+   "ror": 492
+  },
+  "60": {
+   "how": "hand",
+   "ror": 1029
+  },
+  "61": {
+   "how": "fallback",
+   "ror": 1733
+  },
+  "62": {
+   "how": "unit",
+   "ror": 307
+  },
+  "63": {
+   "how": "unit",
+   "ror": 203
+  },
+  "65": {
+   "how": "unit",
+   "ror": 22
+  },
+  "66": {
+   "how": "name",
+   "ror": 66
+  },
+  "68": {
+   "how": "unit",
+   "ror": 68
+  },
+  "69": {
+   "how": "unit",
+   "ror": 235
+  },
+  "70": {
+   "how": "unit",
+   "ror": 70
+  },
+  "71": {
+   "how": "unit",
+   "ror": 109
+  },
+  "72": {
+   "how": "unit",
+   "ror": 72
+  },
+  "73": {
+   "how": "unit",
+   "ror": 281
+  },
+  "74": {
+   "how": "unit",
+   "ror": 531
+  },
+  "75": {
+   "how": "unit",
+   "ror": 74
+  },
+  "76": {
+   "how": "unit",
+   "ror": 75
+  },
+  "77": {
+   "how": "unit",
+   "ror": 77
+  },
+  "78": {
+   "how": "unit",
+   "ror": 207
+  },
+  "79": {
+   "how": "unit",
+   "ror": 79
+  },
+  "80": {
+   "how": "hand",
+   "ror": 1981
+  },
+  "81": {
+   "how": "unit",
+   "ror": 208
+  },
+  "82": {
+   "how": "unit",
+   "ror": 209
+  },
+  "83": {
+   "how": "same-id",
+   "ror": 83
+  },
+  "84": {
+   "how": "unit",
+   "ror": 84
+  },
+  "85": {
+   "how": "fallback",
+   "ror": 26
+  },
+  "86": {
+   "how": "unit",
+   "ror": 101
+  },
+  "87": {
+   "how": "unit",
+   "ror": 87
+  },
+  "89": {
+   "how": "unit",
+   "ror": 33
+  },
+  "9": {
+   "how": "fallback",
+   "ror": 1733
+  },
+  "90": {
+   "how": "unit",
+   "ror": 333
+  },
+  "93": {
+   "how": "unit",
+   "ror": 93
+  },
+  "94": {
+   "how": "hand",
+   "ror": 358
+  },
+  "95": {
+   "how": "hand",
+   "ror": 303
+  },
+  "96": {
+   "how": "hand",
+   "ror": 303
+  }
+ }
+}

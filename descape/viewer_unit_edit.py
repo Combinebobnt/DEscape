@@ -110,8 +110,6 @@ class _ViewerUnitEditMixin:
         silently skip the cache/index refresh this whole mechanism exists to
         do). A gate orientation cycle that clears or reshapes walls
         (GH #339) goes wholesale instead: its removals shift list indices.
-        So does a single Delete that reshapes the walls beside a removed
-        wall or gate (GH #340).
 
         fields_only (Batch D's D6): passed straight through to
         UnitEditModel.begin_unit_edit(). True for every splice-eligible
@@ -216,6 +214,27 @@ class _ViewerUnitEditMixin:
         if index is not None:
             unit_pick.patch_index_for_move(self.scenario, index, player_id, unit, old_bounds)
 
+    def _patch_unit_index_for_remove(self, player_id: int, unit) -> None:
+        """A single Delete or Cut's pick index update (TASK-764): a tombstone
+        instead of a rebuild, unless too many have piled up. A no-op without
+        an index."""
+        index = self.map_view._unit_index
+        if index is None:
+            return
+        if index.needs_compaction(extra=1) or not unit_pick.patch_index_for_remove(index, player_id, unit):
+            self._rebuild_unit_index()
+            return
+        self.map_view.forget_removed_units()
+
+    def _patch_unit_index_for_splices(self, splices) -> None:
+        """An undo or redo's pick index update (TASK-764): patched from its
+        splices, rebuilt when the patch can't (or there is no index yet)."""
+        index = self.map_view._unit_index
+        if index is not None and unit_pick.patch_index_for_splices(self.scenario, index, splices, self._unit_filter):
+            self.map_view.forget_removed_units()
+        else:
+            self._rebuild_unit_index()
+
     def _elevation_changed_tiles(self, record) -> set[tuple[int, int]]:
         """E: the (x, y) tiles whose elevation `record`'s tile child (or `record`
         itself) changes. Empty in Flat+Iso, whose patch flattens elevation away."""
@@ -315,8 +334,9 @@ class _ViewerUnitEditMixin:
         that specific op's own pre-edit bounds/filter state, which only the
         call site still has by the time this method runs -- so every
         `changed`-passing caller has already patched (Move/Nudge/Set field/
-        Place) or fully rebuilt (gate orientation's span change, single
-        Delete) self.map_view._unit_index itself, before ever reaching here.
+        Place/single Delete/undo and redo) or fully rebuilt (gate
+        orientation's span change) self.map_view._unit_index itself, before
+        ever reaching here.
 
         defer_index: the Convert brush's mid-stroke repaint only. Repaints
         and re-arms the warm, but skips the index rebuild and selection
@@ -430,9 +450,9 @@ class _ViewerUnitEditMixin:
         canvas the way the wholesale branch does.
 
         invalidate_units(changed) may still fall back to a full source
-        rebuild internally for one or more entries (an added or removed
-        wall/connector const, or a shared-tile component past its cap -- see render_cache.
-        _splice_plan()) -- that only changes how the SOURCE data got
+        rebuild internally for one or more entries (Stepped/Sloped: an added
+        or removed wall/connector const, or a shared-tile component past its
+        cap -- see render_cache._splice_plan()) -- that only changes how the SOURCE data got
         refreshed, not how much of the canvas needs recompositing, since
         nothing but this edit's own unit(s) actually changed. A batch that
         flips the file's wall radian verdict never reaches here:
@@ -477,7 +497,10 @@ class _ViewerUnitEditMixin:
         past its footprint, old and new (TASK-711): cache.drawn_spill_tiles()
         read once before invalidate_units() and once after. They are widened
         to their 8 neighbours when the edit moves, adds or removes a wall or
-        connector (a wall's drawn shape reads its 8-bit neighbour mask). No
+        connector (a wall's drawn shape reads its 8-bit neighbour mask), plus
+        the spill of every off-centre unit on those tiles, since a neighbour
+        reshaped in place is not in `changed` (drawn_spill_tiles_near(),
+        TASK-735). No
         blend ring (a unit edit moves no blend key). As the
         terrain branch does (TASK-338, TASK-442), the rects patch at the level in
         view only and every other resident level drops its chunks under them, so
@@ -560,6 +583,8 @@ class _ViewerUnitEditMixin:
             if any(not s.is_reassign and s.unit.unit_const in connectors for s in changed):
                 # A wall's drawn shape reads its 8 neighbours, so theirs can change too.
                 touched = render_cache_splice._dilate(touched, mm.map_width, mm.map_height)
+                # A neighbour reshaped in place may sit off-centre and draw past its tile (TASK-735).
+                touched |= self._cache.drawn_spill_tiles_near(touched)
             rects = flat_tile_rects(touched, tile_px)
             target = self.map_view.viewport_chunk_target()
             if batch and self._flat_patch_exceeds_viewport(rects, tile_px, target):

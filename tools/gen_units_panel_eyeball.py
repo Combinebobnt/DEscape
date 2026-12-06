@@ -160,7 +160,7 @@ def _grab(window, out_path: Path) -> None:
 
 def _entry_for(window, reference_id: int):
     index = window.map_view._unit_index
-    return next(e for e in index.entries if e.unit.reference_id == reference_id)
+    return next(e for e in index.live() if e.unit.reference_id == reference_id)
 
 
 def _capture_at_width(window, width: int, out_dir: Path) -> list[Path]:

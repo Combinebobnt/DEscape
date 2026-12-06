@@ -78,6 +78,14 @@ class _MapViewUnitsMixin:
         self.refresh_unit_highlight()
         self._refresh_unit_outline_overlays()
 
+    def forget_removed_units(self) -> None:
+        """The part of set_unit_index() an in-place index patch that removed
+        or moved units still owes (TASK-764): the eyedrop cycle and hover may
+        name a unit that left, and the highlight is redrawn from the index."""
+        self._eyedrop_cycle = None
+        self._clear_unit_hover()
+        self.refresh_unit_highlight()
+
     def refresh_after_index_patch(self) -> None:
         """For a caller that patched _unit_index in place rather than
         swapping it: everything derived from the index, which is the stacks,
@@ -571,7 +579,7 @@ class _MapViewUnitsMixin:
     def refresh_ring_layer(self) -> None:
         """Rebuilds the always-on rings (GH #153 / #155) from the live index,
         in every mode, the way refresh_footprint_overlay() does the outlines.
-        Iterates index.entries, so it inherits the unit filter: Show Invisible
+        Iterates index.live(), so it inherits the unit filter: Show Invisible
         Objects off hides the revealer rings.
 
         A selected building with All Buildings on also draws in the selection's
@@ -604,7 +612,7 @@ class _MapViewUnitsMixin:
             path.addPolygon(polygon)
             path.closeSubpath()
 
-        for entry in self._unit_index.entries:
+        for entry in self._unit_index.live():
             radius = range_overlay.persistent_ring_radius(
                 entry.unit.unit_const, revealers=self._ring_layer_revealers, buildings=self._ring_layer_buildings
             )
@@ -699,8 +707,8 @@ class _MapViewUnitsMixin:
         self._on_lift_revert = on_revert
 
     def region_drag_live(self) -> bool:
-        """Whether a Select-tool region drag or pasted-region move is mid-gesture."""
-        return self._select_anchor is not None or self._move_anchor is not None
+        """Whether a Select-tool region drag, pasted-region move or selection handle drag is mid-gesture."""
+        return self._select_anchor is not None or self._move_anchor is not None or self._handle_drag is not None
 
     def unit_drag_live(self) -> bool:
         """Whether a unit drag has passed the threshold and not ended: what the
@@ -1137,7 +1145,7 @@ class _MapViewUnitsMixin:
         entries = []
         if self._unit_index is not None:
             fish = unit_kind.fish_consts()
-            entries = [entry for entry in self._unit_index.entries if entry.unit.unit_const in fish]
+            entries = [entry for entry in self._unit_index.live() if entry.unit.unit_const in fish]
         plan = self._outline_plan(self._fish_chunks, entries, "fish")
         if plan.full:
             self._fish_item.clear()

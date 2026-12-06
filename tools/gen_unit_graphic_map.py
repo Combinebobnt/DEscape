@@ -43,11 +43,14 @@ resolves to a named graphic:
                               -- particle effect's stem, not an .sld's, and
                               -- descape.particle_art cuts the frame from the
                               -- effect's atlas. See "Particle effects".
-      "art_scale": float,    -- OPTIONAL, only beside "particle": the effect's
-                              -- own Scale, multiplied into the draw scale.
+      "art_scale": float,    -- OPTIONAL: beside "particle" the effect's own
+                              -- Scale, multiplied into the draw scale; on
+                              -- every entry and piece of a game whose art is
+                              -- drawn for another tile width (_ART_SCALE).
       "pieces": [           -- OPTIONAL. Present only for a multi-graphic
-                              -- composite building (town centres, pastures);
-                              -- absent means "one graphic", same as today.
+                              -- composite (town centres, pastures, gates,
+                              -- ship sails, a classic draw list); absent
+                              -- means "one graphic", same as today.
         {"unit_id": int,       -- the piece's OWN resolving unit_id (this
                                 -- const itself for the parent's own piece,
                                 -- an annex's unit_id otherwise) -- the only
@@ -59,7 +62,8 @@ resolves to a named graphic:
          "dx": int, "dy": int,    -- native-pixel offset from the parent's
                                   -- own anchor; see "Composite buildings"
                                   -- below.
-         "mx": float, "my": float,  -- _COMPOSITE_SCOPE only: the annex's raw
+         "mx": float, "my": float,  -- _COMPOSITE_SCOPE, and a classic draw
+                                  -- list's annex pieces: the annex's raw
                                   -- misplacement in tiles, which dx/dy cannot
                                   -- be inverted back to (a town centre's
                                   -- cancels to (0, 0)); the depth-slot input.
@@ -77,6 +81,9 @@ resolves to a named graphic:
                                   -- of a direct-delta gate or a wall shares.
         ...                       -- Depth-sorted: draw in list order.
       ],
+      "delta_pieces": true,  -- OPTIONAL, only beside "pieces": they are the
+                              -- graphic's own draw list ("Classic draw
+                              -- lists"), so the owner's civ art applies.
       "garrison_flags": [   -- OPTIONAL, omitted when empty: the flag a
                               -- garrisoned host shows, one piece-shaped dict
                               -- per garrison-shell delta in .dat order. See
@@ -383,6 +390,32 @@ capacity but no garrison graphic (Mosque 655, cavalry) carry none; 27 consts
 carry one with capacity 0 (House 70), and the renderer draws by the table,
 not by capacity.
 
+**Classic draw lists (the 1999 game's SLP art).** There a graphic's deltas are
+its draw list, in .dat order: a delta of graphic -1 is the graphic's own SLP,
+and a graphic with deltas and no -1 among them does not draw its own SLP at
+all. A delta's own deltas are not followed (a town centre's whole-building
+shell RTWC1X 621 lists each annex graphic and then that graphic's overlay
+itself). Measured on empires2_x1_p1.dat, pieces viewed (2026-11-30). Layers 5
+and 10 hold shadows only and are dropped, as `_shell_deltas` already did.
+`_classic_pieces` emits a list of two or more as `pieces` with
+`delta_pieces: true`; the top-level fields are the body's, the unit's own
+piece with the largest frame-0 box, since the graphic's own SLP is often the
+decoration: Mill 68's wheel over body slp_3483, University 209's small
+animation, Gold Mine 66's sparkle over its rocks, Trade Cart 827's horses
+without the cart, Palisade Wall 72's flag over the wall. A building's annexes
+add their own draw lists at `iso_screen(misplacement)` plus each delta's
+offset, and the whole list is ordered by `misplacement_y - misplacement_x`,
+which reproduces RTWC1X's order for Town Centre 109 (body, posts, the two
+roofs). Annexes go through the age table like DE's. Gates take the same list
+(towers, span and flags; no one-piece-per-offset dedupe: a tower and its flag
+share an offset). A ship keeps `_resolve_shell_delta_pieces`: its shell has no
+SLP, its hull is listed first, and a sail's frame-0 box can exceed the hull's.
+Every display_angle in those lists is -1 (the generator fails otherwise). No
+depth slots: `_PIECE_SLOTS_BY_ART` is measured on DE's art. `delta_pieces`
+tells the renderer the composite is the graphic's own, so the owner's civ art
+applies to it as to a single graphic (`unit_sprites._art_excluded()`).
+`_CLASSIC_DRAW_LISTS` is off for a game whose engine's deltas are unmeasured.
+
 Normally run through tools/regen_game_data.py, which also restamps
 tools/game_data_stamp.json.
 """
@@ -535,6 +568,117 @@ def _shell_deltas(graphics: list, shell) -> list:
             and graphics[d.graphic_id] is not None and graphics[d.graphic_id].layer >= _SHELL_DELTA_LAYER
         ]
     return _without_shadow_twins(graphics, shell.deltas) if _game_root.lenient() else list(shell.deltas)
+
+
+# Set by a game's values: its graphics draw by _classic_draw_list() (module docstring, "Classic draw lists").
+_CLASSIC_DRAW_LISTS = False
+# A game's art against DE's 96 px tile, written as every entry's and piece's art_scale when not 1.
+_ART_SCALE = 1.0
+
+
+def _classic_draw_list(graphics: list, graphic, unit_const: int) -> list[tuple[object, int, int]]:
+    """A classic graphic as its engine draws it, `(graphic, dx, dy)` in draw
+    order: its deltas, a -1 delta being its own SLP, or itself alone when it
+    has none. Object-layer deltas with an SLP only; a repeated (SLP, offset)
+    draws once. A delta shown at one angle only is refused and left out."""
+    if not graphic.deltas:
+        return [(graphic, 0, 0)] if _looks_modern(graphic.file_name) else []
+    drawn: list[tuple[object, int, int]] = []
+    seen: set[tuple[str, int, int]] = set()
+    for delta in graphic.deltas:
+        delta_id = delta.graphic_id
+        if delta_id == -1:
+            piece = graphic
+        elif delta_id is not None and 0 <= delta_id < len(graphics) and graphics[delta_id] is not None:
+            piece = graphics[delta_id]
+            if piece.layer < _SHELL_DELTA_LAYER:
+                continue
+        else:
+            continue
+        key = (str(piece.file_name), int(delta.offset_x), int(delta.offset_y))
+        if not _looks_modern(piece.file_name) or key in seen:
+            continue
+        if delta.display_angle != -1:
+            _game_root.refuse(
+                f"unit_const {unit_const}'s graphic {graphic.file_name!r} draws {piece.file_name!r} at "
+                f"display_angle {delta.display_angle} only. Re-verify the classic draw-list rule against the .dat",
+                "drawn without that piece",
+                kind="parts_dropped",
+                subject=unit_const,
+            )
+            continue
+        seen.add(key)
+        drawn.append((piece, key[1], key[2]))
+    return drawn
+
+
+def _classic_frame_area(graphics_dir, stem: str) -> int:
+    """Frame 0's stored box of a classic SLP in px, 0 when it will not read."""
+    import _drs
+
+    try:
+        frame = _drs.slp_header(graphics_dir.read("slp", int(stem.removeprefix("slp_")))).frames[0]
+    except (KeyError, ValueError, IndexError):
+        return 0
+    return int(frame.width) * int(frame.height)
+
+
+def _classic_pieces(
+    units: list, graphics: list, graphics_dir, unit_const: int, graphic,
+    annex_upgrades: dict[int, int] | None = None,
+) -> tuple[object, list[dict[str, object]]] | None:
+    """(body graphic, pieces) for a classic unit whose draw list and its
+    annexes' hold two or more pieces. The body is the unit's own piece with
+    the largest frame-0 box, the first on a tie, and is the marked parent. A
+    lone piece is (that graphic, None): it need not be the standing graphic's
+    own SLP. None when the unit's own list is empty: the caller resolves its
+    shell as before. See "Classic draw lists"."""
+    own = _classic_draw_list(graphics, graphic, unit_const)
+    if not own:
+        return None
+    # (depth, unit_id, mx, my, graphic, dx, dy); a stable sort keeps each draw list's own order.
+    drawn = [(0.0, unit_const, 0.0, 0.0, piece, dx, dy) for piece, dx, dy in own]
+    building = units[unit_const].building
+    for annex in building.annexes if building is not None else ():
+        annex_id = (annex_upgrades or {}).get(annex.unit_id, annex.unit_id)
+        if not (0 <= annex_id < len(units)) or units[annex_id] is None:
+            continue
+        standing = units[annex_id].standing_graphic
+        annex_graphic_id = standing[0] if standing else -1
+        if not (0 <= annex_graphic_id < len(graphics)) or graphics[annex_graphic_id] is None:
+            continue
+        mx, my = float(annex.misplacement_x), float(annex.misplacement_y)
+        iso_dx, iso_dy = (mx + my) * _NATIVE_HALF_W, (my - mx) * _NATIVE_HALF_H
+        for piece, dx, dy in _classic_draw_list(graphics, graphics[annex_graphic_id], annex_id):
+            drawn.append((my - mx, annex_id, mx, my, piece, round(iso_dx + dx), round(iso_dy + dy)))
+    if len(drawn) == 1:
+        piece, dx, dy = own[0]
+        if (dx, dy) != (0, 0):
+            _game_root.refuse(
+                f"unit_const {unit_const}'s only drawn piece {piece.file_name!r} sits at ({dx}, {dy}), "
+                f"a shape unmeasured on classic art. Re-verify the classic draw-list rule against the .dat",
+                "drawn at its anchor",
+                kind="parts_dropped",
+                subject=unit_const,
+            )
+        # A delta naming the standing graphic's own SLP (Flag M 720) keeps the standing graphic's row.
+        return (graphic if piece.file_name == graphic.file_name else piece), None
+    areas = [_classic_frame_area(graphics_dir, piece.file_name) for piece, _dx, _dy in own]
+    body = drawn[areas.index(max(areas))]
+    pieces: list[dict[str, object]] = []
+    for item in sorted(drawn, key=lambda d: d[0]):
+        _depth, unit_id, mx, my, piece, dx, dy = item
+        pieces.append({
+            "unit_id": unit_id,
+            "file_name": piece.file_name,
+            "angle_count": piece.angle_count,
+            "frame_count": piece.frame_count,
+            "dx": dx,
+            "dy": dy,
+            **({"mx": round(mx, 6), "my": round(my, 6)} if (mx, my) != (0.0, 0.0) else {}),
+            **({"parent": True} if item is body else {}),
+        })
+    return body[4], pieces
 
 
 def _resolve_modern_graphic(graphics: list, graphic_id: int, seen: set[int] | None = None):
@@ -1736,7 +1880,7 @@ def _resolve_shell_delta_pieces(
         and _looks_modern(graphics[d.graphic_id].file_name)
     ]
     if len(deltas) < 2 or (_SLP_ART and unit_type != _CREATABLE_TYPE):
-        # A classic building's several object-layer deltas wait on its art's review: its body draws alone.
+        # A classic building is _classic_pieces()'s where its game's draw lists are measured, else its body draws alone.
         return None
     if graphics[deltas[0].graphic_id] is not hull:
         _game_root.refuse(
@@ -1966,7 +2110,7 @@ def _entry_for(
     """(entry, kind) for one const of one civ's unit table: the entry this
     script emits for it, or None with `kind` naming the skip reason. `kind` is
     otherwise "gate", "tree", "override", "underwater", "shell_deltas",
-    "particle", "composite" or "plain". Run for
+    "draw_list", "particle", "composite" or "plain". Run for
     every civ (GH #48), so nothing in here may read a Gaia-only fact.
     `annex_upgrades` is `_annex_upgrades()`'s table, keyed by composite const.
     `particles_dir` is the install's particle folder; without it the
@@ -1994,6 +2138,32 @@ def _graphic_entry_for(
         return None, "no_unit"
     standing = unit.standing_graphic
     graphic_id = standing[0] if standing else -1
+
+    if unit.class_ == _GATE_CLASS and _CLASSIC_DRAW_LISTS and graphic_id is not None and 0 <= graphic_id < len(graphics):
+        classic = None if graphics[graphic_id] is None else _classic_pieces(
+            units, graphics, graphics_dir, unit_const, graphics[graphic_id], (annex_upgrades or {}).get(unit_const)
+        )
+        if classic is not None and classic[1] is not None:
+            body, classic_pieces = classic
+            turning = [p["file_name"] for p in classic_pieces if p["angle_count"] != 1]
+            if turning:
+                _game_root.refuse(
+                    f"class-39 pieces {turning} (unit_const {unit_const}) have an angle_count other than 1. "
+                    f"Gate pieces are assumed non-rotating; re-verify the gate section against the .dat",
+                    "not drawn",
+                    kind="not_drawn",
+                    subject=unit_const,
+                )
+                return None, "gate_no_modern_replacement"
+            return {
+                "graphic_id": body.id,
+                "file_name": body.file_name,
+                "angle_count": body.angle_count,
+                "mirroring_mode": body.mirroring_mode,
+                "frame_count": body.frame_count,
+                "pieces": classic_pieces,
+                "delta_pieces": True,
+            }, "gate"
 
     if unit.class_ == _GATE_CLASS:
         gate_pieces = _resolve_gate_pieces(units, graphics, unit_const, unit)
@@ -2060,9 +2230,16 @@ def _graphic_entry_for(
         return None, "body_override_missing"
     wall_pieces = None
     shell_pieces = None
+    classic = None
+    classic_pieces = None
     hidden = None
     underwater = None
     body_offset = (0, 0)
+    # A creatable's SLP-less shell is a ship: _resolve_shell_delta_pieces() below.
+    if position is None and _CLASSIC_DRAW_LISTS and (unit.type != _CREATABLE_TYPE or _looks_modern(graphic.file_name)):
+        classic = _classic_pieces(
+            units, graphics, graphics_dir, unit_const, graphic, (annex_upgrades or {}).get(unit_const)
+        )
     if position is not None:
         body_id = graphic.deltas[position].graphic_id if position < len(graphic.deltas) else -1
         body = graphics[body_id] if 0 <= body_id < len(graphics) else None
@@ -2075,7 +2252,9 @@ def _graphic_entry_for(
                 subject=unit_const,
             )
             return None, "body_override_missing"
-    if position is not None:
+    if classic is not None:
+        graphic, classic_pieces = classic  # the draw list's body, or its lone piece
+    elif position is not None:
         wall_pieces = _resolve_wall_pieces(graphics, unit_const, graphic, body_id)
         graphic = body
     elif unit_const in _UNDERWATER_BODY_CONSTS:
@@ -2126,6 +2305,10 @@ def _graphic_entry_for(
     if shell_pieces is not None:
         entry["pieces"] = shell_pieces
         return entry, "shell_deltas"
+    if classic_pieces is not None:
+        entry["pieces"] = classic_pieces
+        entry["delta_pieces"] = True
+        return entry, "draw_list"
     pieces = _resolve_pieces(
         units, graphics, unit_const, graphic, (annex_upgrades or {}).get(unit_const)
     )
@@ -2490,7 +2673,7 @@ def _annex_upgrades(ages: dict[int, dict[int, int]]) -> dict[int, dict[int, int]
     return {
         target: {base: by_age[age] for base, by_age in ages.items() if age in by_age}
         for target, age in age_of.items()
-        if target in _COMPOSITE_SCOPE
+        if target in _COMPOSITE_SCOPE or _CLASSIC_DRAW_LISTS  # there any building may have annexes
     }
 
 
@@ -2574,6 +2757,10 @@ def _gaia_gate_piece_fallbacks(
     pieces")."""
     def slot(piece: dict) -> tuple:
         return piece.get("unit_id"), piece.get("dx"), piece.get("dy")
+
+    if entry.get("delta_pieces"):
+        # A classic tower and its flag share a slot, and every classic piece is an SLP the archives hold.
+        return entry, []
 
     gaia_by_slot = {slot(p): p for p in gaia_entry.get("pieces", ()) if not p.get("parent")}
     pieces: list[dict[str, object]] = []
@@ -3051,14 +3238,19 @@ _AOC_VALUES: dict[str, object] = {
     "_PARTICLE_CONSTS": frozenset(),  # no particle effects in the 1999 game
     "_START_UPGRADE_TECHS": None,
     "_ART_INVARIANT_HOLDOUTS": {},
+    # Measured on the 1999 engine's art (2026-11-30); HD Edition draws the same graphics.
+    "_CLASSIC_DRAW_LISTS": True,
 }
 # Age of Empires with Rise of Rome, measured on data2/empires.dat (2026-11-27). Its art is
 # one SLP per graphic like the 1999 game's, so it starts from the same empty lists.
 _AOE1_VALUES: dict[str, object] = {
     **_AOC_VALUES,
     "_EXTRA_ANGLE_CONSTS": frozenset(),  # no packed trebuchet: no type 80 unit turns
+    "_CLASSIC_DRAW_LISTS": False,  # the 1997 engine's deltas are unmeasured: each graphic draws alone
     "_GATE_CLASS": -1,  # no gates in the 1997 game: its class 39 is the slinger
-    # Which variant of the upgraded art a placed base draws is unmeasured (TASK-515 step D).
+    # Its tile is 64 px wide against DE's 96 (65 x 33 terrain frames, measured 2026-12-02).
+    "_ART_SCALE": 1.5,
+    # Which variant of the upgraded art a placed base draws is unmeasured (TASK-515).
     "_AGE_UPGRADE_HOLDOUTS": {
         (12, 132): "Barracks1 -> Barracks2 from Bronze Age: 2 stored variants vs 1",
         (45, 133): "Dock_1 -> Dock_2 from Bronze Age: 2 stored variants vs 1",
@@ -3099,6 +3291,18 @@ def _slp_stems(graphics: list, archives) -> None:
     for graphic in graphics:
         if graphic is not None and graphic.slp >= 0 and archives.has("slp", graphic.slp):
             graphic.file_name = f"slp_{graphic.slp}"
+
+
+def _scale_art(entries: list[dict[str, object]]) -> None:
+    """Multiplies _ART_SCALE into each entry's and each piece's art_scale, once per dict (entries can share one)."""
+    if _ART_SCALE == 1.0:
+        return
+    seen: set[int] = set()
+    for entry in entries:
+        for item in (entry, *entry.get("pieces", ())):
+            if id(item) not in seen:
+                seen.add(id(item))
+                item["art_scale"] = _ART_SCALE * float(item.get("art_scale", 1.0))
 
 
 # Set by _narrow_to_dat(): a data mod's .dat, not the dataset's own.
@@ -3227,6 +3431,7 @@ def main() -> None:
     tree_composited: set[int] = set()
     fish_bodies: dict[int, str] = {}
     shell_composited: set[int] = set()
+    draw_listed: set[int] = set()
     particles: dict[int, str] = {}
 
     for unit_const, unit in enumerate(units):
@@ -3254,6 +3459,8 @@ def main() -> None:
             fish_bodies[unit_const] = str(entry["file_name"])
         elif kind == "shell_deltas":
             shell_composited.add(unit_const)
+        elif kind == "draw_list":
+            draw_listed.add(unit_const)
         elif kind == "particle":
             particles[unit_const] = str(entry["file_name"])
 
@@ -3293,6 +3500,7 @@ def main() -> None:
         data, graphics, graphics_dir, body_positions, entries, building_consts, generic, annex_upgrades, civ_ages,
         age_art, unit_art,
     )
+    _scale_art([*entries.values(), *building_art["entries"]])
     args.out_dir.mkdir(parents=True, exist_ok=True)
     art_path = args.out_dir / "building_art_map.json"
     art_path.write_text(json.dumps(building_art, indent=1) + "\n")
@@ -3325,6 +3533,9 @@ def main() -> None:
     sail_piece_counts = Counter(len(entries[str(c)].get("pieces", ())) for c in shell_composited)
     print(f"  shell-delta (ship sail) entries: {len(shell_composited)}: {sorted(shell_composited)}")
     print(f"    piece-count histogram: {dict(sorted(sail_piece_counts.items()))}")
+    if _CLASSIC_DRAW_LISTS:
+        draw_counts = Counter(len(entries[str(c)]["pieces"]) for c in draw_listed)
+        print(f"  classic draw-list entries: {len(draw_listed)}, pieces per entry {dict(sorted(draw_counts.items()))}")
     print(f"  particle entries: {len(particles)}/{len(_PARTICLE_CONSTS)}")
     for const, effect in sorted(particles.items()):
         print(f"    {const}: {effect} at scale {entries[str(const)]['art_scale']}")

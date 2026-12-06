@@ -109,6 +109,8 @@ class RegionBlock:
     dataset: str = field(default_factory=game_dataset.active)
     # TASK-429: copied from a pre-DE .scn/.scx, whose ids differ from DE's; refused on a DE document.
     legacy: bool = False
+    # TASK-515.08: copied while an id map showed its file, so its consts are neither file's; never saved as a prefab.
+    mapped: bool = False
     # The document (ViewerWindow._doc_id) a Unit Cut took the block from, "" otherwise. Session-only.
     cut_doc_id: str = ""
 
@@ -453,7 +455,14 @@ class PasteMove:
     `element`, the D4 element accumulated since, and re-derives `block` from
     the two each time, so nothing drifts. `pivot2` is the doubled centre the
     turns are about: set by the first turn, shifted by a move, never
-    re-derived. All three default to "no turn yet"."""
+    re-derived. All three default to "no turn yet".
+
+    Each turn, flip and move is its own undo record (TASK-748). `record` is
+    the history's newest record while the state is armed: the paste's own, or
+    the last step's, which takes the previous placement to this one. `whole`
+    takes the document from before the paste to this placement (None when
+    the placement changed nothing there): a step rewinds through it, re-pastes,
+    and pushes only the difference."""
 
     block: RegionBlock
     anchor: tuple[int, int]
@@ -464,6 +473,7 @@ class PasteMove:
     source: RegionBlock | None = None
     element: str = "id"
     pivot2: tuple[int, int] | None = None
+    whole: object = None
 
 
 @dataclass(frozen=True)
@@ -475,7 +485,8 @@ class Lift:
     element composed since, so the run stays one undo record and cannot
     drift. It is live while `record` is the next thing undo takes and the
     target is the one it lifted. `base` is what was there before the first
-    step (`record` is `base` while `element` is "id").
+    step (`record` is `base` while `element` is "id" and `offset` is zero).
+    `offset` is the whole-tile move composed after the element (TASK-448).
 
     `members` is the (player_id, Unit) pairs it edits, held by identity:
     undo writes back into the same Unit objects. `first_units` is their
@@ -494,6 +505,7 @@ class Lift:
     base: object
     record: object
     element: str = "id"
+    offset: tuple[int, int] = (0, 0)
     tiles: RegionBlock | None = None
     region: tuple[int, int, int, int] | None = None
 

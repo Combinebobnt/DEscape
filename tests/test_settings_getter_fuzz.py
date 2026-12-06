@@ -252,10 +252,16 @@ def _one_bad_entry_cases() -> dict[str, tuple[Callable[[str], object], dict, str
         ),
         "overlay_opacity": (settings.get_overlay_opacity, _two(_OVERLAY_OPACITY_IDS, 37, 41), _OVERLAY_OPACITY_IDS[2]),
         "trigger_status_colors": (settings.get_trigger_status_color, {_TRIGGER_STATUS_IDS[0]: "#123456"}, _TRIGGER_STATUS_IDS[1]),
-        "theme_colors": (lambda role: settings.get_theme_colors().get(role), _two(themes.ROLE_IDS, *hex_pair), themes.ROLE_IDS[2]),
+        "theme_colors": (_theme_color_under_dim, _two(themes.ROLE_IDS, *hex_pair), themes.ROLE_IDS[2]),
         "text_box_lines": (settings.get_text_box_lines, {_TEXT_BOX_IDS[0]: 7}, _TEXT_BOX_IDS[1]),
         "units_favorites": (settings.get_unit_favorites, {_GAME_IDS[0]: [4, 83]}, _GAME_IDS[1]),
     }
+
+
+def _theme_color_under_dim(role: str):
+    """get_theme_colors() is {} under the default System theme, so a fixed preset first."""
+    settings._theme = "dim"
+    return settings.get_theme_colors().get(role)
 
 
 def test_every_dict_key_has_a_one_bad_entry_case() -> None:

@@ -36,8 +36,8 @@ _GRAPHIC_MAP_PATH = Path(__file__).resolve().parent / "unit_graphic_map.json"
 # checked for it), so set_variant() and placement keep its frames.
 _FRAME_FOLLOWS_TYPES = games.PerGame(
     "unit_variant: the .dat types whose stored frame equals a variant's rotation",
-    # aoc and hd: not measured, neither game's editor is run here; view-only.
-    {"aoe2": frozenset({10}), "ror": frozenset(), "aoc": frozenset(), "hd": frozenset()},
+    # aoe1, aoc and hd: not measured, no game's editor saves were read for them; view-only.
+    {"aoe2": frozenset({10}), "ror": frozenset(), "aoe1": frozenset(), "aoc": frozenset(), "hd": frozenset()},
 )
 
 

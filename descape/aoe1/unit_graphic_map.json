@@ -6,35 +6,40 @@
       "file_name": "slp_104",
       "angle_count": 1,
       "mirroring_mode": 0,
-      "frame_count": 1
+      "frame_count": 1,
+      "art_scale": 1.5
     },
     "1": {
       "graphic_id": 389,
       "file_name": "slp_433",
       "angle_count": 8,
       "mirroring_mode": 6,
-      "frame_count": 1
+      "frame_count": 1,
+      "art_scale": 1.5
     },
     "4": {
       "graphic_id": 281,
       "file_name": "slp_413",
       "angle_count": 8,
       "mirroring_mode": 6,
-      "frame_count": 5
+      "frame_count": 5,
+      "art_scale": 1.5
     },
     "5": {
       "graphic_id": 282,
       "file_name": "slp_414",
       "angle_count": 8,
       "mirroring_mode": 6,
-      "frame_count": 5
+      "frame_count": 5,
+      "art_scale": 1.5
     },
     "6": {
       "graphic_id": 283,
       "file_name": "slp_439",
       "angle_count": 8,
       "mirroring_mode": 6,
-      "frame_count": 5
+      "frame_count": 5,
+      "art_scale": 1.5
     },
     "9": {
       "graphic_id": 0,
@@ -43,56 +48,64 @@
       "mirroring_mode": 54,
       "frame_count": 1,
       "rotation_is_variant": true,
-      "variant_count": 37
+      "variant_count": 37,
+      "art_scale": 1.5
     },
     "10": {
       "graphic_id": 4,
       "file_name": "slp_246",
       "angle_count": 1,
       "mirroring_mode": 0,
-      "frame_count": 1
+      "frame_count": 1,
+      "art_scale": 1.5
     },
     "11": {
       "graphic_id": 284,
       "file_name": "slp_417",
       "angle_count": 8,
       "mirroring_mode": 6,
-      "frame_count": 1
+      "frame_count": 1,
+      "art_scale": 1.5
     },
     "12": {
       "graphic_id": 13,
       "file_name": "slp_254",
       "angle_count": 1,
       "mirroring_mode": 0,
-      "frame_count": 1
+      "frame_count": 1,
+      "art_scale": 1.5
     },
     "13": {
       "graphic_id": 42,
       "file_name": "slp_473",
       "angle_count": 8,
       "mirroring_mode": 6,
-      "frame_count": 1
+      "frame_count": 1,
+      "art_scale": 1.5
     },
     "14": {
       "graphic_id": 44,
       "file_name": "slp_474",
       "angle_count": 8,
       "mirroring_mode": 6,
-      "frame_count": 1
+      "frame_count": 1,
+      "art_scale": 1.5
     },
     "15": {
       "graphic_id": 49,
       "file_name": "slp_639",
       "angle_count": 8,
       "mirroring_mode": 6,
-      "frame_count": 1
+      "frame_count": 1,
+      "art_scale": 1.5
     },
     "16": {
       "graphic_id": 50,
       "file_name": "slp_640",
       "angle_count": 8,
       "mirroring_mode": 6,
-      "frame_count": 1
+      "frame_count": 1,
+      "art_scale": 1.5
     },
     "17": {
       "graphic_id": 51,
@@ -108,7 +121,8 @@
           "frame_count": 1,
           "dx": 0,
           "dy": 0,
-          "parent": true
+          "parent": true,
+          "art_scale": 1.5
         },
         {
           "unit_id": 17,
@@ -116,9 +130,11 @@
           "angle_count": 8,
           "frame_count": 9,
           "dx": 0,
-          "dy": 0
+          "dy": 0,
+          "art_scale": 1.5
         }
-      ]
+      ],
+      "art_scale": 1.5
     },
     "18": {
       "graphic_id": 54,
@@ -134,7 +150,8 @@
           "frame_count": 1,
           "dx": 0,
           "dy": 0,
-          "parent": true
+          "parent": true,
+          "art_scale": 1.5
         },
         {
           "unit_id": 18,
@@ -142,9 +159,11 @@
           "angle_count": 16,
           "frame_count": 9,
           "dx": 0,
-          "dy": 0
+          "dy": 0,
+          "art_scale": 1.5
         }
-      ]
+      ],
+      "art_scale": 1.5
     },
     "19": {
       "graphic_id": 57,
@@ -160,7 +179,8 @@
           "frame_count": 1,
           "dx": 0,
           "dy": 0,
-          "parent": true
+          "parent": true,
+          "art_scale": 1.5
         },
         {
           "unit_id": 19,
@@ -168,9 +188,11 @@
           "angle_count": 8,
           "frame_count": 9,
           "dx": 0,
-          "dy": 0
+          "dy": 0,
+          "art_scale": 1.5
         }
-      ]
+      ],
+      "art_scale": 1.5
     },
     "20": {
       "graphic_id": 61,
@@ -186,7 +208,8 @@
           "frame_count": 1,
           "dx": 0,
           "dy": 0,
-          "parent": true
+          "parent": true,
+          "art_scale": 1.5
         },
         {
           "unit_id": 20,
@@ -194,9 +217,11 @@
           "angle_count": 8,
           "frame_count": 9,
           "dx": 0,
-          "dy": 0
+          "dy": 0,
+          "art_scale": 1.5
         }
-      ]
+      ],
+      "art_scale": 1.5
     },
     "21": {
       "graphic_id": 65,
@@ -212,7 +237,8 @@
           "frame_count": 1,
           "dx": 0,
           "dy": 0,
-          "parent": true
+          "parent": true,
+          "art_scale": 1.5
         },
         {
           "unit_id": 21,
@@ -220,7 +246,8 @@
           "angle_count": 16,
           "frame_count": 1,
           "dx": 0,
-          "dy": 0
+          "dy": 0,
+          "art_scale": 1.5
         },
         {
           "unit_id": 21,
@@ -228,142 +255,163 @@
           "angle_count": 16,
           "frame_count": 9,
           "dx": 0,
-          "dy": 0
+          "dy": 0,
+          "art_scale": 1.5
         }
-      ]
+      ],
+      "art_scale": 1.5
     },
     "22": {
       "graphic_id": 493,
       "file_name": "slp_153",
       "angle_count": 1,
       "mirroring_mode": 0,
-      "frame_count": 1
+      "frame_count": 1,
+      "art_scale": 1.5
     },
     "23": {
       "graphic_id": 494,
       "file_name": "slp_154",
       "angle_count": 1,
       "mirroring_mode": 0,
-      "frame_count": 1
+      "frame_count": 1,
+      "art_scale": 1.5
     },
     "24": {
       "graphic_id": 495,
       "file_name": "slp_155",
       "angle_count": 1,
       "mirroring_mode": 0,
-      "frame_count": 1
+      "frame_count": 1,
+      "art_scale": 1.5
     },
     "25": {
       "graphic_id": 294,
       "file_name": "slp_427",
       "angle_count": 8,
       "mirroring_mode": 6,
-      "frame_count": 10
+      "frame_count": 10,
+      "art_scale": 1.5
     },
     "26": {
       "graphic_id": 561,
       "file_name": "slp_620",
       "angle_count": 1,
       "mirroring_mode": 0,
-      "frame_count": 1
+      "frame_count": 1,
+      "art_scale": 1.5
     },
     "27": {
       "graphic_id": 562,
       "file_name": "slp_621",
       "angle_count": 1,
       "mirroring_mode": 0,
-      "frame_count": 1
+      "frame_count": 1,
+      "art_scale": 1.5
     },
     "28": {
       "graphic_id": 558,
       "file_name": "slp_617",
       "angle_count": 1,
       "mirroring_mode": 0,
-      "frame_count": 1
+      "frame_count": 1,
+      "art_scale": 1.5
     },
     "29": {
       "graphic_id": 539,
       "file_name": "slp_361",
       "angle_count": 1,
       "mirroring_mode": 0,
-      "frame_count": 1
+      "frame_count": 1,
+      "art_scale": 1.5
     },
     "30": {
       "graphic_id": 540,
       "file_name": "slp_362",
       "angle_count": 1,
       "mirroring_mode": 0,
-      "frame_count": 1
+      "frame_count": 1,
+      "art_scale": 1.5
     },
     "31": {
       "graphic_id": 542,
       "file_name": "slp_364",
       "angle_count": 1,
       "mirroring_mode": 0,
-      "frame_count": 1
+      "frame_count": 1,
+      "art_scale": 1.5
     },
     "32": {
       "graphic_id": 543,
       "file_name": "slp_365",
       "angle_count": 1,
       "mirroring_mode": 0,
-      "frame_count": 1
+      "frame_count": 1,
+      "art_scale": 1.5
     },
     "34": {
       "graphic_id": 96,
       "file_name": "slp_360",
       "angle_count": 1,
       "mirroring_mode": 0,
-      "frame_count": 1
+      "frame_count": 1,
+      "art_scale": 1.5
     },
     "35": {
       "graphic_id": 287,
       "file_name": "slp_421",
       "angle_count": 8,
       "mirroring_mode": 6,
-      "frame_count": 1
+      "frame_count": 1,
+      "art_scale": 1.5
     },
     "36": {
       "graphic_id": 288,
       "file_name": "slp_420",
       "angle_count": 8,
       "mirroring_mode": 6,
-      "frame_count": 1
+      "frame_count": 1,
+      "art_scale": 1.5
     },
     "37": {
       "graphic_id": 289,
       "file_name": "slp_424",
       "angle_count": 8,
       "mirroring_mode": 6,
-      "frame_count": 13
+      "frame_count": 13,
+      "art_scale": 1.5
     },
     "38": {
       "graphic_id": 290,
       "file_name": "slp_423",
       "angle_count": 8,
       "mirroring_mode": 6,
-      "frame_count": 13
+      "frame_count": 13,
+      "art_scale": 1.5
     },
     "39": {
       "graphic_id": 291,
       "file_name": "slp_422",
       "angle_count": 8,
       "mirroring_mode": 6,
-      "frame_count": 8
+      "frame_count": 8,
+      "art_scale": 1.5
     },
     "40": {
       "graphic_id": 292,
       "file_name": "slp_426",
       "angle_count": 8,
       "mirroring_mode": 6,
-      "frame_count": 13
+      "frame_count": 13,
+      "art_scale": 1.5
     },
     "41": {
       "graphic_id": 293,
       "file_name": "slp_412",
       "angle_count": 8,
       "mirroring_mode": 6,
-      "frame_count": 13
+      "frame_count": 13,
+      "art_scale": 1.5
     },
     "43": {
       "graphic_id": 160,
@@ -372,49 +420,66 @@
       "mirroring_mode": 6,
       "frame_count": 6,
       "rotation_is_variant": true,
-      "variant_count": 5
+      "variant_count": 5,
+      "art_scale": 1.5
     },
     "45": {
       "graphic_id": 212,
       "file_name": "slp_355",
       "angle_count": 1,
       "mirroring_mode": 0,
-      "frame_count": 1
+      "frame_count": 1,
+      "art_scale": 1.5
     },
     "46": {
       "graphic_id": 296,
       "file_name": "slp_429",
       "angle_count": 8,
       "mirroring_mode": 6,
-      "frame_count": 10
+      "frame_count": 10,
+      "art_scale": 1.5
     },
     "47": {
       "graphic_id": 544,
       "file_name": "slp_366",
       "angle_count": 1,
       "mirroring_mode": 0,
-      "frame_count": 1
+      "frame_count": 1,
+      "art_scale": 1.5
     },
     "48": {
       "graphic_id": 297,
       "file_name": "slp_428",
       "angle_count": 8,
       "mirroring_mode": 6,
-      "frame_count": 10
+      "frame_count": 10,
+      "art_scale": 1.5
     },
     "49": {
       "graphic_id": 433,
       "file_name": "slp_107",
       "angle_count": 1,
       "mirroring_mode": 0,
-      "frame_count": 1
+      "frame_count": 1,
+      "art_scale": 1.5
     },
     "50": {
       "graphic_id": 273,
       "file_name": "slp_447",
       "angle_count": 1,
       "mirroring_mode": 0,
-      "frame_count": 1
+      "frame_count": 1,
+      "art_scale": 1.5
+    },
+    "51": {
+      "graphic_id": 280,
+      "file_name": "slp_449",
+      "angle_count": 6,
+      "mirroring_mode": 0,
+      "frame_count": 1,
+      "rotation_is_variant": true,
+      "variant_count": 6,
+      "art_scale": 1.5
     },
     "52": {
       "graphic_id": 316,
@@ -423,7 +488,8 @@
       "mirroring_mode": 1,
       "frame_count": 30,
       "rotation_is_variant": true,
-      "variant_count": 1
+      "variant_count": 1,
+      "art_scale": 1.5
     },
     "53": {
       "graphic_id": 316,
@@ -432,49 +498,88 @@
       "mirroring_mode": 1,
       "frame_count": 30,
       "rotation_is_variant": true,
-      "variant_count": 1
+      "variant_count": 1,
+      "art_scale": 1.5
     },
     "54": {
       "graphic_id": 559,
       "file_name": "slp_618",
       "angle_count": 1,
       "mirroring_mode": 0,
-      "frame_count": 1
+      "frame_count": 1,
+      "art_scale": 1.5
     },
     "55": {
       "graphic_id": 560,
       "file_name": "slp_619",
       "angle_count": 1,
       "mirroring_mode": 0,
-      "frame_count": 1
+      "frame_count": 1,
+      "art_scale": 1.5
     },
     "56": {
       "graphic_id": 611,
       "file_name": "slp_506",
       "angle_count": 1,
       "mirroring_mode": 0,
-      "frame_count": 1
+      "frame_count": 1,
+      "art_scale": 1.5
+    },
+    "58": {
+      "graphic_id": 283,
+      "file_name": "slp_439",
+      "angle_count": 8,
+      "mirroring_mode": 6,
+      "frame_count": 5,
+      "art_scale": 1.5
     },
     "59": {
       "graphic_id": 333,
       "file_name": "slp_240",
       "angle_count": 1,
       "mirroring_mode": 0,
-      "frame_count": 1
+      "frame_count": 1,
+      "art_scale": 1.5
+    },
+    "60": {
+      "graphic_id": 462,
+      "file_name": "slp_497",
+      "angle_count": 8,
+      "mirroring_mode": 6,
+      "frame_count": 10,
+      "art_scale": 1.5
     },
     "61": {
       "graphic_id": 509,
       "file_name": "slp_600",
       "angle_count": 1,
       "mirroring_mode": 0,
-      "frame_count": 8
+      "frame_count": 8,
+      "art_scale": 1.5
+    },
+    "62": {
+      "graphic_id": 290,
+      "file_name": "slp_423",
+      "angle_count": 8,
+      "mirroring_mode": 6,
+      "frame_count": 13,
+      "art_scale": 1.5
+    },
+    "63": {
+      "graphic_id": 306,
+      "file_name": "slp_416",
+      "angle_count": 8,
+      "mirroring_mode": 6,
+      "frame_count": 8,
+      "art_scale": 1.5
     },
     "65": {
       "graphic_id": 397,
       "file_name": "slp_479",
       "angle_count": 8,
       "mirroring_mode": 6,
-      "frame_count": 12
+      "frame_count": 12,
+      "art_scale": 1.5
     },
     "66": {
       "graphic_id": 477,
@@ -483,7 +588,8 @@
       "mirroring_mode": 0,
       "frame_count": 1,
       "rotation_is_variant": true,
-      "variant_count": 7
+      "variant_count": 7,
+      "art_scale": 1.5
     },
     "68": {
       "graphic_id": 421,
@@ -492,21 +598,24 @@
       "mirroring_mode": 0,
       "frame_count": 1,
       "rotation_is_variant": true,
-      "variant_count": 2
+      "variant_count": 2,
+      "art_scale": 1.5
     },
     "69": {
       "graphic_id": 424,
       "file_name": "slp_119",
       "angle_count": 1,
       "mirroring_mode": 0,
-      "frame_count": 1
+      "frame_count": 1,
+      "art_scale": 1.5
     },
     "70": {
       "graphic_id": 407,
       "file_name": "slp_218",
       "angle_count": 1,
       "mirroring_mode": 0,
-      "frame_count": 1
+      "frame_count": 1,
+      "art_scale": 1.5
     },
     "71": {
       "graphic_id": 443,
@@ -515,7 +624,8 @@
       "mirroring_mode": 0,
       "frame_count": 1,
       "rotation_is_variant": true,
-      "variant_count": 3
+      "variant_count": 3,
+      "art_scale": 1.5
     },
     "72": {
       "graphic_id": 701,
@@ -524,49 +634,64 @@
       "mirroring_mode": 0,
       "frame_count": 1,
       "rotation_is_variant": true,
-      "variant_count": 3
+      "variant_count": 3,
+      "art_scale": 1.5
     },
     "73": {
       "graphic_id": 304,
       "file_name": "slp_425",
       "angle_count": 8,
       "mirroring_mode": 6,
-      "frame_count": 6
+      "frame_count": 6,
+      "art_scale": 1.5
     },
     "74": {
       "graphic_id": 305,
       "file_name": "slp_415",
       "angle_count": 8,
       "mirroring_mode": 6,
-      "frame_count": 8
+      "frame_count": 8,
+      "art_scale": 1.5
     },
     "75": {
       "graphic_id": 306,
       "file_name": "slp_416",
       "angle_count": 8,
       "mirroring_mode": 6,
-      "frame_count": 8
+      "frame_count": 8,
+      "art_scale": 1.5
     },
     "76": {
       "graphic_id": 308,
       "file_name": "slp_437",
       "angle_count": 8,
       "mirroring_mode": 6,
-      "frame_count": 4
+      "frame_count": 4,
+      "art_scale": 1.5
     },
     "77": {
       "graphic_id": 309,
       "file_name": "slp_436",
       "angle_count": 8,
       "mirroring_mode": 6,
-      "frame_count": 8
+      "frame_count": 8,
+      "art_scale": 1.5
+    },
+    "78": {
+      "graphic_id": 292,
+      "file_name": "slp_426",
+      "angle_count": 8,
+      "mirroring_mode": 6,
+      "frame_count": 13,
+      "art_scale": 1.5
     },
     "79": {
       "graphic_id": 704,
       "file_name": "slp_688",
       "angle_count": 1,
       "mirroring_mode": 0,
-      "frame_count": 1
+      "frame_count": 1,
+      "art_scale": 1.5
     },
     "80": {
       "graphic_id": 503,
@@ -575,7 +700,16 @@
       "mirroring_mode": 0,
       "frame_count": 1,
       "rotation_is_variant": true,
-      "variant_count": 7
+      "variant_count": 7,
+      "art_scale": 1.5
+    },
+    "81": {
+      "graphic_id": 314,
+      "file_name": "slp_443",
+      "angle_count": 8,
+      "mirroring_mode": 6,
+      "frame_count": 10,
+      "art_scale": 1.5
     },
     "82": {
       "graphic_id": 419,
@@ -584,21 +718,24 @@
       "mirroring_mode": 0,
       "frame_count": 1,
       "rotation_is_variant": true,
-      "variant_count": 2
+      "variant_count": 2,
+      "art_scale": 1.5
     },
     "83": {
       "graphic_id": 285,
       "file_name": "slp_418",
       "angle_count": 8,
       "mirroring_mode": 6,
-      "frame_count": 6
+      "frame_count": 6,
+      "art_scale": 1.5
     },
     "84": {
       "graphic_id": 475,
       "file_name": "slp_500",
       "angle_count": 1,
       "mirroring_mode": 0,
-      "frame_count": 1
+      "frame_count": 1,
+      "art_scale": 1.5
     },
     "85": {
       "graphic_id": 391,
@@ -607,14 +744,16 @@
       "mirroring_mode": 6,
       "frame_count": 4,
       "rotation_is_variant": true,
-      "variant_count": 5
+      "variant_count": 5,
+      "art_scale": 1.5
     },
     "86": {
       "graphic_id": 435,
       "file_name": "slp_116",
       "angle_count": 1,
       "mirroring_mode": 0,
-      "frame_count": 1
+      "frame_count": 1,
+      "art_scale": 1.5
     },
     "87": {
       "graphic_id": 431,
@@ -623,35 +762,40 @@
       "mirroring_mode": 0,
       "frame_count": 1,
       "rotation_is_variant": true,
-      "variant_count": 2
+      "variant_count": 2,
+      "art_scale": 1.5
     },
     "89": {
       "graphic_id": 462,
       "file_name": "slp_497",
       "angle_count": 8,
       "mirroring_mode": 6,
-      "frame_count": 10
+      "frame_count": 10,
+      "art_scale": 1.5
     },
     "90": {
       "graphic_id": 297,
       "file_name": "slp_428",
       "angle_count": 8,
       "mirroring_mode": 6,
-      "frame_count": 10
+      "frame_count": 10,
+      "art_scale": 1.5
     },
     "93": {
       "graphic_id": 312,
       "file_name": "slp_442",
       "angle_count": 8,
       "mirroring_mode": 6,
-      "frame_count": 5
+      "frame_count": 5,
+      "art_scale": 1.5
     },
     "94": {
       "graphic_id": 313,
       "file_name": "slp_438",
       "angle_count": 8,
       "mirroring_mode": 6,
-      "frame_count": 7
+      "frame_count": 7,
+      "art_scale": 1.5
     },
     "95": {
       "graphic_id": 487,
@@ -660,7 +804,8 @@
       "mirroring_mode": 12,
       "frame_count": 1,
       "rotation_is_variant": true,
-      "variant_count": 9
+      "variant_count": 9,
+      "art_scale": 1.5
     },
     "96": {
       "graphic_id": 485,
@@ -669,7 +814,8 @@
       "mirroring_mode": 12,
       "frame_count": 1,
       "rotation_is_variant": true,
-      "variant_count": 9
+      "variant_count": 9,
+      "art_scale": 1.5
     },
     "100": {
       "graphic_id": 513,
@@ -678,14 +824,16 @@
       "mirroring_mode": 0,
       "frame_count": 1,
       "rotation_is_variant": true,
-      "variant_count": 32
+      "variant_count": 32,
+      "art_scale": 1.5
     },
     "101": {
       "graphic_id": 514,
       "file_name": "slp_609",
       "angle_count": 1,
       "mirroring_mode": 0,
-      "frame_count": 1
+      "frame_count": 1,
+      "art_scale": 1.5
     },
     "102": {
       "graphic_id": 478,
@@ -694,14 +842,16 @@
       "mirroring_mode": 0,
       "frame_count": 1,
       "rotation_is_variant": true,
-      "variant_count": 7
+      "variant_count": 7,
+      "art_scale": 1.5
     },
     "103": {
       "graphic_id": 515,
       "file_name": "slp_527",
       "angle_count": 1,
       "mirroring_mode": 0,
-      "frame_count": 1
+      "frame_count": 1,
+      "art_scale": 1.5
     },
     "104": {
       "graphic_id": 439,
@@ -710,7 +860,8 @@
       "mirroring_mode": 0,
       "frame_count": 1,
       "rotation_is_variant": true,
-      "variant_count": 2
+      "variant_count": 2,
+      "art_scale": 1.5
     },
     "105": {
       "graphic_id": 437,
@@ -719,21 +870,24 @@
       "mirroring_mode": 0,
       "frame_count": 1,
       "rotation_is_variant": true,
-      "variant_count": 2
+      "variant_count": 2,
+      "art_scale": 1.5
     },
     "106": {
       "graphic_id": 591,
       "file_name": "slp_266",
       "angle_count": 1,
       "mirroring_mode": 0,
-      "frame_count": 1
+      "frame_count": 1,
+      "art_scale": 1.5
     },
     "108": {
       "graphic_id": 11,
       "file_name": "slp_244",
       "angle_count": 8,
       "mirroring_mode": 6,
-      "frame_count": 1
+      "frame_count": 1,
+      "art_scale": 1.5
     },
     "109": {
       "graphic_id": 598,
@@ -742,28 +896,32 @@
       "mirroring_mode": 0,
       "frame_count": 1,
       "rotation_is_variant": true,
-      "variant_count": 3
+      "variant_count": 3,
+      "art_scale": 1.5
     },
     "110": {
       "graphic_id": 445,
       "file_name": "slp_120",
       "angle_count": 1,
       "mirroring_mode": 0,
-      "frame_count": 1
+      "frame_count": 1,
+      "art_scale": 1.5
     },
     "113": {
       "graphic_id": 648,
       "file_name": "slp_463",
       "angle_count": 1,
       "mirroring_mode": 0,
-      "frame_count": 1
+      "frame_count": 1,
+      "art_scale": 1.5
     },
     "114": {
       "graphic_id": 649,
       "file_name": "slp_464",
       "angle_count": 1,
       "mirroring_mode": 0,
-      "frame_count": 1
+      "frame_count": 1,
+      "art_scale": 1.5
     },
     "115": {
       "graphic_id": 600,
@@ -772,7 +930,8 @@
       "mirroring_mode": 0,
       "frame_count": 1,
       "rotation_is_variant": true,
-      "variant_count": 4
+      "variant_count": 4,
+      "art_scale": 1.5
     },
     "116": {
       "graphic_id": 429,
@@ -781,7 +940,8 @@
       "mirroring_mode": 0,
       "frame_count": 1,
       "rotation_is_variant": true,
-      "variant_count": 2
+      "variant_count": 2,
+      "art_scale": 1.5
     },
     "117": {
       "graphic_id": 452,
@@ -790,35 +950,96 @@
       "mirroring_mode": 0,
       "frame_count": 1,
       "rotation_is_variant": true,
-      "variant_count": 3
+      "variant_count": 3,
+      "art_scale": 1.5
+    },
+    "118": {
+      "graphic_id": 286,
+      "file_name": "slp_419",
+      "angle_count": 8,
+      "mirroring_mode": 6,
+      "frame_count": 6,
+      "art_scale": 1.5
+    },
+    "119": {
+      "graphic_id": 299,
+      "file_name": "slp_431",
+      "angle_count": 8,
+      "mirroring_mode": 6,
+      "frame_count": 6,
+      "art_scale": 1.5
+    },
+    "120": {
+      "graphic_id": 300,
+      "file_name": "slp_432",
+      "angle_count": 8,
+      "mirroring_mode": 6,
+      "frame_count": 10,
+      "art_scale": 1.5
     },
     "121": {
       "graphic_id": 650,
       "file_name": "slp_465",
       "angle_count": 1,
       "mirroring_mode": 0,
-      "frame_count": 1
+      "frame_count": 1,
+      "art_scale": 1.5
+    },
+    "122": {
+      "graphic_id": 303,
+      "file_name": "slp_435",
+      "angle_count": 8,
+      "mirroring_mode": 6,
+      "frame_count": 6,
+      "art_scale": 1.5
+    },
+    "123": {
+      "graphic_id": 310,
+      "file_name": "slp_440",
+      "angle_count": 8,
+      "mirroring_mode": 6,
+      "frame_count": 6,
+      "art_scale": 1.5
+    },
+    "124": {
+      "graphic_id": 311,
+      "file_name": "slp_441",
+      "angle_count": 5,
+      "mirroring_mode": 3,
+      "frame_count": 6,
+      "art_scale": 1.5
     },
     "125": {
       "graphic_id": 314,
       "file_name": "slp_443",
       "angle_count": 8,
       "mirroring_mode": 6,
-      "frame_count": 10
+      "frame_count": 10,
+      "art_scale": 1.5
     },
     "126": {
       "graphic_id": 462,
       "file_name": "slp_497",
       "angle_count": 8,
       "mirroring_mode": 6,
-      "frame_count": 10
+      "frame_count": 10,
+      "art_scale": 1.5
+    },
+    "127": {
+      "graphic_id": 285,
+      "file_name": "slp_418",
+      "angle_count": 8,
+      "mirroring_mode": 6,
+      "frame_count": 6,
+      "art_scale": 1.5
     },
     "129": {
       "graphic_id": 651,
       "file_name": "slp_466",
       "angle_count": 1,
       "mirroring_mode": 0,
-      "frame_count": 1
+      "frame_count": 1,
+      "art_scale": 1.5
     },
     "130": {
       "graphic_id": 600,
@@ -827,7 +1048,8 @@
       "mirroring_mode": 0,
       "frame_count": 1,
       "rotation_is_variant": true,
-      "variant_count": 4
+      "variant_count": 4,
+      "art_scale": 1.5
     },
     "131": {
       "graphic_id": 600,
@@ -836,7 +1058,8 @@
       "mirroring_mode": 0,
       "frame_count": 1,
       "rotation_is_variant": true,
-      "variant_count": 4
+      "variant_count": 4,
+      "art_scale": 1.5
     },
     "132": {
       "graphic_id": 415,
@@ -845,7 +1068,8 @@
       "mirroring_mode": 0,
       "frame_count": 1,
       "rotation_is_variant": true,
-      "variant_count": 2
+      "variant_count": 2,
+      "art_scale": 1.5
     },
     "133": {
       "graphic_id": 417,
@@ -854,147 +1078,168 @@
       "mirroring_mode": 0,
       "frame_count": 1,
       "rotation_is_variant": true,
-      "variant_count": 2
+      "variant_count": 2,
+      "art_scale": 1.5
     },
     "134": {
       "graphic_id": 601,
       "file_name": "slp_493",
       "angle_count": 1,
       "mirroring_mode": 0,
-      "frame_count": 1
+      "frame_count": 1,
+      "art_scale": 1.5
     },
     "135": {
       "graphic_id": 602,
       "file_name": "slp_522",
       "angle_count": 1,
       "mirroring_mode": 0,
-      "frame_count": 1
+      "frame_count": 1,
+      "art_scale": 1.5
     },
     "136": {
       "graphic_id": 603,
       "file_name": "slp_523",
       "angle_count": 1,
       "mirroring_mode": 0,
-      "frame_count": 1
+      "frame_count": 1,
+      "art_scale": 1.5
     },
     "137": {
       "graphic_id": 604,
       "file_name": "slp_524",
       "angle_count": 1,
       "mirroring_mode": 0,
-      "frame_count": 1
+      "frame_count": 1,
+      "art_scale": 1.5
     },
     "138": {
       "graphic_id": 605,
       "file_name": "slp_525",
       "angle_count": 1,
       "mirroring_mode": 0,
-      "frame_count": 1
+      "frame_count": 1,
+      "art_scale": 1.5
     },
     "139": {
       "graphic_id": 606,
       "file_name": "slp_526",
       "angle_count": 1,
       "mirroring_mode": 0,
-      "frame_count": 1
+      "frame_count": 1,
+      "art_scale": 1.5
     },
     "140": {
       "graphic_id": 607,
       "file_name": "slp_511",
       "angle_count": 1,
       "mirroring_mode": 0,
-      "frame_count": 1
+      "frame_count": 1,
+      "art_scale": 1.5
     },
     "141": {
       "graphic_id": 608,
       "file_name": "slp_503",
       "angle_count": 1,
       "mirroring_mode": 0,
-      "frame_count": 1
+      "frame_count": 1,
+      "art_scale": 1.5
     },
     "142": {
       "graphic_id": 609,
       "file_name": "slp_504",
       "angle_count": 1,
       "mirroring_mode": 0,
-      "frame_count": 1
+      "frame_count": 1,
+      "art_scale": 1.5
     },
     "143": {
       "graphic_id": 610,
       "file_name": "slp_505",
       "angle_count": 1,
       "mirroring_mode": 0,
-      "frame_count": 1
+      "frame_count": 1,
+      "art_scale": 1.5
     },
     "144": {
       "graphic_id": 611,
       "file_name": "slp_506",
       "angle_count": 1,
       "mirroring_mode": 0,
-      "frame_count": 1
+      "frame_count": 1,
+      "art_scale": 1.5
     },
     "145": {
       "graphic_id": 612,
       "file_name": "slp_507",
       "angle_count": 1,
       "mirroring_mode": 0,
-      "frame_count": 1
+      "frame_count": 1,
+      "art_scale": 1.5
     },
     "146": {
       "graphic_id": 613,
       "file_name": "slp_508",
       "angle_count": 1,
       "mirroring_mode": 0,
-      "frame_count": 1
+      "frame_count": 1,
+      "art_scale": 1.5
     },
     "147": {
       "graphic_id": 614,
       "file_name": "slp_509",
       "angle_count": 1,
       "mirroring_mode": 0,
-      "frame_count": 1
+      "frame_count": 1,
+      "art_scale": 1.5
     },
     "148": {
       "graphic_id": 615,
       "file_name": "slp_510",
       "angle_count": 1,
       "mirroring_mode": 0,
-      "frame_count": 1
+      "frame_count": 1,
+      "art_scale": 1.5
     },
     "149": {
       "graphic_id": 616,
       "file_name": "slp_513",
       "angle_count": 1,
       "mirroring_mode": 0,
-      "frame_count": 1
+      "frame_count": 1,
+      "art_scale": 1.5
     },
     "150": {
       "graphic_id": 617,
       "file_name": "slp_512",
       "angle_count": 1,
       "mirroring_mode": 0,
-      "frame_count": 1
+      "frame_count": 1,
+      "art_scale": 1.5
     },
     "151": {
       "graphic_id": 618,
       "file_name": "slp_514",
       "angle_count": 1,
       "mirroring_mode": 0,
-      "frame_count": 1
+      "frame_count": 1,
+      "art_scale": 1.5
     },
     "152": {
       "graphic_id": 619,
       "file_name": "slp_515",
       "angle_count": 1,
       "mirroring_mode": 0,
-      "frame_count": 1
+      "frame_count": 1,
+      "art_scale": 1.5
     },
     "153": {
       "graphic_id": 620,
       "file_name": "slp_516",
       "angle_count": 1,
       "mirroring_mode": 0,
-      "frame_count": 1
+      "frame_count": 1,
+      "art_scale": 1.5
     },
     "154": {
       "graphic_id": 426,
@@ -1003,7 +1248,8 @@
       "mirroring_mode": 0,
       "frame_count": 1,
       "rotation_is_variant": true,
-      "variant_count": 3
+      "variant_count": 3,
+      "art_scale": 1.5
     },
     "155": {
       "graphic_id": 447,
@@ -1012,35 +1258,48 @@
       "mirroring_mode": 0,
       "frame_count": 1,
       "rotation_is_variant": true,
-      "variant_count": 3
+      "variant_count": 3,
+      "art_scale": 1.5
+    },
+    "156": {
+      "graphic_id": 286,
+      "file_name": "slp_419",
+      "angle_count": 8,
+      "mirroring_mode": 6,
+      "frame_count": 6,
+      "art_scale": 1.5
     },
     "157": {
       "graphic_id": 406,
       "file_name": "slp_475",
       "angle_count": 8,
       "mirroring_mode": 6,
-      "frame_count": 10
+      "frame_count": 10,
+      "art_scale": 1.5
     },
     "158": {
       "graphic_id": 8,
       "file_name": "slp_249",
       "angle_count": 1,
       "mirroring_mode": 0,
-      "frame_count": 1
+      "frame_count": 1,
+      "art_scale": 1.5
     },
     "159": {
       "graphic_id": 12,
       "file_name": "slp_245",
       "angle_count": 8,
       "mirroring_mode": 6,
-      "frame_count": 1
+      "frame_count": 1,
+      "art_scale": 1.5
     },
     "161": {
       "graphic_id": 653,
       "file_name": "slp_468",
       "angle_count": 1,
       "mirroring_mode": 0,
-      "frame_count": 1
+      "frame_count": 1,
+      "art_scale": 1.5
     },
     "162": {
       "graphic_id": 323,
@@ -1049,259 +1308,296 @@
       "mirroring_mode": 0,
       "frame_count": 10,
       "rotation_is_variant": true,
-      "variant_count": 2
+      "variant_count": 2,
+      "art_scale": 1.5
     },
     "164": {
       "graphic_id": 593,
       "file_name": "slp_275",
       "angle_count": 1,
       "mirroring_mode": 0,
-      "frame_count": 1
+      "frame_count": 1,
+      "art_scale": 1.5
     },
     "165": {
       "graphic_id": 594,
       "file_name": "slp_276",
       "angle_count": 1,
       "mirroring_mode": 0,
-      "frame_count": 1
+      "frame_count": 1,
+      "art_scale": 1.5
     },
     "166": {
       "graphic_id": 595,
       "file_name": "slp_277",
       "angle_count": 1,
       "mirroring_mode": 0,
-      "frame_count": 1
+      "frame_count": 1,
+      "art_scale": 1.5
     },
     "167": {
       "graphic_id": 522,
       "file_name": "slp_294",
       "angle_count": 1,
       "mirroring_mode": 0,
-      "frame_count": 1
+      "frame_count": 1,
+      "art_scale": 1.5
     },
     "168": {
       "graphic_id": 521,
       "file_name": "slp_292",
       "angle_count": 1,
       "mirroring_mode": 0,
-      "frame_count": 1
+      "frame_count": 1,
+      "art_scale": 1.5
     },
     "169": {
       "graphic_id": 596,
       "file_name": "slp_278",
       "angle_count": 1,
       "mirroring_mode": 0,
-      "frame_count": 1
+      "frame_count": 1,
+      "art_scale": 1.5
     },
     "170": {
       "graphic_id": 523,
       "file_name": "slp_295",
       "angle_count": 1,
       "mirroring_mode": 0,
-      "frame_count": 1
+      "frame_count": 1,
+      "art_scale": 1.5
     },
     "171": {
       "graphic_id": 524,
       "file_name": "slp_296",
       "angle_count": 1,
       "mirroring_mode": 0,
-      "frame_count": 1
+      "frame_count": 1,
+      "art_scale": 1.5
     },
     "172": {
       "graphic_id": 525,
       "file_name": "slp_297",
       "angle_count": 1,
       "mirroring_mode": 0,
-      "frame_count": 1
+      "frame_count": 1,
+      "art_scale": 1.5
     },
     "173": {
       "graphic_id": 526,
       "file_name": "slp_298",
       "angle_count": 1,
       "mirroring_mode": 0,
-      "frame_count": 1
+      "frame_count": 1,
+      "art_scale": 1.5
     },
     "174": {
       "graphic_id": 527,
       "file_name": "slp_299",
       "angle_count": 1,
       "mirroring_mode": 0,
-      "frame_count": 1
+      "frame_count": 1,
+      "art_scale": 1.5
     },
     "175": {
       "graphic_id": 528,
       "file_name": "slp_300",
       "angle_count": 1,
       "mirroring_mode": 0,
-      "frame_count": 1
+      "frame_count": 1,
+      "art_scale": 1.5
     },
     "176": {
       "graphic_id": 529,
       "file_name": "slp_301",
       "angle_count": 1,
       "mirroring_mode": 0,
-      "frame_count": 1
+      "frame_count": 1,
+      "art_scale": 1.5
     },
     "177": {
       "graphic_id": 520,
       "file_name": "slp_293",
       "angle_count": 1,
       "mirroring_mode": 0,
-      "frame_count": 1
+      "frame_count": 1,
+      "art_scale": 1.5
     },
     "178": {
       "graphic_id": 517,
       "file_name": "slp_382",
       "angle_count": 1,
       "mirroring_mode": 0,
-      "frame_count": 1
+      "frame_count": 1,
+      "art_scale": 1.5
     },
     "179": {
       "graphic_id": 518,
       "file_name": "slp_383",
       "angle_count": 1,
       "mirroring_mode": 0,
-      "frame_count": 1
+      "frame_count": 1,
+      "art_scale": 1.5
     },
     "180": {
       "graphic_id": 519,
       "file_name": "slp_384",
       "angle_count": 1,
       "mirroring_mode": 0,
-      "frame_count": 1
+      "frame_count": 1,
+      "art_scale": 1.5
     },
     "181": {
       "graphic_id": 530,
       "file_name": "slp_10",
       "angle_count": 1,
       "mirroring_mode": 0,
-      "frame_count": 1
+      "frame_count": 1,
+      "art_scale": 1.5
     },
     "182": {
       "graphic_id": 531,
       "file_name": "slp_11",
       "angle_count": 1,
       "mirroring_mode": 0,
-      "frame_count": 1
+      "frame_count": 1,
+      "art_scale": 1.5
     },
     "183": {
       "graphic_id": 532,
       "file_name": "slp_12",
       "angle_count": 1,
       "mirroring_mode": 0,
-      "frame_count": 1
+      "frame_count": 1,
+      "art_scale": 1.5
     },
     "184": {
       "graphic_id": 569,
       "file_name": "slp_536",
       "angle_count": 1,
       "mirroring_mode": 0,
-      "frame_count": 1
+      "frame_count": 1,
+      "art_scale": 1.5
     },
     "185": {
       "graphic_id": 583,
       "file_name": "slp_550",
       "angle_count": 1,
       "mirroring_mode": 0,
-      "frame_count": 1
+      "frame_count": 1,
+      "art_scale": 1.5
     },
     "186": {
       "graphic_id": 564,
       "file_name": "slp_531",
       "angle_count": 1,
       "mirroring_mode": 0,
-      "frame_count": 1
+      "frame_count": 1,
+      "art_scale": 1.5
     },
     "187": {
       "graphic_id": 534,
       "file_name": "slp_304",
       "angle_count": 1,
       "mirroring_mode": 0,
-      "frame_count": 1
+      "frame_count": 1,
+      "art_scale": 1.5
     },
     "188": {
       "graphic_id": 535,
       "file_name": "slp_305",
       "angle_count": 1,
       "mirroring_mode": 0,
-      "frame_count": 1
+      "frame_count": 1,
+      "art_scale": 1.5
     },
     "189": {
       "graphic_id": 536,
       "file_name": "slp_306",
       "angle_count": 1,
       "mirroring_mode": 0,
-      "frame_count": 1
+      "frame_count": 1,
+      "art_scale": 1.5
     },
     "190": {
       "graphic_id": 537,
       "file_name": "slp_307",
       "angle_count": 1,
       "mirroring_mode": 0,
-      "frame_count": 1
+      "frame_count": 1,
+      "art_scale": 1.5
     },
     "191": {
       "graphic_id": 533,
       "file_name": "slp_303",
       "angle_count": 1,
       "mirroring_mode": 0,
-      "frame_count": 1
+      "frame_count": 1,
+      "art_scale": 1.5
     },
     "192": {
       "graphic_id": 621,
       "file_name": "slp_149",
       "angle_count": 1,
       "mirroring_mode": 0,
-      "frame_count": 1
+      "frame_count": 1,
+      "art_scale": 1.5
     },
     "193": {
       "graphic_id": 622,
       "file_name": "slp_150",
       "angle_count": 1,
       "mirroring_mode": 0,
-      "frame_count": 1
+      "frame_count": 1,
+      "art_scale": 1.5
     },
     "194": {
       "graphic_id": 623,
       "file_name": "slp_151",
       "angle_count": 1,
       "mirroring_mode": 0,
-      "frame_count": 1
+      "frame_count": 1,
+      "art_scale": 1.5
     },
     "195": {
       "graphic_id": 627,
       "file_name": "slp_492",
       "angle_count": 1,
       "mirroring_mode": 0,
-      "frame_count": 1
+      "frame_count": 1,
+      "art_scale": 1.5
     },
     "197": {
       "graphic_id": 624,
       "file_name": "slp_152",
       "angle_count": 1,
       "mirroring_mode": 0,
-      "frame_count": 1
+      "frame_count": 1,
+      "art_scale": 1.5
     },
     "198": {
       "graphic_id": 654,
       "file_name": "slp_469",
       "angle_count": 1,
       "mirroring_mode": 0,
-      "frame_count": 1
+      "frame_count": 1,
+      "art_scale": 1.5
     },
     "199": {
       "graphic_id": 496,
       "file_name": "slp_593",
       "angle_count": 1,
       "mirroring_mode": 0,
-      "frame_count": 1
+      "frame_count": 1,
+      "art_scale": 1.5
     },
     "203": {
       "graphic_id": 655,
       "file_name": "slp_470",
       "angle_count": 1,
       "mirroring_mode": 0,
-      "frame_count": 1
+      "frame_count": 1,
+      "art_scale": 1.5
     },
     "204": {
       "graphic_id": 2,
@@ -1310,7 +1606,8 @@
       "mirroring_mode": 0,
       "frame_count": 1,
       "rotation_is_variant": true,
-      "variant_count": 8
+      "variant_count": 8,
+      "art_scale": 1.5
     },
     "205": {
       "graphic_id": 1,
@@ -1319,7 +1616,8 @@
       "mirroring_mode": 6,
       "frame_count": 3,
       "rotation_is_variant": true,
-      "variant_count": 5
+      "variant_count": 5,
+      "art_scale": 1.5
     },
     "206": {
       "graphic_id": 3,
@@ -1328,7 +1626,8 @@
       "mirroring_mode": 0,
       "frame_count": 3,
       "rotation_is_variant": true,
-      "variant_count": 32
+      "variant_count": 32,
+      "art_scale": 1.5
     },
     "207": {
       "graphic_id": 135,
@@ -1337,7 +1636,8 @@
       "mirroring_mode": 6,
       "frame_count": 6,
       "rotation_is_variant": true,
-      "variant_count": 5
+      "variant_count": 5,
+      "art_scale": 1.5
     },
     "208": {
       "graphic_id": 136,
@@ -1346,7 +1646,8 @@
       "mirroring_mode": 6,
       "frame_count": 6,
       "rotation_is_variant": true,
-      "variant_count": 5
+      "variant_count": 5,
+      "art_scale": 1.5
     },
     "209": {
       "graphic_id": 138,
@@ -1355,7 +1656,8 @@
       "mirroring_mode": 6,
       "frame_count": 6,
       "rotation_is_variant": true,
-      "variant_count": 5
+      "variant_count": 5,
+      "art_scale": 1.5
     },
     "210": {
       "graphic_id": 139,
@@ -1364,7 +1666,8 @@
       "mirroring_mode": 6,
       "frame_count": 6,
       "rotation_is_variant": true,
-      "variant_count": 5
+      "variant_count": 5,
+      "art_scale": 1.5
     },
     "211": {
       "graphic_id": 140,
@@ -1373,7 +1676,8 @@
       "mirroring_mode": 6,
       "frame_count": 3,
       "rotation_is_variant": true,
-      "variant_count": 5
+      "variant_count": 5,
+      "art_scale": 1.5
     },
     "212": {
       "graphic_id": 143,
@@ -1382,7 +1686,8 @@
       "mirroring_mode": 6,
       "frame_count": 3,
       "rotation_is_variant": true,
-      "variant_count": 5
+      "variant_count": 5,
+      "art_scale": 1.5
     },
     "213": {
       "graphic_id": 144,
@@ -1391,7 +1696,8 @@
       "mirroring_mode": 6,
       "frame_count": 6,
       "rotation_is_variant": true,
-      "variant_count": 5
+      "variant_count": 5,
+      "art_scale": 1.5
     },
     "214": {
       "graphic_id": 152,
@@ -1400,7 +1706,8 @@
       "mirroring_mode": 6,
       "frame_count": 6,
       "rotation_is_variant": true,
-      "variant_count": 5
+      "variant_count": 5,
+      "art_scale": 1.5
     },
     "215": {
       "graphic_id": 154,
@@ -1409,7 +1716,8 @@
       "mirroring_mode": 6,
       "frame_count": 6,
       "rotation_is_variant": true,
-      "variant_count": 5
+      "variant_count": 5,
+      "art_scale": 1.5
     },
     "216": {
       "graphic_id": 156,
@@ -1418,7 +1726,8 @@
       "mirroring_mode": 6,
       "frame_count": 6,
       "rotation_is_variant": true,
-      "variant_count": 5
+      "variant_count": 5,
+      "art_scale": 1.5
     },
     "217": {
       "graphic_id": 155,
@@ -1427,7 +1736,8 @@
       "mirroring_mode": 6,
       "frame_count": 6,
       "rotation_is_variant": true,
-      "variant_count": 5
+      "variant_count": 5,
+      "art_scale": 1.5
     },
     "218": {
       "graphic_id": 157,
@@ -1436,7 +1746,8 @@
       "mirroring_mode": 6,
       "frame_count": 6,
       "rotation_is_variant": true,
-      "variant_count": 5
+      "variant_count": 5,
+      "art_scale": 1.5
     },
     "219": {
       "graphic_id": 137,
@@ -1445,7 +1756,8 @@
       "mirroring_mode": 6,
       "frame_count": 6,
       "rotation_is_variant": true,
-      "variant_count": 5
+      "variant_count": 5,
+      "art_scale": 1.5
     },
     "221": {
       "graphic_id": 161,
@@ -1454,7 +1766,8 @@
       "mirroring_mode": 6,
       "frame_count": 6,
       "rotation_is_variant": true,
-      "variant_count": 5
+      "variant_count": 5,
+      "art_scale": 1.5
     },
     "222": {
       "graphic_id": 162,
@@ -1463,7 +1776,8 @@
       "mirroring_mode": 6,
       "frame_count": 6,
       "rotation_is_variant": true,
-      "variant_count": 5
+      "variant_count": 5,
+      "art_scale": 1.5
     },
     "223": {
       "graphic_id": 163,
@@ -1472,7 +1786,8 @@
       "mirroring_mode": 6,
       "frame_count": 6,
       "rotation_is_variant": true,
-      "variant_count": 5
+      "variant_count": 5,
+      "art_scale": 1.5
     },
     "224": {
       "graphic_id": 165,
@@ -1481,49 +1796,136 @@
       "mirroring_mode": 6,
       "frame_count": 6,
       "rotation_is_variant": true,
-      "variant_count": 5
+      "variant_count": 5,
+      "art_scale": 1.5
     },
     "226": {
       "graphic_id": 656,
       "file_name": "slp_471",
       "angle_count": 1,
       "mirroring_mode": 0,
-      "frame_count": 1
+      "frame_count": 1,
+      "art_scale": 1.5
+    },
+    "227": {
+      "graphic_id": 307,
+      "file_name": "slp_444",
+      "angle_count": 8,
+      "mirroring_mode": 6,
+      "frame_count": 8,
+      "art_scale": 1.5
+    },
+    "228": {
+      "graphic_id": 314,
+      "file_name": "slp_443",
+      "angle_count": 8,
+      "mirroring_mode": 6,
+      "frame_count": 10,
+      "art_scale": 1.5
+    },
+    "230": {
+      "graphic_id": 285,
+      "file_name": "slp_418",
+      "angle_count": 8,
+      "mirroring_mode": 6,
+      "frame_count": 6,
+      "art_scale": 1.5
+    },
+    "231": {
+      "graphic_id": 285,
+      "file_name": "slp_418",
+      "angle_count": 8,
+      "mirroring_mode": 6,
+      "frame_count": 6,
+      "art_scale": 1.5
+    },
+    "233": {
+      "graphic_id": 290,
+      "file_name": "slp_423",
+      "angle_count": 8,
+      "mirroring_mode": 6,
+      "frame_count": 13,
+      "art_scale": 1.5
+    },
+    "234": {
+      "graphic_id": 601,
+      "file_name": "slp_493",
+      "angle_count": 1,
+      "mirroring_mode": 0,
+      "frame_count": 1,
+      "art_scale": 1.5
     },
     "235": {
       "graphic_id": 288,
       "file_name": "slp_420",
       "angle_count": 8,
       "mirroring_mode": 6,
-      "frame_count": 1
+      "frame_count": 1,
+      "art_scale": 1.5
     },
     "236": {
       "graphic_id": 424,
       "file_name": "slp_119",
       "angle_count": 1,
       "mirroring_mode": 0,
-      "frame_count": 1
+      "frame_count": 1,
+      "art_scale": 1.5
     },
     "237": {
       "graphic_id": 291,
       "file_name": "slp_422",
       "angle_count": 8,
       "mirroring_mode": 6,
-      "frame_count": 8
+      "frame_count": 8,
+      "art_scale": 1.5
+    },
+    "239": {
+      "graphic_id": 290,
+      "file_name": "slp_423",
+      "angle_count": 8,
+      "mirroring_mode": 6,
+      "frame_count": 13,
+      "art_scale": 1.5
+    },
+    "240": {
+      "graphic_id": 290,
+      "file_name": "slp_423",
+      "angle_count": 8,
+      "mirroring_mode": 6,
+      "frame_count": 13,
+      "art_scale": 1.5
+    },
+    "241": {
+      "graphic_id": 290,
+      "file_name": "slp_423",
+      "angle_count": 8,
+      "mirroring_mode": 6,
+      "frame_count": 13,
+      "art_scale": 1.5
     },
     "242": {
       "graphic_id": 698,
       "file_name": "slp_529",
       "angle_count": 1,
       "mirroring_mode": 0,
-      "frame_count": 1
+      "frame_count": 1,
+      "art_scale": 1.5
     },
     "244": {
       "graphic_id": 148,
       "file_name": "slp_239",
       "angle_count": 1,
       "mirroring_mode": 0,
-      "frame_count": 1
+      "frame_count": 1,
+      "art_scale": 1.5
+    },
+    "245": {
+      "graphic_id": 314,
+      "file_name": "slp_443",
+      "angle_count": 8,
+      "mirroring_mode": 6,
+      "frame_count": 10,
+      "art_scale": 1.5
     },
     "246": {
       "graphic_id": 827,
@@ -1532,7 +1934,8 @@
       "mirroring_mode": 0,
       "frame_count": 1,
       "rotation_is_variant": true,
-      "variant_count": 181
+      "variant_count": 181,
+      "art_scale": 1.5
     },
     "247": {
       "graphic_id": 827,
@@ -1541,14 +1944,16 @@
       "mirroring_mode": 0,
       "frame_count": 1,
       "rotation_is_variant": true,
-      "variant_count": 181
+      "variant_count": 181,
+      "art_scale": 1.5
     },
     "248": {
       "graphic_id": 506,
       "file_name": "slp_607",
       "angle_count": 8,
       "mirroring_mode": 0,
-      "frame_count": 1
+      "frame_count": 1,
+      "art_scale": 1.5
     },
     "249": {
       "graphic_id": 479,
@@ -1557,7 +1962,8 @@
       "mirroring_mode": 0,
       "frame_count": 1,
       "rotation_is_variant": true,
-      "variant_count": 36
+      "variant_count": 36,
+      "art_scale": 1.5
     },
     "250": {
       "graphic_id": 65,
@@ -1573,7 +1979,8 @@
           "frame_count": 1,
           "dx": 0,
           "dy": 0,
-          "parent": true
+          "parent": true,
+          "art_scale": 1.5
         },
         {
           "unit_id": 250,
@@ -1581,7 +1988,8 @@
           "angle_count": 16,
           "frame_count": 1,
           "dx": 0,
-          "dy": 0
+          "dy": 0,
+          "art_scale": 1.5
         },
         {
           "unit_id": 250,
@@ -1589,9 +1997,19 @@
           "angle_count": 16,
           "frame_count": 9,
           "dx": 0,
-          "dy": 0
+          "dy": 0,
+          "art_scale": 1.5
         }
-      ]
+      ],
+      "art_scale": 1.5
+    },
+    "251": {
+      "graphic_id": 301,
+      "file_name": "slp_441",
+      "angle_count": 5,
+      "mirroring_mode": 3,
+      "frame_count": 6,
+      "art_scale": 1.5
     },
     "252": {
       "graphic_id": 158,
@@ -1600,7 +2018,8 @@
       "mirroring_mode": 6,
       "frame_count": 6,
       "rotation_is_variant": true,
-      "variant_count": 5
+      "variant_count": 5,
+      "art_scale": 1.5
     },
     "253": {
       "graphic_id": 150,
@@ -1609,7 +2028,8 @@
       "mirroring_mode": 6,
       "frame_count": 6,
       "rotation_is_variant": true,
-      "variant_count": 5
+      "variant_count": 5,
+      "art_scale": 1.5
     },
     "254": {
       "graphic_id": 159,
@@ -1618,7 +2038,8 @@
       "mirroring_mode": 6,
       "frame_count": 6,
       "rotation_is_variant": true,
-      "variant_count": 5
+      "variant_count": 5,
+      "art_scale": 1.5
     },
     "255": {
       "graphic_id": 153,
@@ -1627,7 +2048,8 @@
       "mirroring_mode": 6,
       "frame_count": 6,
       "rotation_is_variant": true,
-      "variant_count": 5
+      "variant_count": 5,
+      "art_scale": 1.5
     },
     "256": {
       "graphic_id": 141,
@@ -1636,7 +2058,8 @@
       "mirroring_mode": 6,
       "frame_count": 6,
       "rotation_is_variant": true,
-      "variant_count": 5
+      "variant_count": 5,
+      "art_scale": 1.5
     },
     "257": {
       "graphic_id": 149,
@@ -1645,7 +2068,8 @@
       "mirroring_mode": 6,
       "frame_count": 6,
       "rotation_is_variant": true,
-      "variant_count": 5
+      "variant_count": 5,
+      "art_scale": 1.5
     },
     "258": {
       "graphic_id": 151,
@@ -1654,7 +2078,16 @@
       "mirroring_mode": 6,
       "frame_count": 6,
       "rotation_is_variant": true,
-      "variant_count": 5
+      "variant_count": 5,
+      "art_scale": 1.5
+    },
+    "259": {
+      "graphic_id": 298,
+      "file_name": "slp_430",
+      "angle_count": 8,
+      "mirroring_mode": 6,
+      "frame_count": 6,
+      "art_scale": 1.5
     },
     "260": {
       "graphic_id": 318,
@@ -1663,7 +2096,8 @@
       "mirroring_mode": 0,
       "frame_count": 15,
       "rotation_is_variant": true,
-      "variant_count": 7
+      "variant_count": 7,
+      "art_scale": 1.5
     },
     "261": {
       "graphic_id": 145,
@@ -1672,7 +2106,8 @@
       "mirroring_mode": 6,
       "frame_count": 6,
       "rotation_is_variant": true,
-      "variant_count": 5
+      "variant_count": 5,
+      "art_scale": 1.5
     },
     "262": {
       "graphic_id": 395,
@@ -1681,7 +2116,8 @@
       "mirroring_mode": 6,
       "frame_count": 4,
       "rotation_is_variant": true,
-      "variant_count": 5
+      "variant_count": 5,
+      "art_scale": 1.5
     },
     "263": {
       "graphic_id": 319,
@@ -1690,7 +2126,8 @@
       "mirroring_mode": 0,
       "frame_count": 15,
       "rotation_is_variant": true,
-      "variant_count": 7
+      "variant_count": 7,
+      "art_scale": 1.5
     },
     "264": {
       "graphic_id": 107,
@@ -1699,7 +2136,8 @@
       "mirroring_mode": 0,
       "frame_count": 1,
       "rotation_is_variant": true,
-      "variant_count": 25
+      "variant_count": 25,
+      "art_scale": 1.5
     },
     "265": {
       "graphic_id": 109,
@@ -1708,7 +2146,8 @@
       "mirroring_mode": 0,
       "frame_count": 1,
       "rotation_is_variant": true,
-      "variant_count": 25
+      "variant_count": 25,
+      "art_scale": 1.5
     },
     "266": {
       "graphic_id": 110,
@@ -1717,7 +2156,8 @@
       "mirroring_mode": 0,
       "frame_count": 1,
       "rotation_is_variant": true,
-      "variant_count": 25
+      "variant_count": 25,
+      "art_scale": 1.5
     },
     "267": {
       "graphic_id": 111,
@@ -1726,7 +2166,8 @@
       "mirroring_mode": 0,
       "frame_count": 1,
       "rotation_is_variant": true,
-      "variant_count": 25
+      "variant_count": 25,
+      "art_scale": 1.5
     },
     "268": {
       "graphic_id": 112,
@@ -1735,7 +2176,8 @@
       "mirroring_mode": 0,
       "frame_count": 1,
       "rotation_is_variant": true,
-      "variant_count": 25
+      "variant_count": 25,
+      "art_scale": 1.5
     },
     "269": {
       "graphic_id": 113,
@@ -1744,7 +2186,8 @@
       "mirroring_mode": 0,
       "frame_count": 1,
       "rotation_is_variant": true,
-      "variant_count": 25
+      "variant_count": 25,
+      "art_scale": 1.5
     },
     "270": {
       "graphic_id": 114,
@@ -1753,7 +2196,8 @@
       "mirroring_mode": 0,
       "frame_count": 1,
       "rotation_is_variant": true,
-      "variant_count": 25
+      "variant_count": 25,
+      "art_scale": 1.5
     },
     "271": {
       "graphic_id": 115,
@@ -1762,7 +2206,8 @@
       "mirroring_mode": 0,
       "frame_count": 1,
       "rotation_is_variant": true,
-      "variant_count": 25
+      "variant_count": 25,
+      "art_scale": 1.5
     },
     "272": {
       "graphic_id": 116,
@@ -1771,7 +2216,8 @@
       "mirroring_mode": 0,
       "frame_count": 1,
       "rotation_is_variant": true,
-      "variant_count": 25
+      "variant_count": 25,
+      "art_scale": 1.5
     },
     "273": {
       "graphic_id": 108,
@@ -1780,14 +2226,16 @@
       "mirroring_mode": 0,
       "frame_count": 1,
       "rotation_is_variant": true,
-      "variant_count": 1
+      "variant_count": 1,
+      "art_scale": 1.5
     },
     "274": {
       "graphic_id": 506,
       "file_name": "slp_607",
       "angle_count": 8,
       "mirroring_mode": 0,
-      "frame_count": 1
+      "frame_count": 1,
+      "art_scale": 1.5
     },
     "275": {
       "graphic_id": 830,
@@ -1796,14 +2244,16 @@
       "mirroring_mode": 6,
       "frame_count": 9,
       "rotation_is_variant": true,
-      "variant_count": 5
+      "variant_count": 5,
+      "art_scale": 1.5
     },
     "276": {
       "graphic_id": 458,
       "file_name": "slp_121",
       "angle_count": 1,
       "mirroring_mode": 0,
-      "frame_count": 1
+      "frame_count": 1,
+      "art_scale": 1.5
     },
     "277": {
       "graphic_id": 65,
@@ -1819,7 +2269,8 @@
           "frame_count": 1,
           "dx": 0,
           "dy": 0,
-          "parent": true
+          "parent": true,
+          "art_scale": 1.5
         },
         {
           "unit_id": 277,
@@ -1827,7 +2278,8 @@
           "angle_count": 16,
           "frame_count": 1,
           "dx": 0,
-          "dy": 0
+          "dy": 0,
+          "art_scale": 1.5
         },
         {
           "unit_id": 277,
@@ -1835,93 +2287,107 @@
           "angle_count": 16,
           "frame_count": 9,
           "dx": 0,
-          "dy": 0
+          "dy": 0,
+          "art_scale": 1.5
         }
-      ]
+      ],
+      "art_scale": 1.5
     },
     "278": {
       "graphic_id": 424,
       "file_name": "slp_119",
       "angle_count": 1,
       "mirroring_mode": 0,
-      "frame_count": 1
+      "frame_count": 1,
+      "art_scale": 1.5
     },
     "279": {
       "graphic_id": 284,
       "file_name": "slp_417",
       "angle_count": 8,
       "mirroring_mode": 6,
-      "frame_count": 1
+      "frame_count": 1,
+      "art_scale": 1.5
     },
     "280": {
       "graphic_id": 288,
       "file_name": "slp_420",
       "angle_count": 8,
       "mirroring_mode": 6,
-      "frame_count": 1
+      "frame_count": 1,
+      "art_scale": 1.5
     },
     "281": {
       "graphic_id": 291,
       "file_name": "slp_422",
       "angle_count": 8,
       "mirroring_mode": 6,
-      "frame_count": 8
+      "frame_count": 8,
+      "art_scale": 1.5
     },
     "282": {
       "graphic_id": 309,
       "file_name": "slp_436",
       "angle_count": 8,
       "mirroring_mode": 6,
-      "frame_count": 8
+      "frame_count": 8,
+      "art_scale": 1.5
     },
     "283": {
       "graphic_id": 290,
       "file_name": "slp_423",
       "angle_count": 8,
       "mirroring_mode": 6,
-      "frame_count": 13
+      "frame_count": 13,
+      "art_scale": 1.5
     },
     "291": {
       "graphic_id": 313,
       "file_name": "slp_438",
       "angle_count": 8,
       "mirroring_mode": 6,
-      "frame_count": 7
+      "frame_count": 7,
+      "art_scale": 1.5
     },
     "292": {
       "graphic_id": 42,
       "file_name": "slp_473",
       "angle_count": 8,
       "mirroring_mode": 6,
-      "frame_count": 1
+      "frame_count": 1,
+      "art_scale": 1.5
     },
     "293": {
       "graphic_id": 285,
       "file_name": "slp_418",
       "angle_count": 8,
       "mirroring_mode": 6,
-      "frame_count": 6
+      "frame_count": 6,
+      "art_scale": 1.5
     },
     "294": {
       "graphic_id": 785,
       "file_name": "slp_698",
       "angle_count": 1,
       "mirroring_mode": 0,
-      "frame_count": 1
+      "frame_count": 1,
+      "art_scale": 1.5
     },
     "295": {
       "graphic_id": 786,
       "file_name": "slp_699",
       "angle_count": 1,
       "mirroring_mode": 0,
-      "frame_count": 1
+      "frame_count": 1,
+      "art_scale": 1.5
     },
     "296": {
       "graphic_id": 833,
       "file_name": "slp_702",
       "angle_count": 1,
       "mirroring_mode": 0,
-      "frame_count": 1
+      "frame_count": 1,
+      "art_scale": 1.5
     },
     "297": {
       "graphic_id": 65,
@@ -1937,7 +2403,8 @@
           "frame_count": 1,
           "dx": 0,
           "dy": 0,
-          "parent": true
+          "parent": true,
+          "art_scale": 1.5
         },
         {
           "unit_id": 297,
@@ -1945,7 +2412,8 @@
           "angle_count": 16,
           "frame_count": 1,
           "dx": 0,
-          "dy": 0
+          "dy": 0,
+          "art_scale": 1.5
         },
         {
           "unit_id": 297,
@@ -1953,23 +2421,27 @@
           "angle_count": 16,
           "frame_count": 9,
           "dx": 0,
-          "dy": 0
+          "dy": 0,
+          "art_scale": 1.5
         }
-      ]
+      ],
+      "art_scale": 1.5
     },
     "298": {
       "graphic_id": 285,
       "file_name": "slp_418",
       "angle_count": 8,
       "mirroring_mode": 6,
-      "frame_count": 6
+      "frame_count": 6,
+      "art_scale": 1.5
     },
     "299": {
       "graphic_id": 315,
       "file_name": "slp_445",
       "angle_count": 8,
       "mirroring_mode": 6,
-      "frame_count": 9
+      "frame_count": 9,
+      "art_scale": 1.5
     },
     "300": {
       "graphic_id": 389,
@@ -1978,7 +2450,18 @@
       "mirroring_mode": 6,
       "frame_count": 1,
       "rotation_is_variant": true,
-      "variant_count": 5
+      "variant_count": 5,
+      "art_scale": 1.5
+    },
+    "301": {
+      "graphic_id": 279,
+      "file_name": "slp_448",
+      "angle_count": 6,
+      "mirroring_mode": 0,
+      "frame_count": 1,
+      "rotation_is_variant": true,
+      "variant_count": 6,
+      "art_scale": 1.5
     },
     "303": {
       "graphic_id": 134,
@@ -1987,161 +2470,184 @@
       "mirroring_mode": 6,
       "frame_count": 6,
       "rotation_is_variant": true,
-      "variant_count": 5
+      "variant_count": 5,
+      "art_scale": 1.5
     },
     "304": {
       "graphic_id": 565,
       "file_name": "slp_532",
       "angle_count": 1,
       "mirroring_mode": 0,
-      "frame_count": 1
+      "frame_count": 1,
+      "art_scale": 1.5
     },
     "305": {
       "graphic_id": 566,
       "file_name": "slp_533",
       "angle_count": 1,
       "mirroring_mode": 0,
-      "frame_count": 1
+      "frame_count": 1,
+      "art_scale": 1.5
     },
     "306": {
       "graphic_id": 567,
       "file_name": "slp_534",
       "angle_count": 1,
       "mirroring_mode": 0,
-      "frame_count": 1
+      "frame_count": 1,
+      "art_scale": 1.5
     },
     "307": {
       "graphic_id": 568,
       "file_name": "slp_535",
       "angle_count": 1,
       "mirroring_mode": 0,
-      "frame_count": 1
+      "frame_count": 1,
+      "art_scale": 1.5
     },
     "308": {
       "graphic_id": 570,
       "file_name": "slp_537",
       "angle_count": 1,
       "mirroring_mode": 0,
-      "frame_count": 1
+      "frame_count": 1,
+      "art_scale": 1.5
     },
     "309": {
       "graphic_id": 571,
       "file_name": "slp_538",
       "angle_count": 1,
       "mirroring_mode": 0,
-      "frame_count": 1
+      "frame_count": 1,
+      "art_scale": 1.5
     },
     "310": {
       "graphic_id": 572,
       "file_name": "slp_539",
       "angle_count": 1,
       "mirroring_mode": 0,
-      "frame_count": 1
+      "frame_count": 1,
+      "art_scale": 1.5
     },
     "311": {
       "graphic_id": 573,
       "file_name": "slp_540",
       "angle_count": 1,
       "mirroring_mode": 0,
-      "frame_count": 1
+      "frame_count": 1,
+      "art_scale": 1.5
     },
     "312": {
       "graphic_id": 574,
       "file_name": "slp_541",
       "angle_count": 1,
       "mirroring_mode": 0,
-      "frame_count": 1
+      "frame_count": 1,
+      "art_scale": 1.5
     },
     "313": {
       "graphic_id": 575,
       "file_name": "slp_542",
       "angle_count": 1,
       "mirroring_mode": 0,
-      "frame_count": 1
+      "frame_count": 1,
+      "art_scale": 1.5
     },
     "314": {
       "graphic_id": 579,
       "file_name": "slp_546",
       "angle_count": 1,
       "mirroring_mode": 0,
-      "frame_count": 1
+      "frame_count": 1,
+      "art_scale": 1.5
     },
     "315": {
       "graphic_id": 580,
       "file_name": "slp_547",
       "angle_count": 1,
       "mirroring_mode": 0,
-      "frame_count": 1
+      "frame_count": 1,
+      "art_scale": 1.5
     },
     "316": {
       "graphic_id": 581,
       "file_name": "slp_548",
       "angle_count": 1,
       "mirroring_mode": 0,
-      "frame_count": 1
+      "frame_count": 1,
+      "art_scale": 1.5
     },
     "317": {
       "graphic_id": 582,
       "file_name": "slp_549",
       "angle_count": 1,
       "mirroring_mode": 0,
-      "frame_count": 1
+      "frame_count": 1,
+      "art_scale": 1.5
     },
     "318": {
       "graphic_id": 584,
       "file_name": "slp_551",
       "angle_count": 1,
       "mirroring_mode": 0,
-      "frame_count": 1
+      "frame_count": 1,
+      "art_scale": 1.5
     },
     "319": {
       "graphic_id": 585,
       "file_name": "slp_552",
       "angle_count": 1,
       "mirroring_mode": 0,
-      "frame_count": 1
+      "frame_count": 1,
+      "art_scale": 1.5
     },
     "320": {
       "graphic_id": 586,
       "file_name": "slp_553",
       "angle_count": 1,
       "mirroring_mode": 0,
-      "frame_count": 1
+      "frame_count": 1,
+      "art_scale": 1.5
     },
     "321": {
       "graphic_id": 587,
       "file_name": "slp_554",
       "angle_count": 1,
       "mirroring_mode": 0,
-      "frame_count": 1
+      "frame_count": 1,
+      "art_scale": 1.5
     },
     "322": {
       "graphic_id": 588,
       "file_name": "slp_555",
       "angle_count": 1,
       "mirroring_mode": 0,
-      "frame_count": 1
+      "frame_count": 1,
+      "art_scale": 1.5
     },
     "323": {
       "graphic_id": 589,
       "file_name": "slp_556",
       "angle_count": 1,
       "mirroring_mode": 0,
-      "frame_count": 1
+      "frame_count": 1,
+      "art_scale": 1.5
     },
     "324": {
       "graphic_id": 590,
       "file_name": "slp_557",
       "angle_count": 1,
       "mirroring_mode": 0,
-      "frame_count": 1
+      "frame_count": 1,
+      "art_scale": 1.5
     },
     "329": {
       "graphic_id": 97,
       "file_name": "slp_461",
       "angle_count": 1,
       "mirroring_mode": 0,
-      "frame_count": 10
+      "frame_count": 10,
+      "art_scale": 1.5
     },
     "330": {
       "graphic_id": 322,
@@ -2150,35 +2656,40 @@
       "mirroring_mode": 0,
       "frame_count": 6,
       "rotation_is_variant": true,
-      "variant_count": 2
+      "variant_count": 2,
+      "art_scale": 1.5
     },
     "331": {
       "graphic_id": 495,
       "file_name": "slp_155",
       "angle_count": 1,
       "mirroring_mode": 0,
-      "frame_count": 1
+      "frame_count": 1,
+      "art_scale": 1.5
     },
     "332": {
       "graphic_id": 576,
       "file_name": "slp_543",
       "angle_count": 1,
       "mirroring_mode": 0,
-      "frame_count": 1
+      "frame_count": 1,
+      "art_scale": 1.5
     },
     "333": {
       "graphic_id": 577,
       "file_name": "slp_544",
       "angle_count": 1,
       "mirroring_mode": 0,
-      "frame_count": 1
+      "frame_count": 1,
+      "art_scale": 1.5
     },
     "334": {
       "graphic_id": 578,
       "file_name": "slp_545",
       "angle_count": 1,
       "mirroring_mode": 0,
-      "frame_count": 1
+      "frame_count": 1,
+      "art_scale": 1.5
     },
     "335": {
       "graphic_id": 147,
@@ -2187,7 +2698,8 @@
       "mirroring_mode": 6,
       "frame_count": 4,
       "rotation_is_variant": true,
-      "variant_count": 5
+      "variant_count": 5,
+      "art_scale": 1.5
     },
     "336": {
       "graphic_id": 146,
@@ -2196,35 +2708,40 @@
       "mirroring_mode": 6,
       "frame_count": 6,
       "rotation_is_variant": true,
-      "variant_count": 5
+      "variant_count": 5,
+      "art_scale": 1.5
     },
     "337": {
       "graphic_id": 834,
       "file_name": "slp_707",
       "angle_count": 36,
       "mirroring_mode": 0,
-      "frame_count": 1
+      "frame_count": 1,
+      "art_scale": 1.5
     },
     "338": {
       "graphic_id": 853,
       "file_name": "slp_777",
       "angle_count": 8,
       "mirroring_mode": 6,
-      "frame_count": 12
+      "frame_count": 12,
+      "art_scale": 1.5
     },
     "339": {
       "graphic_id": 911,
       "file_name": "slp_781",
       "angle_count": 8,
       "mirroring_mode": 6,
-      "frame_count": 13
+      "frame_count": 13,
+      "art_scale": 1.5
     },
     "340": {
       "graphic_id": 557,
       "file_name": "slp_616",
       "angle_count": 1,
       "mirroring_mode": 0,
-      "frame_count": 1
+      "frame_count": 1,
+      "art_scale": 1.5
     },
     "341": {
       "graphic_id": 164,
@@ -2233,7 +2750,8 @@
       "mirroring_mode": 6,
       "frame_count": 6,
       "rotation_is_variant": true,
-      "variant_count": 5
+      "variant_count": 5,
+      "art_scale": 1.5
     },
     "342": {
       "graphic_id": 142,
@@ -2242,147 +2760,168 @@
       "mirroring_mode": 6,
       "frame_count": 3,
       "rotation_is_variant": true,
-      "variant_count": 5
+      "variant_count": 5,
+      "art_scale": 1.5
     },
     "343": {
       "graphic_id": 538,
       "file_name": "slp_344",
       "angle_count": 1,
       "mirroring_mode": 0,
-      "frame_count": 1
+      "frame_count": 1,
+      "art_scale": 1.5
     },
     "344": {
       "graphic_id": 541,
       "file_name": "slp_363",
       "angle_count": 1,
       "mirroring_mode": 0,
-      "frame_count": 1
+      "frame_count": 1,
+      "art_scale": 1.5
     },
     "345": {
       "graphic_id": 910,
       "file_name": "slp_776",
       "angle_count": 8,
       "mirroring_mode": 6,
-      "frame_count": 10
+      "frame_count": 10,
+      "art_scale": 1.5
     },
     "346": {
       "graphic_id": 97,
       "file_name": "slp_461",
       "angle_count": 1,
       "mirroring_mode": 0,
-      "frame_count": 10
+      "frame_count": 10,
+      "art_scale": 1.5
     },
     "347": {
       "graphic_id": 854,
       "file_name": "slp_783",
       "angle_count": 8,
       "mirroring_mode": 6,
-      "frame_count": 10
+      "frame_count": 10,
+      "art_scale": 1.5
     },
     "348": {
       "graphic_id": 545,
       "file_name": "slp_483",
       "angle_count": 1,
       "mirroring_mode": 0,
-      "frame_count": 1
+      "frame_count": 1,
+      "art_scale": 1.5
     },
     "349": {
       "graphic_id": 546,
       "file_name": "slp_484",
       "angle_count": 1,
       "mirroring_mode": 0,
-      "frame_count": 1
+      "frame_count": 1,
+      "art_scale": 1.5
     },
     "350": {
       "graphic_id": 547,
       "file_name": "slp_485",
       "angle_count": 1,
       "mirroring_mode": 0,
-      "frame_count": 1
+      "frame_count": 1,
+      "art_scale": 1.5
     },
     "351": {
       "graphic_id": 548,
       "file_name": "slp_486",
       "angle_count": 1,
       "mirroring_mode": 0,
-      "frame_count": 1
+      "frame_count": 1,
+      "art_scale": 1.5
     },
     "352": {
       "graphic_id": 549,
       "file_name": "slp_487",
       "angle_count": 1,
       "mirroring_mode": 0,
-      "frame_count": 1
+      "frame_count": 1,
+      "art_scale": 1.5
     },
     "353": {
       "graphic_id": 550,
       "file_name": "slp_488",
       "angle_count": 1,
       "mirroring_mode": 0,
-      "frame_count": 1
+      "frame_count": 1,
+      "art_scale": 1.5
     },
     "354": {
       "graphic_id": 551,
       "file_name": "slp_610",
       "angle_count": 1,
       "mirroring_mode": 0,
-      "frame_count": 1
+      "frame_count": 1,
+      "art_scale": 1.5
     },
     "355": {
       "graphic_id": 552,
       "file_name": "slp_611",
       "angle_count": 1,
       "mirroring_mode": 0,
-      "frame_count": 1
+      "frame_count": 1,
+      "art_scale": 1.5
     },
     "356": {
       "graphic_id": 553,
       "file_name": "slp_612",
       "angle_count": 1,
       "mirroring_mode": 0,
-      "frame_count": 1
+      "frame_count": 1,
+      "art_scale": 1.5
     },
     "357": {
       "graphic_id": 554,
       "file_name": "slp_613",
       "angle_count": 1,
       "mirroring_mode": 0,
-      "frame_count": 1
+      "frame_count": 1,
+      "art_scale": 1.5
     },
     "358": {
       "graphic_id": 555,
       "file_name": "slp_614",
       "angle_count": 1,
       "mirroring_mode": 0,
-      "frame_count": 1
+      "frame_count": 1,
+      "art_scale": 1.5
     },
     "359": {
       "graphic_id": 556,
       "file_name": "slp_615",
       "angle_count": 1,
       "mirroring_mode": 0,
-      "frame_count": 1
+      "frame_count": 1,
+      "art_scale": 1.5
     },
     "360": {
       "graphic_id": 907,
       "file_name": "slp_792",
       "angle_count": 8,
       "mirroring_mode": 6,
-      "frame_count": 9
+      "frame_count": 9,
+      "art_scale": 1.5
     },
     "361": {
       "graphic_id": 901,
       "file_name": "slp_788",
       "angle_count": 1,
       "mirroring_mode": 0,
-      "frame_count": 1
+      "frame_count": 1,
+      "art_scale": 1.5
     },
     "362": {
       "graphic_id": 389,
       "file_name": "slp_433",
       "angle_count": 8,
       "mirroring_mode": 6,
-      "frame_count": 1
+      "frame_count": 1,
+      "art_scale": 1.5
     },
     "363": {
       "graphic_id": 850,
@@ -2391,35 +2930,40 @@
       "mirroring_mode": 6,
       "frame_count": 5,
       "rotation_is_variant": true,
-      "variant_count": 5
+      "variant_count": 5,
+      "art_scale": 1.5
     },
     "365": {
       "graphic_id": 628,
       "file_name": "slp_493",
       "angle_count": 1,
       "mirroring_mode": 0,
-      "frame_count": 1
+      "frame_count": 1,
+      "art_scale": 1.5
     },
     "366": {
       "graphic_id": 630,
       "file_name": "slp_494",
       "angle_count": 1,
       "mirroring_mode": 0,
-      "frame_count": 1
+      "frame_count": 1,
+      "art_scale": 1.5
     },
     "367": {
       "graphic_id": 631,
       "file_name": "slp_495",
       "angle_count": 1,
       "mirroring_mode": 0,
-      "frame_count": 1
+      "frame_count": 1,
+      "art_scale": 1.5
     },
     "368": {
       "graphic_id": 47,
       "file_name": "slp_360",
       "angle_count": 1,
       "mirroring_mode": 0,
-      "frame_count": 1
+      "frame_count": 1,
+      "art_scale": 1.5
     },
     "369": {
       "graphic_id": 460,
@@ -2428,7 +2972,8 @@
       "mirroring_mode": 6,
       "frame_count": 4,
       "rotation_is_variant": true,
-      "variant_count": 5
+      "variant_count": 5,
+      "art_scale": 1.5
     },
     "370": {
       "graphic_id": 321,
@@ -2437,14 +2982,16 @@
       "mirroring_mode": 1,
       "frame_count": 34,
       "rotation_is_variant": true,
-      "variant_count": 1
+      "variant_count": 1,
+      "art_scale": 1.5
     },
     "372": {
       "graphic_id": 845,
       "file_name": "slp_715",
       "angle_count": 16,
       "mirroring_mode": 12,
-      "frame_count": 1
+      "frame_count": 1,
+      "art_scale": 1.5
     },
     "373": {
       "graphic_id": 844,
@@ -2453,7 +3000,8 @@
       "mirroring_mode": 27,
       "frame_count": 1,
       "rotation_is_variant": true,
-      "variant_count": 19
+      "variant_count": 19,
+      "art_scale": 1.5
     },
     "374": {
       "graphic_id": 849,
@@ -2462,21 +3010,24 @@
       "mirroring_mode": 6,
       "frame_count": 5,
       "rotation_is_variant": true,
-      "variant_count": 5
+      "variant_count": 5,
+      "art_scale": 1.5
     },
     "375": {
       "graphic_id": 910,
       "file_name": "slp_776",
       "angle_count": 8,
       "mirroring_mode": 6,
-      "frame_count": 10
+      "frame_count": 10,
+      "art_scale": 1.5
     },
     "376": {
       "graphic_id": 290,
       "file_name": "slp_423",
       "angle_count": 8,
       "mirroring_mode": 6,
-      "frame_count": 13
+      "frame_count": 13,
+      "art_scale": 1.5
     },
     "377": {
       "graphic_id": 65,
@@ -2492,7 +3043,8 @@
           "frame_count": 1,
           "dx": 0,
           "dy": 0,
-          "parent": true
+          "parent": true,
+          "art_scale": 1.5
         },
         {
           "unit_id": 377,
@@ -2500,7 +3052,8 @@
           "angle_count": 16,
           "frame_count": 1,
           "dx": 0,
-          "dy": 0
+          "dy": 0,
+          "art_scale": 1.5
         },
         {
           "unit_id": 377,
@@ -2508,44 +3061,67 @@
           "angle_count": 16,
           "frame_count": 9,
           "dx": 0,
-          "dy": 0
+          "dy": 0,
+          "art_scale": 1.5
         }
-      ]
+      ],
+      "art_scale": 1.5
     },
     "378": {
       "graphic_id": 306,
       "file_name": "slp_416",
       "angle_count": 8,
       "mirroring_mode": 6,
-      "frame_count": 8
+      "frame_count": 8,
+      "art_scale": 1.5
     },
     "379": {
       "graphic_id": 290,
       "file_name": "slp_423",
       "angle_count": 8,
       "mirroring_mode": 6,
-      "frame_count": 13
+      "frame_count": 13,
+      "art_scale": 1.5
     },
     "380": {
       "graphic_id": 424,
       "file_name": "slp_119",
       "angle_count": 1,
       "mirroring_mode": 0,
-      "frame_count": 1
+      "frame_count": 1,
+      "art_scale": 1.5
+    },
+    "381": {
+      "graphic_id": 290,
+      "file_name": "slp_423",
+      "angle_count": 8,
+      "mirroring_mode": 6,
+      "frame_count": 13,
+      "art_scale": 1.5
+    },
+    "382": {
+      "graphic_id": 314,
+      "file_name": "slp_443",
+      "angle_count": 8,
+      "mirroring_mode": 6,
+      "frame_count": 10,
+      "art_scale": 1.5
     },
     "383": {
       "graphic_id": 424,
       "file_name": "slp_119",
       "angle_count": 1,
       "mirroring_mode": 0,
-      "frame_count": 1
+      "frame_count": 1,
+      "art_scale": 1.5
     },
     "384": {
       "graphic_id": 397,
       "file_name": "slp_479",
       "angle_count": 8,
       "mirroring_mode": 6,
-      "frame_count": 12
+      "frame_count": 12,
+      "art_scale": 1.5
     },
     "385": {
       "graphic_id": 918,
@@ -2554,21 +3130,24 @@
       "mirroring_mode": 0,
       "frame_count": 1,
       "rotation_is_variant": true,
-      "variant_count": 7
+      "variant_count": 7,
+      "art_scale": 1.5
     },
     "386": {
       "graphic_id": 922,
       "file_name": "slp_782",
       "angle_count": 32,
       "mirroring_mode": 0,
-      "frame_count": 1
+      "frame_count": 1,
+      "art_scale": 1.5
     },
     "387": {
       "graphic_id": 923,
       "file_name": "slp_786",
       "angle_count": 1,
       "mirroring_mode": 0,
-      "frame_count": 20
+      "frame_count": 20,
+      "art_scale": 1.5
     },
     "389": {
       "graphic_id": 927,
@@ -2577,7 +3156,8 @@
       "mirroring_mode": 6,
       "frame_count": 5,
       "rotation_is_variant": true,
-      "variant_count": 5
+      "variant_count": 5,
+      "art_scale": 1.5
     },
     "390": {
       "graphic_id": 926,
@@ -2586,28 +3166,32 @@
       "mirroring_mode": 6,
       "frame_count": 5,
       "rotation_is_variant": true,
-      "variant_count": 5
+      "variant_count": 5,
+      "art_scale": 1.5
     },
     "391": {
       "graphic_id": 928,
       "file_name": "slp_801",
       "angle_count": 1,
       "mirroring_mode": 0,
-      "frame_count": 1
+      "frame_count": 1,
+      "art_scale": 1.5
     },
     "392": {
       "graphic_id": 929,
       "file_name": "slp_802",
       "angle_count": 1,
       "mirroring_mode": 0,
-      "frame_count": 1
+      "frame_count": 1,
+      "art_scale": 1.5
     },
     "394": {
       "graphic_id": 314,
       "file_name": "slp_443",
       "angle_count": 8,
       "mirroring_mode": 6,
-      "frame_count": 10
+      "frame_count": 10,
+      "art_scale": 1.5
     },
     "396": {
       "graphic_id": 931,
@@ -2616,21 +3200,24 @@
       "mirroring_mode": 6,
       "frame_count": 10,
       "rotation_is_variant": true,
-      "variant_count": 5
+      "variant_count": 5,
+      "art_scale": 1.5
     },
     "397": {
       "graphic_id": 940,
       "file_name": "slp_810",
       "angle_count": 16,
       "mirroring_mode": 12,
-      "frame_count": 1
+      "frame_count": 1,
+      "art_scale": 1.5
     },
     "398": {
       "graphic_id": 936,
       "file_name": "slp_807",
       "angle_count": 8,
       "mirroring_mode": 6,
-      "frame_count": 10
+      "frame_count": 10,
+      "art_scale": 1.5
     },
     "399": {
       "graphic_id": 934,
@@ -2639,7 +3226,8 @@
       "mirroring_mode": 6,
       "frame_count": 6,
       "rotation_is_variant": true,
-      "variant_count": 5
+      "variant_count": 5,
+      "art_scale": 1.5
     }
   }
 }

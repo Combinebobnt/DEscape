@@ -50,9 +50,9 @@ failed or --only was refused, 2 could not run.
 
 The install is --install, else the one DEscape itself is configured with
 (AOE2DE_INSTALL_PATH, then config.yaml). The 1999 game reads --aoc-install
-(AOC_INSTALL_PATH, config.yaml's aoc_install) and HD Edition --hd-install
-(HD_INSTALL_PATH, config.yaml's hd_install; unused until hd is registered),
-never the AoE2:DE install. Table
+(AOC_INSTALL_PATH, config.yaml's aoc_install), HD Edition --hd-install
+(HD_INSTALL_PATH, config.yaml's hd_install) and Age of Empires --aoe1-install
+(AOE1_INSTALL_PATH, config.yaml's aoe1_install), never the AoE2:DE install. Table
 bytes are compared, hashed and written with CRLF folded to LF, so a Windows
 run agrees with an LF checkout.
 """
@@ -79,6 +79,7 @@ sys.path.insert(0, str(ROOT))
 
 from descape import asset_source, dat_derive, games
 from descape.content_roots import AOE2DE_STEAM_APP_ID
+from tools import _game_root
 
 TOOLS_DIR = ROOT / "tools"
 TABLES_DIR = ROOT / "descape"
@@ -106,25 +107,49 @@ HD_COUNTED_FOLDERS = tuple(
     Path("resources/_common") / sub
     for sub in ("drs/graphics", "drs/gamedata_x1", "drs/gamedata_x2", "terrain/textures")
 )
+# Age of Empires with Rise of Rome (TASK-515): --aoe1-install, else this variable, else config.yaml's AOE1_INSTALL_KEY.
+AOE1_INSTALL_ENV = "AOE1_INSTALL_PATH"
+AOE1_INSTALL_KEY = "aoe1_install"
+# Its DRS archives a generator reads (the palette, art and terrain), matched case-insensitively; the stamp records sizes.
+AOE1_INSTALL_FILES = tuple(
+    Path(name)
+    for name in ("data/graphics.drs", "data2/graphics.drs", "data/Terrain.drs", "data/Interfac.drs", "data2/Interfac.drs")
+)
 DAT57_PATH = TOOLS_DIR / "_dat57.py"
+# The 1997 .dat reader, built on _dat57's records.
+DAT37_PATH = TOOLS_DIR / "_dat37.py"
 
 
 def dat_subpath(game: games.Game, install: Path | None = None) -> Path:
     """`game`'s .dat, relative to its install: the first of Game.dat_subpaths
-    under its own root that `install` has, else the first."""
+    under its own root that `install` has (spelled as the install spells it), else the first."""
     base = Path(game.root_subpath) if game.root_subpath is not None else Path()
     candidates = [base / subpath for subpath in game.dat_subpaths]
     if install is not None:
         for candidate in candidates:
-            if (install / candidate).is_file():
-                return candidate
+            if (found := _install_file(install, candidate)) is not None:
+                return found.relative_to(install)
     return candidates[0]
+
+
+def _install_file(install: Path, subpath: Path) -> Path | None:
+    """`install / subpath` matched case-insensitively, as the app and the generators match it; None when absent."""
+    found = _game_root.find_path(install, subpath)
+    return found if found is not None and found.is_file() else None
 
 
 def dat57_digest() -> str | None:
     """sha256 of tools/_dat57.py, the 1999 .dat reader: what the stamp records in place of genieutils-py's version."""
     try:
         return hashlib.sha256(normalise(DAT57_PATH.read_bytes())).hexdigest()
+    except OSError:
+        return None
+
+
+def dat37_digest() -> str | None:
+    """sha256 of tools/_dat37.py then tools/_dat57.py, whose records it reads with: the 1997 reader's stamp field."""
+    try:
+        return hashlib.sha256(normalise(DAT37_PATH.read_bytes()) + normalise(DAT57_PATH.read_bytes())).hexdigest()
     except OSError:
         return None
 
@@ -155,16 +180,19 @@ def hd_install_path(config_path: Path | None = None) -> Path | None:
     return _configured_install(HD_INSTALL_ENV, HD_INSTALL_KEY, config_path)
 
 
+def aoe1_install_path(config_path: Path | None = None) -> Path | None:
+    """The configured Age of Empires install: AOE1_INSTALL_PATH, else config.yaml's aoe1_install. None when unset or not a folder."""
+    return _configured_install(AOE1_INSTALL_ENV, AOE1_INSTALL_KEY, config_path)
+
+
 def install_for(
     game: games.Game, de_install: Path | None, aoc_install: Path | None, hd_install: Path | None = None,
+    aoe1_install: Path | None = None,
 ) -> Path | None:
-    """The install `game`'s generators read: the 1999 one for its game, HD Edition's for its game,
+    """The install `game`'s generators read: the 1999 one, HD Edition's or Age of Empires' for its own game,
     the AoE2:DE one for every other. A game with its own install never falls to the AoE2:DE one."""
-    if game.install == games.AOC_INSTALL:
-        return aoc_install
-    if game.install == games.HD_INSTALL:
-        return hd_install
-    return de_install
+    own = {games.AOC_INSTALL: aoc_install, games.HD_INSTALL: hd_install, games.AOE1_INSTALL: aoe1_install}
+    return own.get(game.install, de_install)
 
 
 def tables_subdir(game: games.Game) -> Path:
@@ -261,6 +289,8 @@ class Context:
     # A _dat57 game's: its reader's stamp field (genieutils_version() then gives _dat57.py's sha256),
     # its other files' sizes and its folders' file counts.
     reader_key: str = "genieutils"
+    # The reader file whose absence makes that digest None (unused for genieutils).
+    reader_path: Path = DAT57_PATH
     install_files: tuple[Path, ...] = ()
     counted_folders: tuple[Path, ...] = ()
     install_hint: str = "no AoE2:DE install visible: pass --install or set AOE2DE_INSTALL_PATH"
@@ -268,10 +298,16 @@ class Context:
     steam_app_id: int | None = AOE2DE_STEAM_APP_ID
 
 
-# Per install kind read by _dat57: (its other files, its counted folders, its Steam app, the flag and variable naming it).
+# Per install kind read by _dat57 or _dat37: (its other files, its counted folders, its Steam app, the flag and
+# variable naming it, the reader's stamp field, digest and file).
 _DAT57_INSTALLS = {
-    games.AOC_INSTALL: (AOC_INSTALL_FILES, (), None, "--aoc-install", AOC_INSTALL_ENV),
-    games.HD_INSTALL: (HD_INSTALL_FILES, HD_COUNTED_FOLDERS, HD_STEAM_APP_ID, "--hd-install", HD_INSTALL_ENV),
+    games.AOC_INSTALL: (AOC_INSTALL_FILES, (), None, "--aoc-install", AOC_INSTALL_ENV, "dat57", dat57_digest, DAT57_PATH),
+    games.HD_INSTALL: (
+        HD_INSTALL_FILES, HD_COUNTED_FOLDERS, HD_STEAM_APP_ID, "--hd-install", HD_INSTALL_ENV, "dat57", dat57_digest, DAT57_PATH,
+    ),
+    games.AOE1_INSTALL: (
+        AOE1_INSTALL_FILES, (), None, "--aoe1-install", AOE1_INSTALL_ENV, "dat37", dat37_digest, DAT37_PATH,
+    ),
 }
 
 
@@ -292,11 +328,12 @@ def dataset_context(ctx: Context, dataset: str | games.Game, install: Path | Non
     )
     if game.install not in _DAT57_INSTALLS:
         return ctx
-    files, folders, app_id, flag, env = _DAT57_INSTALLS[game.install]
+    files, folders, app_id, flag, env, reader_key, digest, reader_path = _DAT57_INSTALLS[game.install]
     return replace(
         ctx,
-        genieutils_version=dat57_digest if ctx.genieutils_version is genieutils_version else ctx.genieutils_version,
-        reader_key="dat57",
+        genieutils_version=digest if ctx.genieutils_version is genieutils_version else ctx.genieutils_version,
+        reader_key=reader_key,
+        reader_path=reader_path,
         install_files=files,
         counted_folders=folders,
         steam_app_id=app_id,
@@ -468,7 +505,7 @@ def _read_install(install: Path | None, ctx: Context) -> tuple[dict[str, object]
     ctx.out(f"  Steam buildid: {buildid if buildid is not None else 'none (no steamapps app manifest)'}")
     if ctx.install_files:
         # Sizes only: the archives are ~100 MB and a patch changes their size.
-        sizes = {path.as_posix(): (install / path).stat().st_size if (install / path).is_file() else None for path in ctx.install_files}
+        sizes = {path.as_posix(): None if (f := _install_file(install, path)) is None else f.stat().st_size for path in ctx.install_files}
         fingerprint = {**fingerprint, "install_files": sizes}
     if ctx.counted_folders:
         # File counts only: a patch that adds art or textures changes them.
@@ -514,7 +551,7 @@ def _verdict(stale: list[str], ctx: Context) -> int:
 
 def _missing_genieutils(ctx: Context) -> int:
     if ctx.reader_key != "genieutils":
-        ctx.out(f"{_shown(DAT57_PATH)} is missing, so no generator can read this .dat")
+        ctx.out(f"{_shown(ctx.reader_path)} is missing, so no generator can read this .dat")
         return EXIT_CANNOT
     ctx.out("genieutils-py is not installed, so no generator can run: pip install -r requirements-dev.txt")
     return EXIT_CANNOT
@@ -665,6 +702,13 @@ def main(argv: Sequence[str] | None = None, *, ctx: Context | None = None) -> in
             f"(default: {HD_INSTALL_ENV}, then config.yaml's {HD_INSTALL_KEY})"
         ),
     )
+    parser.add_argument(
+        "--aoe1-install", type=Path,
+        help=(
+            f"The Age of Empires install with Rise of Rome, for --dataset aoe1 "
+            f"(default: {AOE1_INSTALL_ENV}, then config.yaml's {AOE1_INSTALL_KEY})"
+        ),
+    )
     parser.add_argument("--tables-dir", type=Path, help="Directory holding the tables (default: descape/)")
     parser.add_argument("--stamp", type=Path, help="The stamp file (default: tools/game_data_stamp.json)")
     mode = parser.add_mutually_exclusive_group()
@@ -698,13 +742,14 @@ def main(argv: Sequence[str] | None = None, *, ctx: Context | None = None) -> in
     de_install = args.install if args.install is not None else asset_source.get_de_install_path()
     aoc_install = args.aoc_install if args.aoc_install is not None else aoc_install_path()
     hd_install = args.hd_install if args.hd_install is not None else hd_install_path()
+    aoe1_install = args.aoe1_install if args.aoe1_install is not None else aoe1_install_path()
     datasets = list(games.ids()) if args.dataset == "all" else [args.dataset]
     if args.dataset == "all" and de_install is not None:
         # The default game's .dat is never skipped: without it the run reports that it cannot look.
         default_dat = (de_install / dat_subpath(games.default())).is_file()
         skipped = []
         for game in games.GAMES:
-            install = install_for(game, de_install, aoc_install, hd_install)
+            install = install_for(game, de_install, aoc_install, hd_install, aoe1_install)
             if game.id != games.DEFAULT_ID and (install is None or not (install / dat_subpath(game, install)).is_file()):
                 skipped.append((game, install))
         datasets = [dataset for dataset in datasets if dataset not in {g.id for g, _install in skipped}]
@@ -716,7 +761,7 @@ def main(argv: Sequence[str] | None = None, *, ctx: Context | None = None) -> in
     for dataset in datasets:
         if len(datasets) > 1:
             ctx.out(f"=== {games.get(dataset).display_name} ===")
-        install = install_for(games.get(dataset), de_install, aoc_install, hd_install)
+        install = install_for(games.get(dataset), de_install, aoc_install, hd_install, aoe1_install)
         dctx = dataset_context(ctx, dataset, install)
         if args.status:
             result = status(install, dctx)

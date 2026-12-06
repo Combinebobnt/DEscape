@@ -60,6 +60,9 @@ AOC_MAX_CIV_INDEX = 18
 HD_MAX_CIV_INDEX = 31
 """HD Edition's expansion .dat's last civ index (Vietnamese)."""
 
+AOE1_MAX_CIV_INDEX = 16
+"""Age of Empires' Rise of Rome .dat's last civ index (Macedonian)."""
+
 DARK_AGE = 2
 IMPERIAL_AGE = 5
 POST_IMPERIAL_AGE = 6
@@ -76,7 +79,10 @@ PLAYER_COUNT = 9
 
 _MAX_CIV_INDEX_BY_GAME = games.PerGame(
     "civ_art: the game .dat's last civ index",
-    {"aoe2": MAX_CIV_INDEX, "ror": ROR_MAX_CIV_INDEX, "aoc": AOC_MAX_CIV_INDEX, "hd": HD_MAX_CIV_INDEX},
+    {
+        "aoe2": MAX_CIV_INDEX, "ror": ROR_MAX_CIV_INDEX, "aoe1": AOE1_MAX_CIV_INDEX,
+        "aoc": AOC_MAX_CIV_INDEX, "hd": HD_MAX_CIV_INDEX,
+    },
 )
 
 

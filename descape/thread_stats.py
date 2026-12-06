@@ -102,19 +102,22 @@ class Delta:
 
 
 def sample(reader=None) -> ThreadSample:
-    """Read native-thread schedstat and rusage, or wall/thread CPU only.
+    """Read thread CPU time plus native-thread schedstat run delay and rusage, or wall/thread CPU only.
 
     `reader(path)` reads schedstat. The sched_schedstats sysctl does not gate
     sched_info.run_delay; readable counters, including zero, remain available.
+    CPU always comes from thread_time_ns(): schedstat's runtime advances only at
+    a scheduler tick or switch, so it reads a sub-tick span as 0.
     """
     start = time.perf_counter()
     if sys.platform == "linux" and resource is not None and hasattr(resource, "RUSAGE_THREAD"):
         try:
             maj_before = resource.getrusage(resource.RUSAGE_THREAD).ru_majflt
             fields = (reader(SCHEDSTAT) if reader is not None else SCHEDSTAT.read_text()).split()
-            cpu, runq = map(int, fields[:2])
-            if cpu < 0 or runq < 0:
+            runtime, runq = map(int, fields[:2])
+            if runtime < 0 or runq < 0:
                 raise ValueError("negative schedstat counter")
+            cpu = time.thread_time_ns()
             usage = resource.getrusage(resource.RUSAGE_THREAD)
             counters = (usage.ru_majflt, usage.ru_minflt, usage.ru_nvcsw, usage.ru_nivcsw)
             return ThreadSample(time.perf_counter(), cpu, runq, *counters, start, maj_before)
@@ -130,8 +133,7 @@ def delta(a: ThreadSample, b: ThreadSample) -> Delta:
         first, last = getattr(a, name), getattr(b, name)
         return None if first is None or last is None or last < first else last - first
 
-    # schedstat and thread_time are different clocks: don't subtract across a fallback boundary.
-    cpu = diff("cpu_ns") if (a.runq_ns is None) == (b.runq_ns is None) else None
+    cpu = diff("cpu_ns")
     runq = diff("runq_ns")
     start = a.wall if a.start is None else a.start
     end_start = b.wall if b.start is None else b.start
