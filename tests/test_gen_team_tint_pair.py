@@ -6,9 +6,14 @@ from __future__ import annotations
 import itertools
 import json
 
+import pytest
+
 from descape.scenario_io import BLANK_TEMPLATE_PATH
 
 import conftest
+
+# A tool's own test: full suite only (tests/TEST_STRATEGY.md, Admission).
+pytestmark = pytest.mark.slow
 
 
 def test_the_pair_reads_back_with_one_row_per_owner(tmp_path) -> None:

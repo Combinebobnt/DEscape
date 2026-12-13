@@ -4,9 +4,11 @@ ViewerWindow wiring is tested separately in tests/test_cliff_tool_viewer.py).
 
 Expected pieces below are typed in from the measured shape table of the
 facing model (GH #44 round 2), never read back off the resolver: a piece's
-size is which way its face points, and the drag direction picks it. An edge
-drawn east or south is tall (T), one drawn west or north is thin (t), and a
-node's piece is the table's for its typed arms. Where the table gives a
+size is which way its face points. A free drag takes the side that makes
+its first step tall, so a straight is front-facing whichever way it is drawn
+(GH #44); on side 1 an edge drawn east or south is tall (T), one drawn west
+or north thin (t), side -1 the reverse, and a node's piece is the table's for
+its typed arms. A test that needs a given facing passes `side=`. Where the table gives a
 straight two frames they are art twins, the lower one when the footprint's
 low corner has `((x0 + y0) // 3) % 2 == 0`, else the higher.
 """
@@ -97,8 +99,15 @@ def _table_piece(arms):
     return next((suffix, frames) for typed, suffix, frames in SHAPE_TABLE if typed == arms)
 
 
-def _typed_arms(steps, side=1):
-    """Each path node's arms, typed by the edge: east and south tall on side 1."""
+def _front(steps):
+    """The side a free drag takes: the one that makes its first step tall."""
+    return 1 if steps[0] in (E, S) else -1
+
+
+def _typed_arms(steps, side=None):
+    """Each path node's arms, typed by the edge: east and south tall on side 1.
+    No side: the one a free drag takes."""
+    side = _front(steps) if side is None else side
     out = [{} for _ in range(len(steps) + 1)]
     for i, step in enumerate(steps):
         tall = (step in (E, S)) == (side == 1)
@@ -107,7 +116,7 @@ def _typed_arms(steps, side=1):
     return out
 
 
-def _assert_on_the_table(nodes, steps, side=1, suffix_of=SUFFIX_OF):
+def _assert_on_the_table(nodes, steps, side=None, suffix_of=SUFFIX_OF):
     """Every node is the table's piece for its typed path arms, at the frame
     its position gives, and resolved. `suffix_of` is the family's own
     const -> suffix map, so a const from another family fails it."""
@@ -221,11 +230,11 @@ def test_the_first_piece_is_centred_on_the_press_tile(const, bounds):
 
 
 def test_the_first_piece_stays_under_the_press_when_its_span_changes():
-    """Drawn east the first node is a 3x3 cap, drawn west a 3x1, drawn north
-    a 1x3: each is centred on the same press tile."""
+    """Drawn east the first node is a 3x3 cap, drawn west or north on side 1
+    a 3x1 or a 1x3: each is centred on the same press tile."""
     assert _path((30, 40), [E, E])[0].bounds == (29, 32, 39, 42)
-    assert _path((30, 40), [W, W])[0].bounds == (29, 32, 40, 41)
-    assert _path((30, 40), [N, N])[0].bounds == (30, 31, 39, 42)
+    assert _path((30, 40), [W, W], side=1)[0].bounds == (29, 32, 40, 41)
+    assert _path((30, 40), [N, N], side=1)[0].bounds == (30, 31, 39, 42)
 
 
 @pytest.mark.parametrize(
@@ -247,23 +256,39 @@ def test_a_press_off_the_map_starts_nothing():
     assert _drag(stroke, [(50, 50)])[0].bounds == (49, 52, 49, 52)
 
 
-# -- the drag direction picks the facing ------------------------------------
+# -- a straight drag is front-facing either way -----------------------------
 
 
 @pytest.mark.parametrize(
-    ("step", "suffix", "caps", "twins"),
-    [(E, 1, (16, 17), (4, 5)), (S, 1, (18, 19), (1, 2)), (W, 3, (21, 20), (10, 11)), (N, 2, (23, 22), (7, 8))],
+    ("step", "caps", "twins"),
+    [(E, (16, 17), (4, 5)), (S, (18, 19), (1, 2)), (W, (17, 16), (4, 5)), (N, (19, 18), (1, 2))],
     ids=["east", "south", "west", "north"],
 )
-def test_a_straight_is_front_facing_drawn_east_or_south_and_back_facing_the_other_way(step, suffix, caps, twins):
-    """East and south are all 3x3 s1, the rock face; west is all 3x1 s3 and
-    north all 1x3 s2, the low ridge. The ends are that size's own caps."""
+def test_a_straight_is_front_facing_whichever_way_it_is_drawn(step, caps, twins):
+    """GH #44, AoE2:DE's editor 2026-12-11: a straight line in either axis is
+    the rock face whichever way it is dragged. All four are 3x3 s1, the ends
+    that size's own caps, a reversed drag's caps swapped."""
     nodes = _path((40, 40), [step] * 4)
-    assert _suffixes(nodes) == [suffix] * 5
+    assert _suffixes(nodes) == [1] * 5
     assert [nodes[0].rotation, nodes[-1].rotation] == list(caps)
     assert [n.rotation for n in nodes[1:-1]] == [_twin(twins, n.bounds) for n in nodes[1:-1]]
     assert all(n.resolved for n in nodes)
     _assert_on_the_table(nodes, [step] * 4)
+
+
+@pytest.mark.parametrize(
+    ("step", "suffix", "caps", "twins"),
+    [(W, 3, (21, 20), (10, 11)), (N, 2, (23, 22), (7, 8))],
+    ids=["west", "north"],
+)
+def test_the_back_facing_side_is_the_thin_ridge(step, suffix, caps, twins):
+    """The other side, which a free straight drag no longer takes: west is
+    all 3x1 s3 and north all 1x3 s2, the low ridge, with that size's caps."""
+    nodes = _path((40, 40), [step] * 4, side=1)
+    assert _suffixes(nodes) == [suffix] * 5
+    assert [nodes[0].rotation, nodes[-1].rotation] == list(caps)
+    assert [n.rotation for n in nodes[1:-1]] == [_twin(twins, n.bounds) for n in nodes[1:-1]]
+    _assert_on_the_table(nodes, [step] * 4, side=1)
 
 
 def test_a_straight_drag_steps_one_footprint_at_a_time():
@@ -330,7 +355,7 @@ def test_a_straight_drag_is_straight_in_every_family(family, direction):
     assert len(cross) == 1, _rows(nodes)
 
 
-# The eight directed L turns: the suffix of each of the five nodes (cap, leg,
+# The eight directed L turns on side 1: the suffix of each of the five nodes (cap, leg,
 # corner, leg, cap), and the frames of the start cap, corner and end cap. Both
 # legs tall gives the all-3x3 corners (3 and 15); a mixed turn takes the 3x2
 # or 2x3 piece whose own legs are tall on one arm and thin on the other.
@@ -350,18 +375,27 @@ _L_TURNS = {
 def test_each_directed_l_turn_takes_the_table_s_corner_and_legs(name):
     (first, second), suffixes, (start, corner, end) = _L_TURNS[name]
     steps = [first, first, second, second]
-    nodes = _path((40, 40), steps)
+    nodes = _path((40, 40), steps, side=1)
     assert _suffixes(nodes) == suffixes
     assert [nodes[0].rotation, nodes[2].rotation, nodes[4].rotation] == [start, corner, end]
     assert all(n.resolved for n in nodes)
-    _assert_on_the_table(nodes, steps)
+    _assert_on_the_table(nodes, steps, side=1)
 
 
-def test_the_same_l_drawn_the_other_way_is_the_other_facing():
-    """South then east turns in on an all-3x3 corner; the same line drawn
-    back, west then north, is thin legs either side of a 2x2."""
+def test_the_same_l_drawn_the_other_way_keeps_its_facing():
+    """South then east turns in on an all-3x3 corner, and so does the same
+    line drawn back, west then north; on side 1 that one is thin legs either
+    side of a 2x2."""
     assert _suffixes(_path((40, 40), [S, S, E, E])) == [1, 1, 1, 1, 1]
-    assert _suffixes(_path((46, 46), [W, W, N, N])) == [3, 3, 8, 2, 2]
+    assert _suffixes(_path((46, 46), [W, W, N, N])) == [1, 1, 1, 1, 1]
+    assert _suffixes(_path((46, 46), [W, W, N, N], side=1)) == [3, 3, 8, 2, 2]
+
+
+def test_a_turn_keeps_the_first_step_s_side():
+    """East then north stays on side 1, so its north leg is the thin ridge;
+    north then east takes side -1, so its east leg is."""
+    assert _suffixes(_path((40, 40), [E, E, N, N])) == [1, 1, 5, 2, 2]
+    assert _suffixes(_path((40, 40), [N, N, E, E])) == [1, 1, 6, 3, 3]
 
 
 def test_a_zig_zag_alternates_front_and_back_legs():
@@ -410,18 +444,19 @@ def test_a_staircase_drag_lays_table_pieces_and_ends_at_the_cursor():
     assert _distance((26, 26), nodes[-1].bounds) <= 2
 
 
-def test_a_staircase_drag_back_up_lays_thin_table_pieces_and_ends_at_the_cursor():
+def test_a_staircase_drag_back_up_keeps_the_front_and_ends_at_the_cursor():
     """The same diagonal drawn the other way, (26, 26) to (10, 10): the
     screen-leftward drag in iso. Pass conditions: west and north steps only,
-    at least six; every node the table's piece for its typed arms (thin
-    legs, so 2x2 corners and the thin caps) at its position's frame and
+    at least six; every node the table's piece for its typed arms (tall
+    legs, so 3x3 corners, as drawn down) at its position's frame and
     resolved, each sharing an edge with the next; the last node within 2
     tiles of the cursor."""
     stroke = _stroke()
     nodes = _drag(stroke, [(26, 26), (10, 10)])
     assert set(stroke.steps) == {W, N} and len(stroke.steps) >= 6
+    assert stroke.side == -1
     _assert_on_the_table(nodes, stroke.steps)
-    assert {SUFFIX_OF[n.unit_const] for n in nodes[1:-1]} == {8, 9}
+    assert {SUFFIX_OF[n.unit_const] for n in nodes[1:-1]} == {1}
     assert _distance((10, 10), nodes[-1].bounds) <= 2
 
 
@@ -576,6 +611,23 @@ def test_a_drag_starting_against_an_existing_thin_cliff_continues_it_thin():
     assert stroke.side == -1
 
 
+def test_a_drag_north_from_under_an_existing_thin_cliff_flips_to_continue_it_thin():
+    """The flip mirrored: drawn north the front side is -1, tall, which cannot
+    continue the s2 above the press, so the run takes the other side, 1, and
+    is all 1x3, flush on the cliff's north end."""
+    existing = [_cliff(2, (10, 11, 13, 16), rotation=23)]
+    stroke = _stroke(existing=existing)
+    stroke.set_path((10, 12), [N, N, N])
+    assert _rows(stroke.nodes()) == [
+        (DEFAULT_02, 7, 10.5, 11.5, (10, 11, 10, 13), True),
+        (DEFAULT_02, 8, 10.5, 8.5, (10, 11, 7, 10), True),
+        (DEFAULT_02, 7, 10.5, 5.5, (10, 11, 4, 7), True),
+        (DEFAULT_02, 22, 10.5, 2.5, (10, 11, 1, 4), True),
+    ]
+    assert stroke.nodes()[0].arms == frozenset({N, S})
+    assert stroke.side == 1
+
+
 def test_a_free_start_beside_a_tall_cliff_keeps_the_default_side():
     """Under a 3x3 the default side's tall start already joins: no flip."""
     stroke = _stroke(existing=[_cliff(1, (9, 12, 6, 9), rotation=19)])
@@ -608,7 +660,7 @@ def test_a_shape_with_no_piece_keeps_the_picked_piece_and_frame(monkeypatch):
         return None if arms == {N: t} else real(arms, **kwargs)
 
     monkeypatch.setattr(cliff_connectivity, "resolve_shape", no_thin_north_cap)
-    nodes = _path((40, 40), [N, N], const=DEFAULT_01, frame=5)
+    nodes = _path((40, 40), [N, N], const=DEFAULT_01, frame=5, side=1)
     assert [(n.unit_const, n.rotation, n.resolved) for n in nodes] == [
         (DEFAULT_01, 5, False),
         (DEFAULT_02, _twin((7, 8), nodes[1].bounds), True),
@@ -623,7 +675,7 @@ def test_a_back_facing_run_drawn_north_in_marble_starts_on_the_thin_straight_7(f
     as a 1x3 centred on the press like every other family's cap."""
     # Their real .sld count; with no install Marble falls back to the .dat's 25.
     monkeypatch.setattr(cliff_catalog, "frame_count", lambda _const: 23)
-    nodes = _path((40, 40), [N, N], const=family_01, frame=5)
+    nodes = _path((40, 40), [N, N], const=family_01, frame=5, side=1)
     assert [(n.unit_const, n.rotation, n.resolved) for n in nodes] == [
         (family_02, 7, True),
         (family_02, _twin((7, 8), nodes[1].bounds), True),
@@ -764,7 +816,7 @@ def test_a_run_that_never_settles_keeps_its_first_pass(monkeypatch):
     press, steps = (100, 100), [W, N, E, S, E, S]
     with monkeypatch.context() as one_pass:
         one_pass.setattr(cliff_chain, "_MAX_CONTACT_PASSES", 1)
-        first_pass = _rows(_path(press, steps, const=SHORT_MARBLE_01, width=200, height=200))
+        first_pass = _rows(_path(press, steps, const=SHORT_MARBLE_01, width=200, height=200, side=1))
     passes, laid = [], []
     real_lay, real_contacts, real_layout = (
         cliff_chain.ChainStroke._lay, cliff_chain.ChainStroke._contacts, cliff_chain.ChainStroke._layout,
@@ -786,7 +838,7 @@ def test_a_run_that_never_settles_keeps_its_first_pass(monkeypatch):
     monkeypatch.setattr(cliff_chain.ChainStroke, "_lay", lay)
     monkeypatch.setattr(cliff_chain.ChainStroke, "_contacts", contacts)
     monkeypatch.setattr(cliff_chain.ChainStroke, "_layout", layout)
-    nodes = _path(press, steps, const=SHORT_MARBLE_01, width=200, height=200)
+    nodes = _path(press, steps, const=SHORT_MARBLE_01, width=200, height=200, side=1)
     # The example must not settle: it hits the bound (plus the last pass's own check, TASK-453),
     # and its third pass is its first again.
     assert passes == [cliff_chain._MAX_CONTACT_PASSES + 1]
@@ -911,10 +963,10 @@ def test_a_run_started_sideways_off_a_thin_cap_leaves_it_alone(arm, step):
 
 
 def test_a_lone_piece_takes_the_side_that_matches_its_own_leg():
-    """A lone 3x3 dragged west would be thin by default; its west leg is
-    tall, so the run is tall and it becomes that run's east-facing cap. A lone
-    1x3 dragged south continues thin. Dragged east its broadside is tall only
-    nominally (no such cap), so the default stands and it is left alone."""
+    """A lone 3x3 dragged west: its west leg is tall, so the run is tall and
+    it becomes that run's east-facing cap. A lone 1x3 dragged south continues
+    thin. Dragged east or west its broadside is tall only nominally (no such
+    cap), so the drag's front side stands and it is left alone."""
     tall = _anchored([_cliff(1, (40, 43, 40, 43), rotation=3)], [W, W])
     assert tall.side == -1
     assert _suffixes(tall.nodes()) == [1, 1]
@@ -930,6 +982,11 @@ def test_a_lone_piece_takes_the_side_that_matches_its_own_leg():
     assert _suffixes(broadside.nodes()) == [1, 1]
     assert (broadside.rewrites(), broadside.unjoined()) == ([], 1)
 
+    west = _anchored([_cliff(2, (40, 41, 40, 43), rotation=7)], [W, W])
+    assert west.side == -1
+    assert _suffixes(west.nodes()) == [1, 1]
+    assert (west.rewrites(), west.unjoined()) == ([], 1)
+
 
 def test_a_piece_already_on_its_joined_frame_is_not_rewritten_or_counted():
     stroke = _anchored([_cliff(1, (40, 43, 40, 43), rotation=17)], [W, W])
@@ -937,13 +994,17 @@ def test_a_piece_already_on_its_joined_frame_is_not_rewritten_or_counted():
 
 
 def test_a_mid_run_anchor_leaves_the_side_to_the_drag_and_is_never_rewritten():
-    """A press on the middle of a tall north-south run, dragged east: the
-    default side. The T it becomes keeps its straight frame, so nothing is
+    """A press on the middle of a tall north-south run, dragged east or west:
+    the drag's front side, tall either way. The T it becomes keeps its straight frame, so nothing is
     counted; a thin run's middle has no such T and is counted, not rewritten.
     Whatever frame the middle piece is on, it stays on it."""
     tall = [_cliff(1, (40, 43, 40, 43), rotation=19), _cliff(1, (40, 43, 37, 40)), _cliff(1, (40, 43, 43, 46))]
     stroke = _anchored(tall, [E, E])
     assert stroke.side == 1
+    assert _suffixes(stroke.nodes()) == [1, 1]
+    assert (stroke.rewrites(), stroke.unjoined()) == ([], 0)
+    stroke = _anchored(tall, [W, W])
+    assert stroke.side == -1
     assert _suffixes(stroke.nodes()) == [1, 1]
     assert (stroke.rewrites(), stroke.unjoined()) == ([], 0)
 
@@ -1479,11 +1540,11 @@ def test_each_directed_l_turn_in_the_snow_family_takes_the_table_s_corner_and_le
     edge with the next."""
     (first, second), suffixes, (start, corner, end) = _L_TURNS[name]
     steps = [first, first, second, second]
-    nodes = _path((40, 40), steps, const=SNOW[1])
+    nodes = _path((40, 40), steps, const=SNOW[1], side=1)
     assert {n.unit_const for n in nodes} <= set(SNOW.values())
     assert [SNOW_SUFFIX_OF[n.unit_const] for n in nodes] == suffixes
     assert [nodes[0].rotation, nodes[2].rotation, nodes[4].rotation] == [start, corner, end]
-    _assert_on_the_table(nodes, steps, suffix_of=SNOW_SUFFIX_OF)
+    _assert_on_the_table(nodes, steps, side=1, suffix_of=SNOW_SUFFIX_OF)
 
 
 @pytest.mark.parametrize("name", sorted(_INK_RUNS))
@@ -1524,13 +1585,19 @@ def _is_back(heights) -> bool:
     return bool(heights) and all(h <= _BACK_MAX_INK_PX for h in heights)
 
 
-@pytest.mark.parametrize(("step", "front"), [(E, True), (S, True), (W, False), (N, False)], ids=["east", "south", "west", "north"])
-def test_a_straight_s_ink_is_the_rock_face_or_the_ridge_by_drag_direction(step, front):
+@pytest.mark.parametrize(
+    ("step", "side", "front"),
+    [(E, None, True), (S, None, True), (W, None, True), (N, None, True), (W, 1, False), (N, 1, False)],
+    ids=["east", "south", "west", "north", "west-side-1", "north-side-1"],
+)
+def test_a_straight_s_ink_is_the_rock_face_whichever_way_it_is_drawn(step, side, front):
     """Connectivity cannot tell front from back, the ink's height can: a
     front straight's frames are a rock face (192 px measured), a back
-    straight's the low ridge (85 to 90 px)."""
+    straight's the low ridge (85 to 90 px). A free straight drag is the rock
+    face in all four directions (GH #44); forced onto side 1, west and north
+    are the ridge."""
     _require_install()
-    heights = _straight_ink_heights(_path((40, 40), [step] * 4))
+    heights = _straight_ink_heights(_path((40, 40), [step] * 4, side=side))
     assert len(heights) == 3
     assert (_is_front(heights), _is_back(heights)) == (front, not front), heights
 

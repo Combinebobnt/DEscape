@@ -270,11 +270,11 @@ table and writes a second file, descape/building_art_map.json:
     "unit_art":     {"<civ_index>": {"<const>": index into entries}}, the
                      same for every non-building const with a Gaia entry
                      (TASK-140, _unit_art()): ship sails, monks, kings, the
-                     antiquity civs' unit lines, rubble. No render path
-                     draws it yet; sprite reach already walks it.
+                     antiquity civs' unit lines, rubble.
     "unit_groups":  {"<const>": "antiquity" | "scenery" | "sails" | "flags" |
                      "regional"}, every unit_art const's lookup group, so
-                     each group can follow Civilization or Architecture.
+                     each group can follow Civilization or Architecture
+                     (descape/civ_art.py's UNIT_ART_KEY: all Architecture).
 
 The run fails unless every per-civ entry and every age target agrees with
 its reference on angle_count, rotation_is_variant, variant_count and the
@@ -2857,9 +2857,8 @@ def _unit_art(
             else:
                 problems += found
             if problems and lenient:
-                # No render path draws unit_art yet, so a lenient break is a log line, not a user warning.
                 for problem in problems:
-                    print(f"  unit art, drawn with Gaia's: {problem}")
+                    _game_root.refuse(problem, "drawn with Gaia's art", kind="unit_art", subject=const)
                 lenient_held_out.add(const)
             elif problems:
                 violations += problems
@@ -3413,7 +3412,9 @@ def main() -> None:
         graphics_dir = _game_root.folder(args.aoe2de_root, args.dataset, "resources/_common/drs/graphics")
         particles_dir = _game_root.folder(args.aoe2de_root, args.dataset, "resources/_common/particles")
     units = data.civs[0].units
-    if args.dat is not None:
+    own_dat = _game_root.dat_path(args.aoe2de_root, args.dataset)
+    if args.dat is not None and not (own_dat.is_file() and dat_path.samefile(own_dat)):
+        # The install's own .dat through --dat (a stock derive) is no data mod: it must reproduce the shipped tables.
         _narrow_to_dat(units, graphics)
     body_positions = _body_delta_positions(units, graphics)
     building_consts = {

@@ -16,7 +16,11 @@ from descape import (
     debug_log,
     garrison,
     gate_orientation,
+    gc_hold,
+    key_tips,
+    library_compat,
     object_catalog,
+    unit_caption,
     unit_fields,
     unit_kind,
     unit_pick,
@@ -32,6 +36,7 @@ from descape.unit_model import (
     capture_flag_of,
 )
 from descape.viewer_common import (
+    _carried_note,
     _gaia_only_refused_note,
     _garrison_referrers,
     _RotationDrag,
@@ -62,6 +67,7 @@ _UNIT_SELECTION_LIVE_MODES = frozenset({"units", "terrain"})
 class _ViewerUnitInspectorMixin:
     """ViewerWindow's unit inspector and garrison block (viewer.py's docstring has the split's rules)."""
 
+    @gc_hold.editing()
     def _on_unit_field_changed(self, spec: unit_fields.UnitFieldSpec, value) -> None:
         """The single funnel every unit inspector editor reports through --
         mirrors set_trigger_field()'s role for the trigger form.
@@ -82,6 +88,9 @@ class _ViewerUnitInspectorMixin:
         no-op edit (typing the same X back) must still not record one,
         hence the per-unit equality checks below.
         """
+        if spec.kind == unit_fields.STRING:
+            self._set_caption_field(*value)
+            return
         if not self._selection:
             return
         model = self._ensure_unit_edits()
@@ -105,7 +114,9 @@ class _ViewerUnitInspectorMixin:
                 # GAIA-only entry (GH #32) keeps its own key.
                 self._selection = [old_to_new.get(key, key) for key in self._selection]
 
-            changed, carried, _refused, gaia_only, held = self._reassign_units(entries, new_player, on_applied=reselect)
+            changed, carried, _refused, gaia_only, held, pieces = self._reassign_units(
+                entries, new_player, on_applied=reselect
+            )
             owner = "GAIA" if new_player == GAIA_PLAYER_ID else f"Player {new_player}"
             note = _gaia_only_refused_note(gaia_only, held)
             if not changed and not carried:
@@ -114,8 +125,7 @@ class _ViewerUnitInspectorMixin:
                     self._update_unit_inspector_from_selection()
                     self._log_status(f"Not reassigned to {owner}{note}", level=debug_log.WARNING)
                 return
-            suffix = f" ({carried} garrisoned)" if carried else ""
-            suffix += note
+            suffix = _carried_note(carried, pieces) + note
             if single:
                 self._log_status(f"Reassigned unit to {owner}{suffix}")
             else:
@@ -242,6 +252,39 @@ class _ViewerUnitInspectorMixin:
         if clauses:
             self._log_status(label + clauses)
 
+    @gc_hold.editing()
+    def _set_caption_field(self, keys, text: str) -> None:
+        """Caption (GH #283): `text` on every unit the box was filled for
+        (`keys`, (key, unit) pairs a late commit may report after the selection
+        or document moved on), skipping units no longer live in this document.
+        One fields_only edit, no garrison carry."""
+        if self._busy:
+            return
+        model = self._ensure_unit_edits()
+        index = self.map_view._unit_index
+        if model is None or index is None or not model.supports_caption:
+            self._update_unit_inspector_from_selection()
+            return
+        reason = unit_caption.refusal(text)
+        if reason is not None:
+            self._log_status(f"Caption not set: {reason}", level=debug_log.WARNING)
+            self._update_unit_inspector_from_selection()
+            return
+        entries = [e for e, unit in ((index.entry_for_key(k), unit) for k, unit in keys) if e is not None and e.unit is unit]
+        library_compat.depoison()
+        changing = [e for e in entries if e.unit.caption_string != text]
+        if not changing:
+            return
+        label = "Set Caption" if len(entries) == 1 else f"Set Caption on {len(changing)} units"
+        splices: list[UnitSplice] = []
+        with self._unit_edit(model, label, sorted({e.player_id for e in changing}), splices, fields_only=True):
+            for entry in changing:
+                unit = entry.unit
+                own, tiles = self._unit_footprint(unit)
+                idx = self._unit_list_index(entry.player_id, unit)
+                model.set_caption(unit, text)
+                splices.append(UnitSplice(entry.player_id, idx, unit, own, own, tiles, tiles))
+
     def _on_unit_field_stepped(self, spec: unit_fields.UnitFieldSpec, delta: float) -> None:
         """A group's X, Y or Z step (GH #154): every selected unit moves by
         `delta` and the formation holds, where a typed value replaces. A step
@@ -291,6 +334,7 @@ class _ViewerUnitInspectorMixin:
             status += f", stopped {limit}"
         self._log_status(status + self._gate_move_clauses(gate_plan, units))
 
+    @gc_hold.editing()
     def _on_rotation_drag(self, active: bool, hidden: bool = False) -> bool:
         """The compass's press and release (TASK-548): each spoke between them
         is a finished edit that _unit_edit folds into the drag's record, so a
@@ -326,6 +370,7 @@ class _ViewerUnitInspectorMixin:
         self._log_status(drag.record.label + suffix)
         return True
 
+    @gc_hold.editing()
     def _step_rotation_field(self, model, entries, steps: int) -> None:
         """A step over a "(mixed)" Rotation (TASK-548): every member turns and
         keeps its offset from the others, in whichever mode the field is in,
@@ -402,6 +447,7 @@ class _ViewerUnitInspectorMixin:
             # A blocked notch writes nothing, so nothing else repaints the field.
             self._update_unit_inspector_from_selection()
 
+    @gc_hold.editing()
     def _set_variant_field(self, model, entries, variant: int, single: bool) -> None:
         """The Rotation field's variant mode: every cyclable member takes
         `variant` via set_variant(), the Cycle Variant exception (GH #123).
@@ -427,6 +473,7 @@ class _ViewerUnitInspectorMixin:
         if skipped:
             self._log_status(f"{label} ({skipped} skipped: not rotatable)", level=debug_log.WARNING)
 
+    @gc_hold.editing()
     def _set_gate_field(self, model, entries, index: int, single: bool) -> None:
         """The Rotation field's gate mode (GH #61): every member, all gates, takes
         orientation `index` through Rotate's own writer, so typing n is n presses from 0."""
@@ -631,6 +678,7 @@ class _ViewerUnitInspectorMixin:
         if unit_const is not None:
             self._garrison_add_const(entry, unit_const)
 
+    @gc_hold.editing()
     def _garrison_add_const(self, entry, unit_const: int) -> None:
         """Add...'s write half, without the modal picker.
 
@@ -716,6 +764,7 @@ class _ViewerUnitInspectorMixin:
             name_of=_unit_name,
         )
 
+    @gc_hold.editing()
     def _garrison_units(self, host_entry, entries, label: str = "Garrison units", verb: str = "Garrisoned") -> bool:
         """Puts existing units inside `host_entry`'s unit, at its point, in one
         undo record (GH #115). False, with a status line, when refused.
@@ -746,6 +795,7 @@ class _ViewerUnitInspectorMixin:
         self._log_status(f"{verb} {len(incoming)} unit(s) inside {_unit_name(host.unit_const)}")
         return True
 
+    @gc_hold.editing()
     def _unload_units(self, host_entry, rows) -> bool:
         """Takes `rows` ((player_id, unit) pairs inside `host_entry`'s unit) out,
         onto garrison.unload_tile() beside its footprint, in one undo record."""
@@ -790,6 +840,7 @@ class _ViewerUnitInspectorMixin:
         self._log_status(f"Unloaded {len(rows)} unit(s) from {_unit_name(host.unit_const)}")
         return True
 
+    @gc_hold.editing()
     def _on_garrison_delete(self, reference_ids) -> None:
         """The Garrison block's Delete button: the selected occupants go in
         one undo record, along with anything garrisoned inside them."""
@@ -1021,6 +1072,7 @@ class _ViewerUnitInspectorMixin:
             return
         self._add_garrison_copies(entry, clips, "Paste into garrison", "Pasted")
 
+    @gc_hold.editing()
     def _add_garrison_copies(self, entry, clips, label: str, verb: str) -> bool:
         """New units from `clips` inside `entry`'s unit, each with its own
         owner, all or nothing through garrison.refusal(), in one record named
@@ -1071,6 +1123,7 @@ class _ViewerUnitInspectorMixin:
         if entry is not None:
             self._unload_units(entry, self._selected_garrison_rows(entry, reference_ids))
 
+    @gc_hold.editing()
     def _on_garrison_owner(self, reference_ids, player_id: int) -> None:
         """The per-row Owner: reassign() on the selected rows only. The host
         and its other occupants keep theirs; the link is untouched."""
@@ -1151,7 +1204,7 @@ class _ViewerUnitInspectorMixin:
             (self.paste_action, "&Paste", panel.garrison_paste_button),
         ):
             action.setText(f"{verb} Garrisoned Units")
-            action.setToolTip(button.toolTip())
+            action.setToolTip(key_tips.base(button))
             action.setEnabled(button.isEnabled())
 
     def _click_garrison_button(self, button) -> None:

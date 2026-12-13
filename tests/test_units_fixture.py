@@ -183,21 +183,12 @@ def test_empty_captions_are_length_zero_on_disk() -> None:
         assert len(raw) == offset_in_entry + 4, "a length-0 str32 field is exactly its 4-byte prefix, no trailing byte"
 
 
-def test_non_empty_caption_raw_encoding_is_an_assumption_not_a_measurement() -> None:
-    """Settles nothing about what AoE2:DE itself writes for a non-empty unit
-    caption -- that is genuinely unmeasured; no corpus unit has one. This fixture's bytes
-    are produced by tools/_fixture_bytes.py's _game_style_bytes(), which only
-    special-cases the *empty* string; a non-empty one passes through in the
-    library's own form unchanged. So this assertion is the generator checking
-    itself, not independent evidence.
-
-    It exists anyway so the assumption is visible and singular: if real
-    evidence about the game's non-empty-caption encoding ever surfaces, this
-    is the one place to update, and descape/unit_model.py's construction gate
-    (stage 2.2) is the actual safety net -- a file where the assumption is
-    wrong fails closed (UnitEditsUnavailableError) rather than silently
-    corrupting captions.
-    """
+def test_non_empty_caption_is_stored_in_the_trailed_form() -> None:
+    """The fixture's non-empty caption is in the NUL-trailed N+1 form
+    (tools/_fixture_bytes.py leaves a non-empty string in the library's form).
+    That is one of the two measured game forms (descape/unit_caption.py: a
+    game resave keeps it, the editor types length N), so this fixture covers
+    the trailed branch of the model's caption rule."""
     gen = _generator()
     loaded = load_map_and_units(FIXTURE_PATH, fast_units=False)
     text = gen.NON_EMPTY_CAPTION

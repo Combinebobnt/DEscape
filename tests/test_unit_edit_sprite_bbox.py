@@ -257,7 +257,9 @@ def layer_extents(monkeypatch) -> list:
             checked.append((mip, resolves[0]))
             resolved = self._resolved_extent(changed, mip)
             assert _covers(box, resolved), f"layer {box} misses the resolved {resolved}"
-            assert _shares_a_tile(self, changed) or box == resolved, f"layer {box} != resolved {resolved}"
+            # Over the widened list: a reshaped neighbour sharing a tile with a tree over-covers too.
+            widened = self._with_reshaped_neighbours(changed)
+            assert _shares_a_tile(self, widened) or box == resolved, f"layer {box} != resolved {resolved}"
         return box
 
     set_render_global(monkeypatch, "_resolve_unit_sprite", resolve)
@@ -620,9 +622,9 @@ def test_the_area_check_answers_false_with_no_viewport_target(art, monkeypatch) 
 
 
 @pytest.mark.parametrize(("style", "mip"), STYLE_MIPS)
-def test_placing_a_wall_beside_walls_takes_the_reach_fallback(style, mip, art, monkeypatch) -> None:
-    """A wall's neighbours change shape with it, so only today's reach bbox
-    covers them. The fallback must fire, and the neighbours must repaint.
+def test_placing_a_wall_beside_walls_is_sized_tight(style, mip, art, monkeypatch) -> None:
+    """A wall's neighbours change shape with it, so its repaint is sized
+    over them too (TASK-031.43), and the neighbours must repaint.
     Both setup walls store a radian-encoded index, which makes the file
     radian-encoded, so every wall's shape is derived from its neighbours: the
     two-wall run draws two towers, and a third wall at its east end turns the
@@ -633,24 +635,27 @@ def test_placing_a_wall_beside_walls_takes_the_reach_fallback(style, mip, art, m
         for wall in walls:
             wall.rotation = 2 * math.pi / 5
         window.scenario.unit_gen += 1
+        window.unit_edits.resync_states()
         window._after_unit_mutation()
         drawn = render_units.wall_variant_rotation_overrides(window.scenario)
         assert sorted(drawn.values()) == [2.0, 2.0], "a two-wall run's ends draw as towers"
         _show_level(window, monkeypatch, mip)
         spy = _Spy(window, monkeypatch)
         before = _level(window, mip)
+        _warm_own_index(window)
         _place(window, monkeypatch, 1, STONE_WALL, 52.5, 50.5)
         after = render_units.wall_variant_rotation_overrides(window.scenario)
         middle = next(i for i, u in enumerate(window.scenario.unit_manager.units[1]) if u is walls[1])
         assert len(after) == 3 and after[(1, middle)] == 0.0, "the run did not reshape"
         assert not np.array_equal(_check(window, mip, "wall place"), before)
-        spy.assert_fallback(mip)
+        spy.assert_tight(mip)
     finally:
         conftest.close_window(window)
 
 
 @pytest.mark.parametrize(("style", "mip"), STYLE_MIPS)
-def test_a_gate_orientation_change_takes_the_reach_fallback(style, mip, art, monkeypatch) -> None:
+def test_a_gate_orientation_change_is_sized_tight(style, mip, art, monkeypatch) -> None:
+    """A gate swap is a move of a connector: sized over its reshaped neighbours, none here."""
     window = _window(style)
     try:
         gate = _add(window, 1, GATE_NE, 60.0, 60.5)
@@ -661,7 +666,7 @@ def test_a_gate_orientation_change_takes_the_reach_fallback(style, mip, art, mon
         window.on_unit_rotate(1)
         assert gate.unit_const != GATE_NE
         _check(window, mip, "gate orientation")
-        spy.assert_fallback(mip)
+        spy.assert_tight(mip)
     finally:
         conftest.close_window(window)
 
@@ -697,6 +702,8 @@ def test_a_convert_of_a_reshaped_wall_and_a_gate_is_sized_tight(style, mip, art,
         walls = [_add(window, 1, STONE_WALL, x, 50.5) for x in (50.5, 51.5, 52.5)]
         for wall in walls:
             wall.rotation = 2 * math.pi / 5
+        window.scenario.unit_gen += 1
+        window.unit_edits.resync_states()
         gate = _add(window, 1, GATE_NE, 60.0, 60.5)
         window._after_unit_mutation()
         shapes = render_units.wall_variant_rotation_overrides(window.scenario)
@@ -891,6 +898,7 @@ def _wall_run(window, xs=(50.5, 51.5, 52.5), y: float = 50.5, variant: int = 2, 
         wall.rotation = variant * 2 * math.pi / 5
     # A write outside UnitEditModel bumps unit_gen itself (LoadedScenario.unit_gen's contract).
     window.scenario.unit_gen += 1
+    window.unit_edits.resync_states()
     window._after_unit_mutation()
     return walls
 
@@ -904,6 +912,7 @@ def _literal_walls(window, shapes: dict) -> dict:
     for tile, wall in walls.items():
         wall.rotation = float(shapes[tile])
     window.scenario.unit_gen += 1
+    window.unit_edits.resync_states()
     window._after_unit_mutation()
     return walls
 
@@ -944,6 +953,7 @@ def test_a_wall_dragged_out_of_an_integer_run_repaints_every_reshaped_wall(style
         walls = _literal_walls(window, run | {(53, 54): 2, (54, 55): 2})
         _show_level(window, monkeypatch, mip)
         _level(window, mip)
+        spy = _Spy(window, monkeypatch)
 
         _drop(window, monkeypatch, walls[(52, 50)], 52.5, 53.5)
 
@@ -951,6 +961,7 @@ def test_a_wall_dragged_out_of_an_integer_run_repaints_every_reshaped_wall(style
         assert reshaped == [2.0, 2.0, 2.0, 3.0, 2.0]
         assert window.edit_history.peek_undo().unit_field_entries is not None, "not a fields-only record"
         _check(window, mip, "wall drag")
+        spy.assert_tight(mip)
         window.undo()
         assert walls[(53, 54)].rotation == 2.0
         _check(window, mip, "undo")
@@ -1052,6 +1063,7 @@ def test_a_gate_stepping_off_a_run_reshapes_it_by_splice(style, mip, art, monkey
         _show_level(window, monkeypatch, mip)
         _level(window, mip)
         _select(window, gate)
+        spy = _Spy(window, monkeypatch)
 
         window.on_unit_nudge(0, 1, Qt.ShiftModifier)
 
@@ -1060,6 +1072,7 @@ def test_a_gate_stepping_off_a_run_reshapes_it_by_splice(style, mip, art, monkey
         assert window.status_log.toPlainText().splitlines()[-1].endswith(", reshaping 4 adjacent")
         assert window.edit_history.peek_undo().unit_field_entries is not None, "not a fields-only record"
         _check(window, mip, "gate step")
+        spy.assert_tight(mip)
         window.undo()
         _check(window, mip, "undo")
     finally:
@@ -1093,12 +1106,15 @@ def test_a_gate_dragged_off_an_integer_run_end_draws_the_wall_it_left_as_a_tower
         _show_level(window, monkeypatch, mip)
         _level(window, mip)
         assert _drawn(window, walls[(51, 50)]) == 0
+        spy = _Spy(window, monkeypatch) if style != "Flat" else None
 
         _drop(window, monkeypatch, gate, 54.0, 55.5)
 
         assert [w.rotation for w in walls.values()] == [2.0, 0.0], "the box is off, yet a wall was rewritten"
         assert _drawn(window, walls[(51, 50)]) == 2
         _check(window, mip, "gate drag")
+        if spy is not None:
+            spy.assert_tight(mip)
         window.undo()
         assert _drawn(window, walls[(51, 50)]) == 0
         _check(window, mip, "undo")
@@ -1109,6 +1125,8 @@ def test_a_gate_dragged_off_an_integer_run_end_draws_the_wall_it_left_as_a_tower
 
 
 @pytest.mark.parametrize(("style", "mip"), LONE_WALL_STYLE_MIPS)
+@pytest.mark.quick_keep(style="Stepped", mip=0)
+@pytest.mark.quick_keep(style="Flat", mip=0)
 def test_a_gate_dragged_off_a_diagonal_runs_end_draws_its_diagonal_neighbour_as_a_tower(style, mip, art, monkeypatch) -> None:
     """(56, 49) is a NE-SW diagonal run piece (4) between (57, 48) and the
     gate's end tile (55, 50), diagonal to both. The gate's drag leaves it one
@@ -1138,7 +1156,7 @@ def test_a_gate_dragged_off_a_diagonal_runs_end_draws_its_diagonal_neighbour_as_
 @pytest.mark.parametrize(("style", "mip"), LONE_WALL_STYLE_MIPS)
 def test_deleting_an_integer_runs_end_draws_the_new_end_as_a_tower(style, mip, art, monkeypatch) -> None:
     """Delete rewrites the run's new end (51, 50) from 0 to the tower (GH
-    #340), a wholesale record, and it draws the tower, and its run piece on
+    #340), and it draws the tower, and its run piece on
     undo."""
     window = _window(style)
     try:
@@ -1154,6 +1172,276 @@ def test_deleting_an_integer_runs_end_draws_the_new_end_as_a_tower(style, mip, a
         window.undo()
         assert _drawn(window, walls[(51, 50)]) == 0
         _check(window, mip, "undo")
+    finally:
+        conftest.close_window(window)
+
+
+RADIAN_RUN = (48.5, 49.5, 50.5, 51.5, 52.5)
+
+
+def _no_widening(monkeypatch, window) -> None:
+    """The control: extents sized over `changed` alone, missing every reshaped neighbour."""
+    monkeypatch.setattr(type(window._cache), "_with_reshaped_neighbours", lambda _self, changed: changed)
+
+
+def _move_off_radian_run(window, monkeypatch, mip: int):
+    """The run's middle wall dropped three tiles south: it derives the tower it
+    stores, so nothing is rewritten, while (49, 50) and (51, 50) go from run
+    pieces to run ends. Their large frames reach past the moved wall's own,
+    and each Palisade shape draws in its own colour (Stone Wall's are all team colour)."""
+    walls = _wall_run(window, xs=RADIAN_RUN, const=PALISADE)
+    _show_level(window, monkeypatch, mip)
+    _level(window, mip)
+    spy = _Spy(window, monkeypatch)
+    before = [_drawn(window, w) for w in walls]
+    _drop(window, monkeypatch, walls[2], 50.5, 53.5)
+    assert [w.rotation for w in walls] == [2 * 2 * math.pi / 5] * 5, "the move rewrote a wall"
+    assert before[1] == 0 and _drawn(window, walls[1]) == 2, "(49, 50) did not reshape"
+    return spy
+
+
+@pytest.mark.parametrize(("style", "mip"), STYLE_MIPS)
+def test_a_wall_moved_off_a_radian_run_is_sized_tight_over_its_reshaped_neighbours(style, mip, art, monkeypatch) -> None:
+    """TASK-031.43: a moved wall's repaint is its own extent plus its
+    reshaped neighbours' (render_cache_units._with_reshaped_neighbours()),
+    not today's reach bbox, and still matches a fresh render."""
+    window = _window(style)
+    try:
+        spy = _move_off_radian_run(window, monkeypatch, mip)
+        spy.assert_tight(mip)
+        _check(window, mip, "wall move")
+        window.undo()
+        _check(window, mip, "undo")
+        window.redo()
+        _check(window, mip, "redo")
+    finally:
+        conftest.close_window(window)
+
+
+@pytest.mark.parametrize(("style", "mip"), [("Stepped", 0), ("Sloped", 0)])
+def test_a_wall_move_sized_without_its_neighbours_leaves_them_stale(style, mip, art, monkeypatch) -> None:
+    """The control for the case above: the parity check sees a missed neighbour."""
+    window = _window(style)
+    try:
+        _no_widening(monkeypatch, window)
+        _move_off_radian_run(window, monkeypatch, mip)
+        with pytest.raises(pytest.fail.Exception, match="stale px"):
+            _check(window, mip, "wall move, unwidened")
+    finally:
+        conftest.close_window(window)
+
+
+def _gate_off_radian_run_end(window, monkeypatch, mip: int):
+    """A gate at x 52..55 ends a radian two-wall run, so (51, 50) draws a run
+    piece; dragged south, unticked, it leaves (51, 50) drawing a tower. The
+    level is never current, so the after side resolves per unit."""
+    walls = _wall_run(window, xs=(50.5, 51.5), const=PALISADE)
+    gate = _add(window, 1, GATE_NE, 54.0, 50.5)
+    window.gate_walls_check.setChecked(False)
+    _show_level(window, monkeypatch, mip)
+    _level(window, mip)
+    assert _drawn(window, walls[1]) == 0
+    monkeypatch.setattr(window._cache, "_layer_current", lambda _mip: False)
+    spy = _Spy(window, monkeypatch)
+    _drop(window, monkeypatch, gate, 54.0, 55.5)
+    assert _drawn(window, walls[1]) == 2
+    return spy
+
+
+@pytest.mark.parametrize(("style", "mip"), [("Stepped", 0), ("Sloped", 0), ("Sloped", -1)])
+def test_a_gate_dragged_off_a_radian_run_resolves_its_neighbours_extent(style, mip, art, monkeypatch) -> None:
+    window = _window(style)
+    try:
+        spy = _gate_off_radian_run_end(window, monkeypatch, mip)
+        spy.assert_tight(mip)
+        _check(window, mip, "gate drag, resolved")
+    finally:
+        conftest.close_window(window)
+    window = _window(style)
+    try:
+        _no_widening(monkeypatch, window)
+        _gate_off_radian_run_end(window, monkeypatch, mip)
+        with pytest.raises(pytest.fail.Exception, match="stale px"):
+            _check(window, mip, "gate drag, resolved, unwidened")
+    finally:
+        conftest.close_window(window)
+
+
+@pytest.mark.parametrize("mip", [0, -1])
+def test_a_batch_wall_move_in_two_blocks_patches_tight_rects(mip, art, monkeypatch) -> None:
+    """Stepped's per-block batch path (_block_sprite_extents()) widens each
+    block's extent the same way: two radian runs 16+ tiles apart, each
+    middle wall moved off its run in one batch."""
+    _ratio(monkeypatch, "rects")
+    window = _window("Stepped")
+    try:
+        runs = [_wall_run(window, xs=RADIAN_RUN, const=PALISADE), _wall_run(window, xs=tuple(x - 16 for x in RADIAN_RUN), const=PALISADE)]
+        _show_level(window, monkeypatch, mip)
+        _level(window, mip)
+        spy = _Spy(window, monkeypatch)
+        mm = window.scenario.map_manager
+        model = window._ensure_unit_edits()
+        splices = []
+        model.begin_unit_edit([1], fields_only=True)
+        for walls in runs:
+            u = walls[2]
+            i = next(k for k, o in enumerate(window.scenario.unit_manager.units[1]) if o is u)
+            old = ((int(u.x), int(u.y)), tuple(render_units.unit_occupied_tiles(u, mm.map_width, mm.map_height)))
+            model.set_position(u, u.x, u.y + 3, u.z)
+            new = ((int(u.x), int(u.y)), tuple(render_units.unit_occupied_tiles(u, mm.map_width, mm.map_height)))
+            splices.append(UnitSplice(1, i, u, old[0], new[0], old[1], new[1]))
+        model.commit_unit_edit("Move 2 units", window.edit_history)
+        window._after_unit_mutation(splices, batch=True, rebuild_index=True)
+        assert all(_drawn(window, walls[1]) == 2 for walls in runs), "the runs did not reshape"
+        spy.assert_rects(mip)
+        _check(window, mip, "batch wall move")
+    finally:
+        conftest.close_window(window)
+
+
+def _warm_own_index(window) -> None:
+    """Builds the own-tile index, as a wall Move, a terrain or an elevation edit would.
+    Setup writes bump unit_gen behind the model, leaving it cold."""
+    render_units.unit_own_tile_index(window.scenario)
+
+
+def _delete_from_radian_run(window, monkeypatch, mip: int, warm: bool = True):
+    """The run's middle wall deleted: (49, 50) and (51, 50) go from run pieces to run ends."""
+    walls = _wall_run(window, xs=RADIAN_RUN, const=PALISADE)
+    _show_level(window, monkeypatch, mip)
+    _level(window, mip)
+    spy = _Spy(window, monkeypatch)
+    if warm:
+        _warm_own_index(window)
+    _delete(window, walls[2])
+    assert _file_is_radian(window)
+    assert _drawn(window, walls[1]) == 2 and _drawn(window, walls[3]) == 2, "the run did not reshape"
+    return spy
+
+
+@pytest.mark.parametrize(("style", "mip"), STYLE_MIPS)
+def test_deleting_a_radian_runs_middle_wall_is_sized_tight(style, mip, art, monkeypatch) -> None:
+    window = _window(style)
+    try:
+        spy = _delete_from_radian_run(window, monkeypatch, mip)
+        spy.assert_tight(mip)
+        _check(window, mip, "delete")
+        window.undo()
+        _check(window, mip, "undo")
+        window.redo()
+        _check(window, mip, "redo")
+    finally:
+        conftest.close_window(window)
+
+
+@pytest.mark.parametrize(("style", "mip"), [("Stepped", 0), ("Sloped", -1)])
+def test_a_wall_delete_with_a_cold_own_index_is_sized_tight(style, mip, art, monkeypatch) -> None:
+    """The membership splice builds the index anyway, so the widening costs no rebuild (TASK-031.109)."""
+    window = _window(style)
+    try:
+        spy = _delete_from_radian_run(window, monkeypatch, mip, warm=False)
+        spy.assert_tight(mip)
+        _check(window, mip, "delete, cold index")
+        window.undo()
+        _check(window, mip, "undo, cold index")
+        window.redo()
+        _check(window, mip, "redo, cold index")
+    finally:
+        conftest.close_window(window)
+
+
+@pytest.mark.parametrize(("style", "mip"), [("Stepped", 0), ("Sloped", 0)])
+def test_a_wall_delete_sized_without_its_neighbours_leaves_them_stale(style, mip, art, monkeypatch) -> None:
+    window = _window(style)
+    try:
+        _no_widening(monkeypatch, window)
+        _delete_from_radian_run(window, monkeypatch, mip)
+        with pytest.raises(pytest.fail.Exception, match="stale px"):
+            _check(window, mip, "delete, unwidened")
+    finally:
+        conftest.close_window(window)
+
+
+@pytest.mark.parametrize(("style", "mip"), STYLE_MIPS)
+@pytest.mark.quick_keep(style="Stepped", mip=0)
+@pytest.mark.quick_keep(style="Sloped", mip=1)
+def test_placing_and_deleting_a_gate_beside_a_radian_run(style, mip, art, monkeypatch) -> None:
+    """A gate ending a radian two-wall run turns (51, 50) into a run piece and
+    back. Place repaints wholesale; Delete's sources go wholesale, so the
+    visible level is not current and the after side resolves the neighbour
+    with the real overrides."""
+    window = _window(style)
+    try:
+        walls = _wall_run(window, xs=(50.5, 51.5), const=PALISADE)
+        window.gate_walls_check.setChecked(False)
+        _show_level(window, monkeypatch, mip)
+        _level(window, mip)
+        spy = _Spy(window, monkeypatch)
+        _place(window, monkeypatch, 1, GATE_NE, 54.0, 50.5)
+        assert _drawn(window, walls[1]) == 0
+        _check(window, mip, "gate place")
+        window.undo()
+        _check(window, mip, "place undo")
+        window.redo()
+        _check(window, mip, "place redo")
+        gate = next(u for u in window.scenario.unit_manager.units[1] if u.unit_const == GATE_NE)
+        spy.reset()
+        _delete(window, gate)
+        assert _drawn(window, walls[1]) == 2
+        spy.assert_tight(mip)
+        _check(window, mip, "gate delete")
+        window.undo()
+        _check(window, mip, "delete undo")
+        window.redo()
+        _check(window, mip, "delete redo")
+    finally:
+        conftest.close_window(window)
+
+
+def _erase_radian_runs_middle(window, monkeypatch, mip: int):
+    walls = _wall_run(window, xs=RADIAN_RUN, const=PALISADE)
+    window.mode_combo.setCurrentText("Terrain")
+    window._on_tool_selected("eraser")
+    window.brush_size_spin.setValue(1)
+    for name, action in window.eraser_target_actions.items():
+        action.setChecked(name in ("buildings",))
+    _show_level(window, monkeypatch, mip)
+    _level(window, mip)
+    _warm_own_index(window)
+    spy = _Spy(window, monkeypatch)
+    window.on_edit_stroke_start()
+    window.on_edit_stroke_tiles([(50, 50)], 0)
+    window.on_edit_stroke_end()
+    assert not any(u is walls[2] for u in window.scenario.unit_manager.units[1]), "the wall was not erased"
+    assert _drawn(window, walls[1]) == 2
+    return spy
+
+
+@pytest.mark.parametrize(("style", "mip"), [("Stepped", 0), ("Stepped", -1), ("Sloped", 0)])
+def test_erasing_a_radian_runs_middle_wall_is_sized_tight(style, mip, art, monkeypatch) -> None:
+    """The Eraser's release over a run's middle wall, on a level that was
+    current at the erase (so not in pending_stale_levels, TASK-318), is
+    sized over both reshaped neighbours."""
+    _ratio(monkeypatch, "patch")
+    window = _window(style)
+    try:
+        spy = _erase_radian_runs_middle(window, monkeypatch, mip)
+        spy.assert_tight(mip)
+        _check(window, mip, "erase end")
+        window.undo()
+        _check(window, mip, "undo")
+    finally:
+        conftest.close_window(window)
+
+
+def test_an_erase_sized_without_its_neighbours_leaves_them_stale(art, monkeypatch) -> None:
+    _ratio(monkeypatch, "patch")
+    window = _window("Stepped")
+    try:
+        _no_widening(monkeypatch, window)
+        _erase_radian_runs_middle(window, monkeypatch, 0)
+        with pytest.raises(pytest.fail.Exception, match="stale px"):
+            _check(window, 0, "erase end, unwidened")
     finally:
         conftest.close_window(window)
 
@@ -1360,8 +1648,8 @@ def _walls_at(window, tiles) -> list:
 def test_a_wholesale_wall_move_rebuilds_no_off_screen_level(art, monkeypatch) -> None:
     """Group-move-wall plan Step 1: a wall Move whose sources rebuild wholesale
     (the component cap at 0 keeps it wholesale now that moved walls splice),
-    mips -2/-1/0 resident and 0 on screen. The reach bbox patches mip 0 alone
-    and evicts itself from -2 and -1, which stay stale for LevelWarmer instead
+    mips -2/-1/0 resident and 0 on screen. Mip 0 patches tight (TASK-031.43)
+    and the reach bbox is evicted from -2 and -1, which stay stale for LevelWarmer instead
     of rebuilding inside the handler. A forced read then matches a fresh cache."""
     set_render_cache_global(monkeypatch, "_COMPONENT_SPLICE_MAX_UNITS", 0)
     set_render_cache_global(monkeypatch, "VISIBLE_SPLICE_MAX_UNITS", 0)
@@ -1390,7 +1678,8 @@ def test_a_wholesale_wall_move_rebuilds_no_off_screen_level(art, monkeypatch) ->
         assert plans == [None], "the Move did not take the wholesale path"
         rebuilt = [m for m in (-2, -1) if cache._levels[m].gen == cache._source_gen]
         assert not rebuilt, f"off-screen levels {rebuilt} were rebuilt inside the handler"
-        spy.assert_fallback(0)
+        # The visible level is sized tight (TASK-031.43); the others still evict the reach bbox.
+        spy.assert_tight(0)
         reach = spy.reach[-1]
         assert ("evict", reach, (-2, -1)) in spy.calls, spy.calls
         for mip in (-2, -1):
@@ -1481,15 +1770,18 @@ def test_sprite_extents_of_a_tree_equal_its_contribution_converted(mip, art) -> 
     assert cache.sprite_extent_after(changed, mip) == new != old
 
 
-def test_sprite_extents_fall_back_for_a_wall_or_a_level_with_nothing_resident(art) -> None:
+def test_sprite_extents_fall_back_for_a_level_with_nothing_resident_not_for_a_wall(art) -> None:
     cache = _bare_cache()
     w, h = cache.canvas_dims(0)
     cache.render_rect(0, 0, w // 4, h // 4, mip=0)
     wall, tree = _Unit(10.5, 10.5, STONE_WALL), _Unit(10.5, 10.5, TREE_OAK)
     wall_splice = [UnitSplice(0, 0, wall, None, (10, 10), (), ((10, 10),))]
     tree_splice = [UnitSplice(0, 0, tree, None, (10, 10), (), ((10, 10),))]
-    assert cache.sprite_extent_before(wall_splice, 0) is REACH_FALLBACK
-    assert cache.sprite_extent_after(wall_splice, 0) is REACH_FALLBACK
+    # An added wall is sized over its reshaped neighbours (TASK-031.43), none here, even with
+    # a cold own-tile index: the widening builds it, as the membership splice would.
+    assert render_units.live_own_tile_index(cache.scenario) is None
+    assert cache.sprite_extent_before(wall_splice, 0) is None
+    assert cache.sprite_extent_before(wall_splice, -1) is REACH_FALLBACK
     assert cache.sprite_extent_before(tree_splice, -1) is REACH_FALLBACK
     assert cache.sprite_extent_before(tree_splice, None) is REACH_FALLBACK
     assert cache.sprite_extent_before(tree_splice, 0) is None

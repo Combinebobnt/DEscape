@@ -462,7 +462,7 @@ def test_sloped_every_mip(native_kernel, sprite_install, fake_farm, synthetic_te
 
 @pytest.mark.parametrize("style", ["stepped", "sloped"])
 def test_a_removed_farms_outline_only_drape_agrees_on_both_backends(native_kernel, sprite_install, fake_farm, synthetic_textures, style):  # noqa: F811
-    """TASK-704: a non-Alive farm's tiles carry no farm terrain (farm_tid -1) but keep their outline."""
+    """TASK-704: a ghosted farm's tiles carry no farm terrain (farm_tid -1) but keep their outline."""
     scenario = _cliff_scenario() if style == "stepped" else _sloped_scenario()
     mm = scenario.map_manager
     scenario.unit_manager.units[2][-1].status = 7  # Unit State "Remove"
@@ -1082,6 +1082,45 @@ def test_unit_pack_compaction_keeps_every_tiles_rows(sprite_install, fake_farm, 
     pack._compact()
     assert pack.garbage == 0 and pack.n == sum(len(v) for v in before.values())
     assert _pack_rows(pack) == before
+
+
+def test_unit_pack_has_mask_matches_the_tuple_array_build(sprite_install, fake_farm):  # noqa: F811
+    """The fromiter build of `has` marks exactly the tiles np.array(list of
+    keys) did, an off-map key dropped; the old construction is the oracle."""
+    scenario = _sloped_scenario()
+    mm = scenario.map_manager
+    w, h = mm.map_width, mm.map_height
+    elevations, proj = render_iso.elevations_and_proj(scenario)
+    cache = IsoChunkCache(scenario, elevations, proj, render_paint.tile_pixels_for_map(w, h), sprites=True)
+    lvl = cache._level(0)
+    units_by_tile = dict(cache.units_by_tile)
+    units_by_tile[(w + 3, -2)] = []
+    pack = native_composite.UnitPack(False, w, h, lvl.proj, units_by_tile, lvl.sprites, 0, cache.elevations)
+    keys = list(units_by_tile) + list(lvl.sprites.by_anchor) + list(lvl.sprites.farm_by_tile)
+    xy = np.array(keys, dtype=np.int64).reshape(-1, 2)
+    on_map = (xy[:, 0] >= 0) & (xy[:, 0] < w) & (xy[:, 1] >= 0) & (xy[:, 1] < h)
+    expected = np.zeros(h * w, dtype=bool)
+    expected[xy[on_map, 1] * w + xy[on_map, 0]] = True
+    assert lvl.sprites.by_anchor and expected.any()
+    assert np.array_equal(pack.has, expected)
+    shared = native_composite.tile_index([units_by_tile], w, h)
+    split = native_composite.UnitPack(
+        False, w, h, lvl.proj, units_by_tile, lvl.sprites, 0, cache.elevations, unit_tiles=shared,
+    )
+    assert np.array_equal(split.has, expected)
+    bare = native_composite.UnitPack(False, w, h, lvl.proj, {}, None, 0, cache.elevations)
+    assert not bare.has.any()
+
+
+def test_a_caches_levels_share_one_unit_tile_index_until_units_change(sprite_install, fake_farm):  # noqa: F811
+    scenario = _sloped_scenario()
+    mm = scenario.map_manager
+    elevations, proj = render_iso.elevations_and_proj(scenario)
+    cache = IsoChunkCache(scenario, elevations, proj, render_paint.tile_pixels_for_map(mm.map_width, mm.map_height), sprites=True)
+    first = cache._unit_tile_index(mm.map_width, mm.map_height)
+    assert cache._unit_tile_index(mm.map_width, mm.map_height) is first
+    cache._units_version += 1
+    assert cache._unit_tile_index(mm.map_width, mm.map_height) is not first, "an in-place units edit must re-index"
 
 
 @pytest.mark.parametrize("bulk", [False, True], ids=["tilewise", "bulk"])

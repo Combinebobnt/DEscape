@@ -26,9 +26,15 @@ content, link the doc instead of summarizing it.
 
 ### Added
 
+- **Map Analysis: units the game moves in from the map edge** (GH #152): lists each unit or resource so close to the map's edge that AoE2:DE moves it inward when it loads the scenario, and where it lands.
+- **Regional unit art** (GH #284): units draw their owner's architecture's look, as in the game: monks, kings, trade carts, merchants, ship sails and ram flags (the Chronicles civilizations' unit lines by the same rule, unchecked in game).
+- **Unit captions** (GH #283): the Units Inspector's Caption box shows and edits a unit's caption, for one unit or every selected one.
+- **Recent files kept** (Settings > General): choose how many scenarios File > Open Recent lists, 1 to 50 (default 10).
+- **Paste from Age of Empires into Return of Rome**: a region or units copied from an Age of Empires or Age of Empires: Definitive Edition scenario shown with Return of Rome's data paste into a Return of Rome scenario, with the terrain, objects and tree looks it showed; walls join, and objects with no match are left out and counted.
 - **Text tool** (Terrain mode): type a line of text on the Tool Options row and click to write it in the picked terrain, reading left to right in the game's view or along the tile grid, at Scale 1 to 8.
 - **Move a selected region**: Ctrl+drag inside a Select region moves its terrain, elevation and units, which stay the same units; it joins a flip or turn as one undo step.
 - **A key per saved macro**: each macro gets its own row in Settings > Keybinds, which runs it at the hovered tile.
+- **Keys in button tooltips**: toolbar and panel buttons whose command has a key show it in their tooltip, such as the Rotate buttons, the Mode and Elevation View rows, Brush size and the Triggers and Garrison buttons, and follow a rebind.
 - **A key per script and addon command**: each gets its own row in Settings > Keybinds, under Scripts or Addons; a key given to one whose file is gone is kept until it returns.
 - **Macro Orientation**: Tools > Macro Orientation runs every macro turned or flipped, so one stamp lays in all eight orientations.
 - **Import Triggers from Scenario** (GH #318): File menu or a trigger's right-click menu. Pick triggers from a file that
@@ -54,11 +60,13 @@ content, link the doc instead of summarizing it.
   forests and rocks drawn in varied looks.
 - **Age of Empires: Definitive Edition scenarios** (GH #313): `.aoescn` files open view-only from
   File > Open or a drop, shown with Return of Rome's data through the same table, which now also
-  covers that game's own shrubs, trees and heroes.
+  covers that game's own shrubs, trees and heroes, and its own grass, sand, dirt, road and forest
+  terrains.
 - **File > Convert to .aoe2scenario…** (GH #315): makes an editable AoE2:DE scenario from an open
   Age of Kings, The Conquerors or HD Edition one, following the game's own editor import as
   measured on The Conquerors files. Triggers are not carried yet; the status log lists everything
-  left out. Also `batch_api.convert_legacy()`.
+  left out, and counts the cliffs the original game left invisible, which AoE2:DE draws. Also
+  `batch_api.convert_legacy()`.
 - **Older scenarios' triggers** (GH #316): an Age of Kings, The Conquerors or HD Edition scenario
   lists its triggers, conditions and effects read-only in Triggers mode, named as in the older games.
 - **Macros** (GH #321): Tools > Record Macro records a run of Terrain mode edits, Place Unit clicks and wall drags, Unit Line and Unit Shape, the Unit Brush,
@@ -131,9 +139,9 @@ content, link the doc instead of summarizing it.
   copying it.
 
 - **Inactive units draw faded** (GH #332): units whose Unit State is not
-  Alive (Remove, Dead, Foundation and the rest) draw faded on the map and
-  minimap, with no garrison flag, and Filters > Show Inactive Units hides
-  them. A unit standing in a faded town centre still draws between its back
+  Alive or Almost Alive (Remove, Dead, Foundation and the rest) draw faded
+  on the map and minimap, with no garrison flag, and Filters > Show
+  Inactive Units hides them. A unit standing in a faded town centre still draws between its back
   and front, and with Farm Terrain Overlay on a faded farm shows only its
   outline.
 - **Objectives panel** (GH #391): lists every trigger objective, header and
@@ -227,6 +235,33 @@ content, link the doc instead of summarizing it.
 
 ### Changed
 
+- **Smaller maps** (GH #162): New Map and Resize Map go down to 16x16 (was 61x61). A size that is not one of the game's own shows a warning, and sizes under 36x36 add a second one: they are not extensively tested and may crash the game.
+- **A straight Cliff drag is front-facing whichever way it goes** (GH #44), as
+  in the game's editor: dragging right to left no longer lays the low back ridge.
+- **The DE bridge's square pieces turn too**: Mirror Map, a pasted region's
+  turn and Flip or Rotate Group now turn its 1x1 ends, rails and middles and
+  its cracked 2x2 pieces with the rest of the bridge.
+- **The minimap leaves GAIA decorations off**: plants, kelp, rocks and other
+  decoration objects get no mark, so the terrain under them shows, as in the
+  game's minimap.
+- **Terrain edges blend as in the game** (GH #13): where two terrains meet,
+  the lower one now fades through the game's own brushed blend shapes, so a
+  dirt patch in grass has soft, irregular edges instead of following the
+  tile diamonds. Uses the game's own blend images; where a game's data has
+  none, the older shapes draw.
+- **Layered tiles blend as in the game** (GH #13): a tile with a layered
+  terrain blends with its neighbours as that terrain, so the layer fades
+  softly across its edges instead of drawing as a hard diamond. A layer of a
+  terrain with no blend pattern of its own (desert, farms) draws through the
+  game's default pattern.
+- **Settings has a Game tab** for the AoE2DE install path and profile folder, moved from General and Mods. The install path now reads as recommended, and while none is set a status bar line says so from launch, with a link to set it.
+- **Paste Region and its Undo and Redo repaint less after the edit** in Elevation and Sloped views: the rest of the map stays drawn instead of being redrawn on the next paint.
+- **Undo and Redo of an elevation edit no longer redraw the map in Flat view**, where elevation isn't drawn.
+- **Moving or turning a just-pasted region redraws the map once instead of twice**, so large pasted regions settle sooner.
+- **Batch scripts: a unit field written directly, not through the edit model, now raises** at the next save or undo once the model holds an edit, instead of saving that unit half-applied. Undo history also uses less memory per unit edit.
+- **Large edits such as Paste Region, Undo and Redo defer full garbage collection** until the editor is idle, so the collection no longer lands inside the edit.
+- **Footprint Outlines at All no longer stutter on large maps**: moving a unit or dragging elevation with
+  outlines around every unit keeps up with the stroke, and switching the outlines on is faster.
 - **Off-grid, Alt and the arrow nudge keep buildings bigger than 1x1 on the tile grid** (GH #163), where AoE2:DE
   draws them whatever their stored position, and the Status Log says so; Map Analysis says where the game draws an off-grid building.
 - **Each move, turn and flip of a just-pasted region is its own undo step**: undoing one puts the paste
@@ -260,6 +295,15 @@ content, link the doc instead of summarizing it.
   as long, about 65 ms less on a 480x480 map.
 - **Smoother first zoom on a fresh map**: terrain blend edges are sized in the background,
   so the view no longer holds for 20-25 ms at a time while it fills in around the screen.
+- **Fewer blurred frames zooming back out in top-down Flat**: after a fast zoom in, a zoom level you
+  passed through before it filled in starts filling in within a third of a second, even while another level is loading.
+- **Fewer blurred frames zooming back out**: after a fast zoom in, the lower zoom levels you passed
+  through finish filling in while the view is still, so zooming back out to them draws them sharp
+  instead of blurred.
+- **Sharper sooner after a fast zoom with units shown**: the zoom level you stop on prepares its unit
+  sprites without a step it only needs later, so at the closer zoom levels it starts drawing sharp about 100 ms sooner.
+- **Faster undo of scattered terrain edits**: in the Elevation view, undoing or redoing a terrain
+  edit spread across the map, such as a long winding Draw stroke, repaints only the parts that changed.
 - **Faster elevation edits under units**: after an elevation change, Stepped and Sloped move
   the unit sprites on the changed ground instead of rebuilding them; redoing a large elevation edit is 9-14% faster.
 - **Faster trigger run labels**: trigger run labels and pinned ruler labels
@@ -271,6 +315,14 @@ content, link the doc instead of summarizing it.
   wall run that reshapes walls beside it are faster on unit-heavy maps.
 - **Faster shared-tile unit edits**: nudging or moving a unit that shares a
   tile with another is faster on unit-heavy maps.
+- **Faster unit edits on large maps**: a unit edit no longer re-walks every unit
+  to redraw wall shapes, so nudging, moving or placing units is faster.
+- **Faster wall edits**: moving, placing or deleting a wall, and moving or deleting a gate, repaints
+  only the area its own art and its reshaped neighbours cover, not a fixed 700 px square.
+- **Faster wall placing and deleting in Stepped and Sloped**: placing a wall, wall run, gate or
+  wall outline, deleting or erasing walls, pasting walls, and undoing or redoing any of these no
+  longer redraws every unit on the map; on a large map the edit itself is about three to six
+  times faster, and its undo or redo about one and a half to three times.
 - **Faster top-down Flat unit edits**: unit edits, walls most of all, no
   longer repaint every cached zoom level; moving or deleting a wall on a large
   map is about twice as fast.
@@ -305,6 +357,8 @@ content, link the doc instead of summarizing it.
   the status log says which of its objects and terrains DEscape shows
   differently and what you can do about it, grouped with counts and example
   names. The technical list for a bug report is in the cache's `meta.json`.
+- **Older data mods** (GH #58): File > Data Mod reads mods saved in an older
+  `.dat` format, VER 7.2 and later, which it could not read before.
 - **Terrain textures match the game's scale** (GH #326): a ground texture
   repeats every 10 tiles at every zoom, as in-game (it was 8 at the default
   zoom and changed at every zoom step), and the closer zoom levels are
@@ -351,6 +405,10 @@ content, link the doc instead of summarizing it.
 
 ### Fixed
 
+- **Unit captions typed in the game's editor** (GH #283): a scenario with a unit caption typed in the AoE2:DE editor no
+  longer refuses unit editing, and each caption saves back in the form it was stored in.
+- **Data mod cache** (GH #58): the data-mod table cache no longer grows forever: a mod's tables unused for 30 days, and
+  leftovers of an interrupted parse, are removed the next time a mod is parsed.
 - **Zooming back out on a busy machine**: zooming back out right after changing zoom level no
   longer hitches while the CPU is heavily loaded.
 - **Closing the app**: DEscape no longer risks a rare crash after its window closes.
@@ -521,7 +579,8 @@ content, link the doc instead of summarizing it.
   instead of leaving them behind where they could block the wall fill, and
   turning, flipping, deleting or cutting it (Rotate, the Rotation field, a
   turn during a drag, Flip, Rotate Group, Delete, Cut and Find's Delete)
-  takes them too, turned onto the gate's new ends.
+  takes them too, turned onto the gate's new ends. Mirroring the map,
+  turning a pasted region or changing the gate's owner keeps them its own.
 - **The Move preview shows the shape a dragged wall lands as** (GH #347),
   and the walls it reshapes, while you drag.
 - **A unit edit that fails partway is undone whole** (GH #346): if a tool's

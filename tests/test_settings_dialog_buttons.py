@@ -586,7 +586,24 @@ def test_reset_general_keeps_the_install_path(dialog_window, tmp_path) -> None:
     assert settings.get_zoom_centered_on_cursor() is True
     assert dialog.zoom_cursor_radio.isChecked()
     assert yaml.safe_load(settings.CONFIG_PATH.read_text())["aoe2de_install"] == str(tmp_path)
-    assert "install path is not reset" in _button(dialog, "Reset").toolTip()
+
+
+def test_the_game_tab_has_nothing_to_reset(dialog_window, tmp_path) -> None:
+    """TASK-778: its folders apply on their own buttons, so Reset is greyed there and back on elsewhere."""
+    import yaml
+
+    from descape import asset_source
+
+    dialog, _window = dialog_window
+    asset_source.save_install_path_to_config(tmp_path)
+    _tab(dialog, "Game")
+    reset = _button(dialog, "Reset")
+    assert not reset.isEnabled()
+    assert "nothing to reset" in reset.toolTip()
+    dialog._reset_tab()  # a direct call is a no-op too
+    assert yaml.safe_load(settings.CONFIG_PATH.read_text())["aoe2de_install"] == str(tmp_path)
+    _tab(dialog, "General")
+    assert reset.isEnabled()
 
 
 def test_the_double_click_rename_box_writes_its_setting_and_resets_on(dialog_window) -> None:
@@ -613,7 +630,6 @@ def test_reset_mods_keeps_the_profile_folder(dialog_window, tmp_path) -> None:
     assert settings.get_data_mod_hide_unchanged() is False
     assert not dialog.data_mod_hide_unchanged_check.isChecked()
     assert yaml.safe_load(settings.CONFIG_PATH.read_text())["aoe2de_profile"] == str(tmp_path)
-    assert "profile folder is not reset" in _button(dialog, "Reset").toolTip()
 
 
 def test_every_key_reset_keeps_has_its_tabs_tooltip_note() -> None:

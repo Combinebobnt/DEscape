@@ -1256,7 +1256,7 @@ def test_new_map_choice_returns_a_copy() -> None:
 
 
 @pytest.mark.parametrize("raw, expected", [
-    ("new_map: {tiles: 10}\n", {"tiles": 61}),
+    ("new_map: {tiles: 10}\n", {"tiles": 16}),
     ("new_map: {tiles: 9999}\n", {"tiles": 480}),
     ("new_map: {tiles: big}\n", {}),
     ("new_map: {tiles: true}\n", {}),

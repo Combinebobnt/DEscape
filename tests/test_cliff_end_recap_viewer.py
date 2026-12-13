@@ -431,6 +431,7 @@ def test_deleting_a_cliff_and_a_wall_reshapes_both_neighbours_in_one_record():
         # Literal, so the file is integer-only (the fixture's GAIA wall 102 is radian).
         next(u for u in _gaia(window) if u.reference_id == 102).rotation = 2.0
         model = window._ensure_unit_edits()
+        model.resync_states()
         with window._unit_edit(model, "Add", [1]):
             row = {x: model.add(1, _STONE_WALL, x + 0.5, 40.5, rotation=0.0 if 40 < x < 46 else 2.0) for x in range(40, 47)}
         records = len(window.edit_history.records)

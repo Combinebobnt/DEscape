@@ -14,13 +14,15 @@ larger overshoot goes first. A step that would land on a node already in the
 path is not taken. The walk loops, so a fast drag that skips tiles between
 mouse-move events still emits every intermediate node.
 
-**The drag direction picks the facing.** A piece's size is which way its
-face points (`cliff_connectivity.leg_tall()`), and a run keeps its face on
-one side, so each path edge is tall or thin by the direction it was drawn in
-(`edge_tall()`) and each node's piece is a lookup on its typed arms
-(`resolve_shape()`). The same line drawn the other way is the other facing.
-A straight alternates its two art twins by footprint position, never by path
-index, so a growing drag cannot shuffle them.
+**A straight drag is front-facing whichever way it goes**, as in the game's
+editor (GH #44). A piece's size is which way its face points
+(`cliff_connectivity.leg_tall()`), and a run keeps its face on one side, so
+the run takes the side that makes its first step tall (`front_side()`), each
+later edge is tall or thin by its direction on that side (`edge_tall()`), and
+each node's piece is a lookup on its typed arms (`resolve_shape()`). A turn
+onto the other axis can come out thin: a drag east then north has a back-facing
+north leg. A straight alternates its two art twins by footprint position,
+never by path index, so a growing drag cannot shuffle them.
 
 **The press tile is a centre.** The first piece is centred on it, clamped
 onto the map, and slid off any existing cliff it would overlap while still
@@ -67,7 +69,7 @@ from dataclasses import dataclass, field
 from functools import cache
 
 from descape import cliff_catalog, cliff_connectivity, unit_sprites
-from descape.cliff_connectivity import DRAG_FACE_SIDE, edge_tall, leg_tall
+from descape.cliff_connectivity import edge_tall, front_side, leg_tall
 from descape.render_units import span_anchor, unit_tile_bounds
 from descape.terrain_palette import TREE_UNIT_IDS, tile_span
 
@@ -592,14 +594,18 @@ class ChainStroke:
             return self._lay(self._side_override)
         if self._anchor is not None:
             return self._lay(self._anchor_side())
-        plan = self._lay(DRAG_FACE_SIDE)
+        plan = self._lay(self._front_side())
         if self._steps and plan.start_touches and not plan.start_joined:
-            # A free start beside a cliff whose facing the default side cannot
+            # A free start beside a cliff whose facing the front side cannot
             # continue: the other side's, if that one joins it.
-            other = self._lay(-DRAG_FACE_SIDE)
+            other = self._lay(-plan.side)
             if other.start_joined:
                 return other
         return plan
+
+    def _front_side(self) -> int:
+        """The side that makes the first step tall, so a straight is front-facing either way (GH #44)."""
+        return front_side(self._steps[0]) if self._steps else 1
 
     def _anchor_side(self) -> int:
         """An end cap keeps its own run's side. A lone piece takes the side
@@ -609,7 +615,7 @@ class ChainStroke:
         suffix = cliff_catalog.suffixes().get(cliff.unit_const)
         arms = self._existing_arms(self._anchor)
         if suffix is None or len(arms) > 1:
-            return DRAG_FACE_SIDE
+            return self._front_side()
         if arms:
             (arm,) = arms
             # The run that ends on this cap arrived travelling away from its arm.
@@ -618,8 +624,8 @@ class ChainStroke:
             travel, tall = self._steps[0], leg_tall(suffix, self._steps[0])
         else:
             # A thin piece's broadside is tall only nominally: no cap there.
-            return DRAG_FACE_SIDE
-        return DRAG_FACE_SIDE if edge_tall(travel, DRAG_FACE_SIDE) == tall else -DRAG_FACE_SIDE
+            return self._front_side()
+        return 1 if edge_tall(travel, 1) == tall else -1
 
     # -- pieces and layout ---------------------------------------------------
 

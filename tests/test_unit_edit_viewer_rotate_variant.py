@@ -693,6 +693,7 @@ def _fresh_canvas(window, style: str, sprites: bool = True) -> np.ndarray:
 
 
 @pytest.mark.parametrize("style", ["Stepped", "Sloped"])
+@pytest.mark.quick_keep(style="Stepped")
 def test_four_gate_rotates_repaint_like_a_fresh_render_with_sprites(style, gate_art) -> None:
     """GH #78 step 12 and GH #12 step 3 outside Flat: every orientation swap
     changes the gate's footprint and art, and must leave no stale fragment."""

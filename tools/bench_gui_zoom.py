@@ -105,14 +105,23 @@ TASK-031.82's margin-chunk bench. Each margin chunk records level_warmed and pri
 start, and GATES' margin_warm block lists the deferrals. The viewer's pending level defers
 for at most margin_warm.PENDING_DEFER_MAX_MS from when it became pending, while it stays
 pending (TASK-031.82 D7, GATES pending_cap_ms); --no-pending-cap drops that deadline, the
-control for the cap's check. GATES' margin_warm starts record each load entry's start
+control for the cap's check. On top-down Flat (no native prime) a level keeps that deadline
+after it stops being pending, even while another level is (TASK-031.105's B2, GATES lapsed_cap
+and lapsed_while_pending): --no-lapsed-cap drops it (B0), --hold-lapse-while-pending drops it
+while another level is pending (B). GATES' margin_warm lists each tick run past a deadline in
+deadline_run_events ({t, mip, pending}, pending read at the event) beside deadline_runs.
+GATES' margin_warm starts record each load entry's start
 ({t, mip, chunks, pending, deadline, refused}); --freeze-pending-deadline hands the entry its
 deadline as read at start, as before D7 was read per tick, the control for the r3 defect.
 GATES' placeholder_passes list each placeholder wait as a visit ({mip, start, end, end_kind}:
 sharp, superseded or still open at the pass end) beside worst_wait_ms. The pending level's
 warm chain carries no pack derive (TASK-031.91 A1); --pending-pack keeps it, the A arm, and
 GATES pending_chain_pack records which. Level-warm installs are tagged by job kind
-(`install-walk`, `install-pack`, `install-native`, `install-flush`).
+(`install-walk`, `install-pack`, `install-native`, `install-flush`). A load warm dropped at a
+level below the anchor's coarser neighbour resumes as a return entry (TASK-031.104 R1, GATES
+return_warm); --no-return-warm stashes nothing, the B0 arm. GATES' margin_warm counts
+return_stashes and return_starts, lists return_events ({t, mip, kind, chunks}), and each start
+carries its kind (load, reach or return).
 
 --profile-paint N wraps MapCanvasItem.paint in cProfile and prints the N
 slowest paints' top 25 by cumtime (cProfile inflates every figure; read it for
@@ -158,6 +167,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from collections import Counter
 from dataclasses import asdict, dataclass, field
@@ -198,6 +208,8 @@ CHUNK_PHASES = ("composite", "prepare", "join")
 MARGIN_TICK = "TASK-031.10/031.11 margin-warm tick"
 # margin_warm.BUDGET_MS; the live recorder replaces it with the imported value.
 MARGIN_WARM_BUDGET_MS = 8.0
+# The GUI-thread atom a margin chunk should fit (TASK-031.94/031.102).
+ATOM_MS = 3.0
 # A full collection holding a click: its signature (TASK-031.18 is Done, so a recurrence routes here).
 GC_GEN2 = "gc gen2 (TASK-031.81)"
 
@@ -389,10 +401,58 @@ class WarmChunk:
     # At the chunk's start (TASK-031.82 D3/D6): cache.level_warmed(mip), cache.native_primed(mip).
     level_warmed: bool | None = None
     primed: bool | None = None
+    # Over the chunk's own GUI-thread spans (TASK-031.102 D2): thread CPU, collections by thread,
+    # and the GUI thread's voluntary/involuntary context switches (None off Linux).
+    cpu_ms: float = 0.0
+    gc_ms: float = 0.0
+    gc_other_ms: float = 0.0
+    gc_n: int = 0
+    vcsw: int | None = None
+    ivcsw: int | None = None
+    spans: list = field(default_factory=list)
 
     @property
     def identity(self) -> str:
         return f"mip {self.mip} ({self.cx},{self.cy}) {self.path} {self.warmer}".rstrip()
+
+    @property
+    def wait_ms(self) -> float:
+        """Wall time neither the GUI thread's CPU nor another thread's collection explains."""
+        return self.ms - self.cpu_ms - self.gc_other_ms
+
+
+def _thread_switches() -> tuple[int, int] | None:
+    """The calling thread's (voluntary, involuntary) context switches; None where RUSAGE_THREAD is missing."""
+    try:
+        import resource
+
+        ru = resource.getrusage(resource.RUSAGE_THREAD)
+    except (ImportError, AttributeError, OSError):
+        return None
+    return ru.ru_nvcsw, ru.ru_nivcsw
+
+
+def attribute_gc(chunk: WarmChunk, gc_spans, gui_ident: int) -> None:
+    """Fills chunk.gc_ms/gc_other_ms/gc_n from (start, end, generation, thread) collections overlapping its spans."""
+    gui = other = 0.0
+    n = 0
+    for g0, g1, _gen, ident in gc_spans:
+        lap = sum(max(0.0, min(g1, s1) - max(g0, s0)) for s0, s1 in chunk.spans)
+        if lap <= 0.0:
+            continue
+        n += 1
+        if ident == gui_ident:
+            gui += lap * 1000
+        else:
+            other += lap * 1000
+    chunk.gc_ms, chunk.gc_other_ms, chunk.gc_n = gui, other, n
+
+
+def chunk_attribution_line(chunk: WarmChunk) -> str:
+    sw = "-" if chunk.vcsw is None else f"{chunk.vcsw} / {chunk.ivcsw}"
+    return (f"chunk {chunk.identity}: wall {chunk.ms:.1f} / cpu {chunk.cpu_ms:.1f} / gc(GUI) {chunk.gc_ms:.1f}"
+            f" / gc(other) {chunk.gc_other_ms:.1f} / wait {chunk.wait_ms:.1f} ms; gc_n {chunk.gc_n};"
+            f" vcsw / ivcsw {sw}")
 
 
 @dataclass
@@ -467,7 +527,7 @@ def is_marker(act: Activity) -> bool:
     """A zero-cost level marker, not a build and never G1-excluding."""
     words = act.detail.split()
     return (act.kind == "level" and len(words) > 1
-            and (words[1].startswith((PLACEHOLDER_KIND, "drop-")) or words[1] == "refine"))
+            and (words[1].startswith((PLACEHOLDER_KIND, "drop-", "return-")) or words[1] in ("refine", "deadline-run")))
 
 
 def _overlap(a0: float, a1: float, b0: float, b1: float) -> float:
@@ -1140,6 +1200,9 @@ class _Recorder:
         self.placeholder_paints: list[float] = []
         self._saved: list[tuple[object, str, object]] = []
         self._gc_t0: dict[int, float] = {}
+        # (start, end, generation, thread ident) per collection; the recorder is built on the GUI thread.
+        self.gc_spans: list[tuple[float, float, int, int]] = []
+        self.gui_ident = threading.get_ident()
         self.profile_paint = profile_paint
         self.profile_frame = profile_frame
         self.profile_warm = profile_warm
@@ -1151,6 +1214,11 @@ class _Recorder:
         self.margin_deferrals: list[dict] = []
         # {t, mip, chunks, pending, deadline, refused} per _load_warmer.start() (TASK-031.82 r4).
         self.margin_starts: list[dict] = []
+        # {t, mip, pending} per warm tick run past its defer deadline (TASK-031.105); pending read at the event.
+        self.deadline_run_events: list[dict] = []
+        # {t, mip, kind, chunks} per return-stash / return-start marker (TASK-031.104).
+        self.return_events: list[dict] = []
+        self._pending_reader = None
         self._margin_levels: set[int] = set()
         self._margin_tick: Activity | None = None
         self._chunk_active: WarmChunk | None = None
@@ -1230,6 +1298,8 @@ class _Recorder:
 
         from descape import margin_warm, perf_trace
 
+        self._pending_reader = getattr(window, "_pending_level", None)
+
         if self.fills is not None:
             self.fills.window = window
 
@@ -1257,10 +1327,13 @@ class _Recorder:
                 if freeze_deadline and defer_deadline is not None:
                     defer_deadline = functools.partial(_constant, defer_deadline())
                 original(cache, mip, chunks, *a, defer_deadline=defer_deadline, **k)
+                # Set before start() by the reach and return paths (TASK-031.104), so a start is never misread.
+                kind = ("reach" if getattr(window, "_reach_running", None) is not None
+                        else "return" if getattr(window, "_return_running", None) is not None else "load")
                 self.margin_starts.append({
                     "t": t, "mip": mip, "chunks": len(chunks), "pending": mip == window._pending_level(),
                     "deadline": None if defer_deadline is None else defer_deadline(),
-                    "refused": not warmer.is_active,
+                    "refused": not warmer.is_active, "kind": kind,
                 })
             return wrapper
 
@@ -1273,12 +1346,22 @@ class _Recorder:
         """Raw process-wide attribution, including first chunks warmed during load."""
         from descape import margin_warm
 
+        for chunk in self.margin_chunks:
+            attribute_gc(chunk, self.gc_spans, self.gui_ident)
         return {
             "chunks": [asdict(c) for c in self.margin_chunks],
             "deferrals": self.margin_deferrals,
             "deferral_count": margin_warm.deferrals,
+            "deadline_runs": getattr(margin_warm, "deadline_runs", None),
+            "deadline_run_events": self.deadline_run_events,
+            "return_stashes": _return_counter("return_stashes"),
+            "return_starts": _return_counter("return_starts"),
+            "return_events": self.return_events,
             "starts": self.margin_starts,
             "ticks": [dict(asdict(a), ms=a.ms) for a in self.activities if a.kind == "margin-warm"],
+            # Unit pack builds, for "a chunk with the pack inside" (TASK-031.102 H1).
+            "packs": [{"start": a.start, "end": a.end, "ms": a.ms, "detail": a.detail} for a in self.activities
+                      if a.kind == "level" and a.detail.split(" ")[1:2] == ["pack"]],
             "clicks": [asdict(c) for c in clicks],
             "passes": {name: {"start": start, "end": end} for name, (start, end, _pending) in bounds.items()},
         }
@@ -1344,6 +1427,7 @@ class _Recorder:
                     prof = cProfile.Profile() if rec.profile_warm else None
                 rec._chunk_active = chunk
                 result = None
+                sw0, cpu0 = _thread_switches(), time.thread_time()
                 t0 = now()
                 try:
                     if prof is not None:
@@ -1355,6 +1439,12 @@ class _Recorder:
                         prof.disable()
                     chunk.end = now()
                     chunk.ms += (chunk.end - t0) * 1000
+                    chunk.cpu_ms += (time.thread_time() - cpu0) * 1000
+                    chunk.spans.append((t0, chunk.end))
+                    sw1 = _thread_switches() if sw0 is not None else None
+                    if sw1 is not None:
+                        chunk.vcsw = (chunk.vcsw or 0) + sw1[0] - sw0[0]
+                        chunk.ivcsw = (chunk.ivcsw or 0) + sw1[1] - sw0[1]
                     if prepare and result is not None:
                         chunk.path = "pooled"
                     if prepare and result is None:
@@ -1497,6 +1587,11 @@ class _Recorder:
                 rec.activities.append(Activity(t - ms / 1000, t, "level", f"{mip} {kind} ({where})", dict(split or {}), where))
                 if where == "margin-warm" and rec._margin_tick is not None:
                     rec._margin_tick.levels.append(LevelEvent(mip, kind, ms, split=dict(split or {}), where=where))
+                if kind == "deadline-run":
+                    pending = rec._pending_reader() if rec._pending_reader is not None else None
+                    rec.deadline_run_events.append({"t": t, "mip": mip, "pending": pending})
+                if kind.startswith("return-"):
+                    rec.return_events.append({"t": t, "mip": mip, "kind": kind, "chunks": tiles})
                 return original(kind, mip, ms, tiles, split)
             return wrapper
 
@@ -1594,8 +1689,14 @@ class _Recorder:
         if phase == "start":
             self._gc_t0[gen] = time.perf_counter()
         elif gen in self._gc_t0:
-            t0 = self._gc_t0.pop(gen)
-            self.activities.append(Activity(t0, time.perf_counter(), "gc", f"gen{gen}"))
+            t0, t1 = self._gc_t0.pop(gen), time.perf_counter()
+            self.activities.append(Activity(t0, t1, "gc", f"gen{gen}"))
+            # Every generation on every thread, for the per-chunk gc columns (TASK-031.102 D2).
+            self.gc_spans.append((t0, t1, gen, threading.get_ident()))
+
+    def margin_attribution_lines(self) -> list[str]:
+        """One line per margin chunk over the 3 ms atom: wall / cpu / gc(GUI) / gc(other) / wait / switches."""
+        return [f"  {chunk_attribution_line(c)}" for c in self.margin_chunks if c.ms > ATOM_MS]
 
     @staticmethod
     def residual(view) -> float | None:
@@ -1797,6 +1898,8 @@ def _finish_report(output, frozen, rec, bench, bounds) -> None:
     output.append("--- tail: input quiet, after the gates")
     output += [f"  {ln}" for ln in bench.flush()]
     gate["margin_warm"] = rec.margin_data(bench.clicks, bounds)
+    output.append(f"--- margin chunks over {ATOM_MS:g} ms: wall / cpu / gc / wait (TASK-031.102 D2)")
+    output += rec.margin_attribution_lines()
     gate["diagnostics"] = rec.diagnostics()
     if rec.fills is not None:
         gate["fill_attribution"] = rec.fills.data(bounds, rec.frames, rec.activities)
@@ -1817,7 +1920,7 @@ def apply_module_arms(args, monkeypatch=None) -> None:
 
     from descape import level_warm, margin_warm
     from testkit.render_family import set_render_cache_global
-    from testkit.viewer_family import set_viewer_global
+    from testkit.viewer_family import set_viewer_global, viewer_global_bound
 
     mp = monkeypatch if monkeypatch is not None else pytest.MonkeyPatch()
     # The pending level's chain without its pack (TASK-031.91 A1); --pending-pack is the A arm.
@@ -1840,6 +1943,29 @@ def apply_module_arms(args, monkeypatch=None) -> None:
     # is V5's control, the viewer then passing no deadline (a6755d9's unbounded deferral).
     if args.no_margin_fix or args.no_pending_cap:
         mp.setattr(margin_warm, "PENDING_DEFER_MAX_MS", None)
+    # A lapsed pending level keeps its D7 deadline without a native prime (TASK-031.105); --no-lapsed-cap
+    # is B0, --hold-lapse-while-pending B (held while another level is pending). An older --root has neither.
+    if args.no_lapsed_cap and viewer_global_bound("LAPSED_PENDING_CAP"):
+        set_viewer_global(mp, "LAPSED_PENDING_CAP", False)
+    if args.hold_lapse_while_pending and viewer_global_bound("LAPSED_CAP_WHILE_PENDING"):
+        set_viewer_global(mp, "LAPSED_CAP_WHILE_PENDING", False)
+    # Return entries (TASK-031.104 R1); --no-return-warm is B0. An older --root has none.
+    if args.no_return_warm and viewer_global_bound("RETURN_WARM"):
+        set_viewer_global(mp, "RETURN_WARM", False)
+
+
+def _return_counter(name: str) -> int | None:
+    """A TASK-031.104 product counter, None on an older --root without it."""
+    from testkit.viewer_family import viewer_global, viewer_global_bound
+
+    return viewer_global(name) if viewer_global_bound(name) else None
+
+
+def _lapsed_gate(name: str) -> bool | None:
+    """A viewer switch's value (TASK-031.105, TASK-031.104), None on an older --root without it."""
+    from testkit.viewer_family import viewer_global, viewer_global_bound
+
+    return viewer_global(name) if viewer_global_bound(name) else None
 
 
 def _input_pack_slice() -> int | None:
@@ -1944,6 +2070,8 @@ def _run_combo(args, style: str, sprites: bool, passes: list[str]):
             f" input pack slice {_input_pack_slice()},"
             f" native prime {'off' if args.no_margin_fix else 'on'}, margin defer {'off' if args.no_margin_fix else 'on'},"
             f" pending cap {margin_warm.PENDING_DEFER_MAX_MS}{' read at start' if args.freeze_pending_deadline else ''},"
+            f" lapsed cap {_lapsed_gate('LAPSED_PENDING_CAP')}, lapsed while pending {_lapsed_gate('LAPSED_CAP_WHILE_PENDING')},"
+            f" return warm {_lapsed_gate('RETURN_WARM')},"
             f" marker prime {'on' if marker_prime else 'off'}, live masks {'on' if live_masks else 'off'}"
             f"{', fill attribution on' if args.fill_attribution else ''}"
             f"{f', blit trace {args.blit_trace}' if args.blit_trace else ''}"
@@ -2066,6 +2194,9 @@ def _run_combo(args, style: str, sprites: bool, passes: list[str]):
             "native_prime": render_cache_leveled.WARM_NATIVE_INPUTS, "margin_defer": margin_warm.DEFER_COLD_FIRST,
             "pending_cap_ms": margin_warm.PENDING_DEFER_MAX_MS,
             "pending_deadline_frozen": args.freeze_pending_deadline,
+            "lapsed_cap": _lapsed_gate("LAPSED_PENDING_CAP"),
+            "lapsed_while_pending": _lapsed_gate("LAPSED_CAP_WHILE_PENDING"),
+            "return_warm": _lapsed_gate("RETURN_WARM"),
             "pending_chain_pack": viewer_global("PENDING_CHAIN_PACK"), "level_warm_passes": warm_json,
             "marker_prime": marker_prime, "live_masks": live_masks,
             "runtime": runtime,
@@ -2160,6 +2291,15 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--no-pending-cap", action="store_true",
                         help="the pending level's cold-first defer has no deadline (TASK-031.82 D7's control,"
                         " V5 must fail on it; the app caps it at margin_warm.PENDING_DEFER_MAX_MS)")
+    parser.add_argument("--no-lapsed-cap", action="store_true",
+                        help="a level that stops being pending drops its D7 deadline on top-down Flat too"
+                        " (TASK-031.105's B0; the app keeps it, viewer_load_warm.LAPSED_PENDING_CAP)")
+    parser.add_argument("--hold-lapse-while-pending", action="store_true",
+                        help="a lapsed level's deadline is held off while another level is pending (TASK-031.105's"
+                        " B; the app keeps it, viewer_load_warm.LAPSED_CAP_WHILE_PENDING)")
+    parser.add_argument("--no-return-warm", action="store_true",
+                        help="a dropped coarser load warm is not kept for the way back out (TASK-031.104's B0;"
+                        " the app keeps it, viewer_load_warm.RETURN_WARM)")
     parser.add_argument("--freeze-pending-deadline", action="store_true",
                         help="the load entry's deferral deadline is read once at its start, not each tick"
                         " (TASK-031.82 r3's D7, the defect count's control; the app reads it per tick)")
@@ -2197,7 +2337,8 @@ def child_command(args, style: str, sprites: str, passes: list[str]) -> list[str
         cmd += ["--core-dir", str(args.core_dir)]
     for flag in ("allow_numpy", "no_placeholders", "no_preframes", "no_reach", "no_input_budget", "no_margin_fix",
                  "no_pending_cap", "freeze_pending_deadline", "fill_attribution", "pending_pack", "no_marker_prime",
-                 "no_input_pack_slice", "no_live_masks", "cold_layer_mask"):
+                 "no_input_pack_slice", "no_live_masks", "cold_layer_mask", "no_lapsed_cap", "hold_lapse_while_pending",
+                 "no_return_warm"):
         if getattr(args, flag):
             cmd.append(f"--{flag.replace('_', '-')}")
     return cmd

@@ -164,7 +164,7 @@ class _ViewerFileMixin:
     def _cross_game_refusal(self, block) -> str:
         """Why a clipboard block copied from the other game's file may not be pasted here, or "".
         Compares the two files' own games, not the shown data: a locked view's copy keeps its file's ids,
-        except one shown through an id map (TASK-515.08), which is legacy and so pastes nowhere either."""
+        except one shown through an id map, which is the map's game's (TASK-766) and pastes into its documents."""
         copied_legacy = getattr(block, "legacy", False)
         # The reverse, any block onto a legacy document, is refused in paste_region(), so here_legacy only when copied_legacy.
         here_legacy = copied_legacy and self._file_is_legacy()
@@ -172,12 +172,12 @@ class _ViewerFileMixin:
         return game_dataset.cross_game_refusal(copied, copied_legacy, self._file_game_dataset(), here_legacy, "Copied", "pasted")
 
     def _with_file_game(self, block):
-        """`block` stamped with the open file's own game, which its ids belong to (GH #67).
-        A region block also carries whether that file is pre-DE (TASK-429) and shown through an
-        id map (TASK-515.08); trigger blocks have no such field."""
+        """`block` stamped with the open file's own game, which its ids belong to (GH #67); a region block's
+        stamp, pre-DE flag and id map's game are region_clipboard.stamp_fields()'. Trigger blocks have no such field."""
         if isinstance(block, region_clipboard.RegionBlock):
             mapped = getattr(self.scenario, "id_map", None) is not None
-            return dataclasses.replace(block, dataset=self._file_game_dataset(), legacy=self._file_is_legacy(), mapped=mapped)
+            return dataclasses.replace(
+                block, **region_clipboard.stamp_fields(self._file_game_dataset(), self._file_is_legacy(), mapped, game_dataset.active()))
         return dataclasses.replace(block, dataset=self._file_game_dataset())
 
     def _file_is_legacy(self) -> bool:
@@ -691,7 +691,7 @@ class _ViewerFileMixin:
         if len(paths) > 1 and self.scenario is not before:
             message = f"Opened {paths[0].name}; skipped {len(paths) - 1} other dropped file(s)"
             self._log_status(message)
-            self.statusBar().showMessage(message)
+            self.statusBar().showMessage(message, 10000)  # timed: it hides the install notice while shown
 
     def _clear_recent_files(self) -> None:
         settings.clear_recent_files()
@@ -1051,7 +1051,8 @@ class _ViewerFileMixin:
         self.map_view.release_held_pan()
         prebuild_owed = self._unit_model_prebuild.is_active
         self._unit_model_prebuild.cancel()
-        gc_hold.reset()
+        # Not a document boundary: an edit whose preflight first-parses stays one scope (TASK-610).
+        gc_hold.reset(keep_edit=True)
         was_busy, self._busy = self._busy, True
         self._first_parse_running = True
         dialog = None
@@ -1069,6 +1070,7 @@ class _ViewerFileMixin:
                 dialog.deleteLater()
             self._first_parse_running = False
             self._busy = was_busy
+            gc_hold.reengage_edit()
             self.map_view.hold_preframes(False)
             # A closed window's closeEvent stopped the poll; a repoll would re-arm its warms.
             if self.isVisible():

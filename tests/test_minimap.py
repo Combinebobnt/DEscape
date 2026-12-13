@@ -15,7 +15,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from descape import asset_source, minimap
+from descape import asset_source, minimap, unit_kind
 from descape.render_units import NON_BUILDING_SPAN, unit_mark_color, unit_tile_bounds
 from descape.terrain_palette import (
     BUILDING_TILE_SPANS,
@@ -118,6 +118,29 @@ def test_a_tree_is_dark_green_and_a_resource_has_its_own_colour(no_install) -> N
     assert tuple(rgb[6, 6]) == TREE_COLOR, "a player's tree is still a tree"
 
 
+def _decoration_const():
+    return next(c for c in sorted(unit_kind.decoration_consts()) if tile_span(c, NON_BUILDING_SPAN) == (1, 1))
+
+
+def test_gaia_decoration_leaves_its_terrain_showing_but_a_players_does_not(no_install) -> None:
+    """TASK-771: GAIA plants and kelp turned a whole shallows area GAIA grey."""
+    decoration = _decoration_const()
+    units = [[] for _ in range(9)]
+    units[0] += [SyntheticUnit(1.5, 1.5, decoration), SyntheticUnit(3.5, 2.5, _tree_const())]
+    units[4].append(SyntheticUnit(6.5, 6.5, decoration))
+    terrain_only, _ = minimap.minimap_rgb(_scenario(), UnitFilter())
+    rgb, _ = minimap.minimap_rgb(_scenario(units), UnitFilter())
+    assert tuple(rgb[1, 1]) == tuple(terrain_only[1, 1])
+    assert tuple(rgb[2, 3]) == TREE_COLOR, "a GAIA tree keeps its mark"
+    assert tuple(rgb[6, 6]) == PLAYER_COLORS[4], "a player's decoration keeps its mark"
+
+
+def test_decoration_is_class_14_minus_trees_and_coloured_resources() -> None:
+    decoration = unit_kind.decoration_consts()
+    assert {1981, 1351, 1033, 623, 301} <= decoration, "TASK-771's measured Corlis consts"
+    assert not decoration & (TREE_UNIT_IDS | set(RESOURCE_COLORS))
+
+
 def test_units_the_filters_hide_are_left_out(no_install) -> None:
     tree = _tree_const()
     house = _const_with_span((2, 2))
@@ -151,6 +174,8 @@ def _reference_rgb(scenario, unit_filter: UnitFilter) -> np.ndarray:
     for player_id, units in enumerate(scenario.unit_manager.units):
         color = scenario.player_colors[player_id]
         kept = [u for u in units if unit_filter.matches(player_id, u)]
+        if player_id == 0:
+            kept = [u for u in kept if u.unit_const not in unit_kind.decoration_consts()]
         for wanted_single in (True, False):
             for unit in kept:
                 if (tile_span(unit.unit_const, NON_BUILDING_SPAN) == (1, 1)) != wanted_single:
@@ -165,7 +190,7 @@ def _reference_rgb(scenario, unit_filter: UnitFilter) -> np.ndarray:
 @pytest.mark.parametrize("show_garrisoned", [True, False])
 def test_the_vectorised_paths_match_a_per_unit_loop(no_install, show_garrisoned: bool) -> None:
     rng = random.Random(54)
-    consts = [_tree_const(), _resource_const(), 4, 83, _const_with_span((2, 2)), _const_with_span((3, 3))]
+    consts = [_tree_const(), _resource_const(), 4, 83, _const_with_span((2, 2)), _const_with_span((3, 3)), _decoration_const()]
     units = [[] for _ in range(9)]
     for i in range(400):
         player = rng.randrange(9)

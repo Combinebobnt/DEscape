@@ -62,7 +62,7 @@ from descape.catalog_browser import CatalogBrowserView
 from descape.terrain_palette import portrait_rgb
 from descape.unit_card import _MIXED_TEXT, UnitCard
 from descape.unit_filter import GAIA_PLAYER_ID, MAX_PLAYER_ID
-from descape.unit_model import capture_flag_of
+from descape.units_panel_caption import _UnitsPanelFieldRowsMixin
 from descape.viewer_common import (
     FocusWheelComboBox,
     FontScaledWidth,
@@ -96,22 +96,6 @@ _ROTATION_TOOLTIP = (
     "step; a gate turns on release), or scroll over it to step."
 )
 
-# GH #186: how a CHOICE row reads its raw value. getattr and capture_flag_of
-# because a test fake has neither field and a pre-1.59 unit has no capture flag.
-_CHOICE_READERS = {
-    "status": lambda unit: getattr(unit, "status", 2),
-    "capture_flag": capture_flag_of,
-}
-# A stored value the row has no label for: shown, selected, never rewritten.
-_OTHER_CHOICE = "Other ({value})"
-# UnitFieldSpec.requires_codec_field -> why the row is disabled in a file without it.
-_CODEC_FIELD_TOOLTIPS = {
-    "garrisoned_in_id": "This scenario's format stores no garrison: Age of Empires (1997) units are never inside another.",
-    "capture_flag": (
-        "Capture Flag needs a scenario saved by the September 2026 game update (version 1.59). "
-        "File > Convert to Version 1.59 upgrades a 1.58 one."
-    ),
-}
 
 # unit_fields.FIELDS rows the header shows instead of the field grid (GH #148).
 _HEADER_FIELDS = ("name", "unit_const")
@@ -255,7 +239,9 @@ def _readonly_rotation_tooltip(unit_const: int) -> str:
     return "Only one graphic variant: nothing to change. Shown raw, not editable."
 
 
-class UnitsPanel(QWidget):
+class UnitsPanel(
+    _UnitsPanelFieldRowsMixin, QWidget,
+):
     # Re-measured for GH #68 at the test font: the inspector holds it, the
     # selection card's 334 px without an install plus 34 px of frame,
     # scrollbar and margins (368); the catalog browser's class row needs 342.
@@ -842,6 +828,10 @@ class UnitsPanel(QWidget):
                 )
                 grid.addWidget(combo, row, 1)
                 self.unit_field_editors[spec.field_id] = combo
+            elif spec.kind == unit_fields.STRING:  # Caption (GH #283)
+                edit = self._build_caption_row(spec)
+                grid.addWidget(edit, row, 1)
+                self.unit_field_editors[spec.field_id] = edit
             else:  # FLOAT: X, Y or Z
                 spin = _CoordSpinBox()
                 spin.setDecimals(spec.decimals)
@@ -1066,6 +1056,11 @@ class UnitsPanel(QWidget):
             self.unit_field_labels["rotation"].setToolTip("")
             self.selection_card.clear()
             self.hide_garrison()
+            self._populating = True
+            try:
+                self._apply_caption_field(None)
+            finally:
+                self._populating = False
             self._apply_slot()
             return
         unit = entry.unit
@@ -1097,6 +1092,7 @@ class UnitsPanel(QWidget):
                 spin.setRange(*self._coordinate_range(field_id, [value]))
                 spin.setValue(value)
             self._apply_choice_fields([unit])
+            self._apply_caption_field([entry])
             self._apply_conditional_fields([unit])
         finally:
             self._populating = False
@@ -1149,6 +1145,7 @@ class UnitsPanel(QWidget):
                 self.unit_field_editors[field_id].relative_steps = True
                 self.unit_field_editors[field_id].setToolTip(_GROUP_STEP_TOOLTIP)
             self._apply_choice_fields(units)
+            self._apply_caption_field(entries)
             self._apply_conditional_fields(units)
         finally:
             self._populating = False
@@ -1189,64 +1186,6 @@ class UnitsPanel(QWidget):
         if not has_mixed_item:
             combo.insertItem(0, _MIXED_TEXT, None)
         combo.setCurrentIndex(0)
-
-    def _strip_choice_extras(self, spec: unit_fields.UnitFieldSpec) -> None:
-        """Takes a CHOICE combo back to its spec's own items: drops a leading
-        "(mixed)" and a trailing "Other (N)". Caller holds the populating guard."""
-        combo = self.unit_field_editors[spec.field_id]
-        if combo.count() and combo.itemData(0) is None:
-            combo.removeItem(0)
-        while combo.count() > len(spec.choices):
-            combo.removeItem(combo.count() - 1)
-
-    def _apply_text_gates(self) -> None:
-        """Disables each read-only TEXT row whose field the loaded file does not store, with why."""
-        for spec in unit_fields.FIELDS:
-            gate = spec.requires_codec_field
-            if spec.kind != unit_fields.TEXT or gate is None:
-                continue
-            supported = self._codec_field_supported(gate)
-            for widget in (self.unit_field_captions[spec.field_id], self.unit_field_labels[spec.field_id]):
-                widget.setEnabled(supported)
-                widget.setToolTip("" if supported else _CODEC_FIELD_TOOLTIPS[gate])
-
-    def _apply_choice_fields(self, units) -> None:
-        """Populates each CHOICE row (GH #186) for the selected unit(s): the
-        shared raw value's label, "Other (N)" for a shared value the spec has
-        no label for, or "(mixed)", repeated as the combo's tooltip. A row
-        whose field the loaded file does not store is disabled on "Default"
-        with a tooltip saying why.
-
-        Only ever called with the populating guard already held, like
-        _apply_conditional_fields: every step here emits currentIndexChanged.
-        """
-        for spec in unit_fields.FIELDS:
-            if spec.kind != unit_fields.CHOICE:
-                continue
-            combo = self.unit_field_editors[spec.field_id]
-            self._strip_choice_extras(spec)
-            gate = spec.requires_codec_field
-            supported = gate is None or self._codec_field_supported(gate)
-            combo.setEnabled(supported)
-            self.unit_field_captions[spec.field_id].setToolTip("" if supported else _CODEC_FIELD_TOOLTIPS[gate])
-            if not supported:
-                # The first choice is the field's default, the only value such a file can hold.
-                combo.setCurrentIndex(0)
-                combo.setToolTip(_CODEC_FIELD_TOOLTIPS[gate])
-                continue
-            values = {_CHOICE_READERS[spec.field_id](unit) for unit in units}
-            if len(values) > 1:
-                combo.insertItem(0, _MIXED_TEXT, None)
-                index = 0
-            else:
-                value = next(iter(values))
-                index = combo.findData(value)
-                if index < 0:
-                    combo.addItem(_OTHER_CHOICE.format(value=value), value)
-                    index = combo.count() - 1
-            combo.setCurrentIndex(index)
-            # The closed combo cuts the longest label at MIN_USEFUL_WIDTH, so the full one is on hover.
-            combo.setToolTip(combo.currentText())
 
     def _coordinate_range(self, field_id: str, values) -> tuple[float, float]:
         """X/Y/Z's live range (GH #118): the loaded map's bounds, or the

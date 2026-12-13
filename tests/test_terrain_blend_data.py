@@ -11,7 +11,7 @@ import numpy as np
 import pytest
 from AoE2ScenarioParser.datasets.terrains import TerrainId
 
-from descape import asset_source, iso_geometry, terrain_blend
+from descape import asset_source, blend_atlas, iso_geometry, terrain_blend
 
 MASK_COUNT = 26
 TILE_PX_LADDER = (8, 16, 32, 64, 96, 128)  # 96: the native tier (TASK-599)
@@ -136,7 +136,66 @@ def test_loaders_return_none_without_an_install(monkeypatch):
     assert asset_source.get_terrain_mask_array("grass.png") is None
 
 
+def test_the_atlas_loader_takes_only_a_512_px_file_of_a_named_mode(tmp_path, monkeypatch):
+    """TASK-595: a greyscale and an RGB atlas load as their red channel, a
+    file of another size or with no mode does not, and blend_atlas.modes()
+    names the modes that loaded, as a new object after a cache clear (a
+    KeyMap binds to it)."""
+    from PIL import Image
+
+    folder = tmp_path / blend_atlas.SUBPATH
+    folder.mkdir(parents=True)
+    ramp = (np.add.outer(np.arange(512), 2 * np.arange(512)) % 256).astype(np.uint8)
+    names = blend_atlas.FILES
+    Image.fromarray(ramp).save(folder / names[2])
+    Image.fromarray(np.dstack([ramp, ramp // 2, ramp // 3])).save(folder / names[5])
+    Image.fromarray(ramp[:256, :256]).save(folder / names[0])
+    Image.fromarray(ramp).save(folder / "reserved.png")
+    monkeypatch.setenv("AOE2DE_INSTALL_PATH", str(tmp_path))
+    asset_source.clear_install_caches()
+
+    for mode in (2, 5):
+        atlas = blend_atlas.get(mode)
+        assert atlas.dtype == np.uint8 and not atlas.flags.writeable and np.array_equal(atlas, ramp), mode
+    assert blend_atlas.get(0) is None and blend_atlas.get(8) is None
+    modes = blend_atlas.modes()
+    assert modes == {2, 5} and blend_atlas.modes() is modes
+    index = blend_atlas.index(0b10, 0)  # cell (0, 1)
+    mask = asset_source.get_blend_mask(2, index, 64)
+    assert np.array_equal(mask, 128 - (ramp[64:128, :64].astype(np.int64) * 128 + 127) // 255)
+    assert asset_source.get_blend_mask(3, index, 64) is None
+
+    (folder / names[5]).rename(folder / "moved.png")
+    asset_source.clear_install_caches()
+    assert blend_atlas.modes() == {2} and blend_atlas.modes() is not modes
+
+
 # --- real install ---
+
+
+def test_every_real_blend_atlas_loads_and_fades_to_nothing_at_its_far_side():
+    """TASK-595: all 8 named atlases load at 512 px, and each frame cell
+    atlas_indices() names carries the neighbour's weight on the side facing
+    that neighbour and none on the opposite edge or corner."""
+    _require_install()
+    assert blend_atlas.modes() == set(range(len(blend_atlas.FILES)))
+    bad = []
+    for mode in sorted(blend_atlas.modes()):
+        for bit, (dx, dy) in enumerate(terrain_blend.NEIGHBOURS):
+            for phase in range(4 if bit & 1 else 1):
+                (index,) = terrain_blend.atlas_indices(1 << bit, phase, 0)
+                own = asset_source.get_blend_mask(mode, index, 64).astype(np.int64)
+                if bit & 1:
+                    lines = (own[:, 0], own[:, -1]) if dx else (own[0], own[-1])
+                    far, near = lines if dx + dy > 0 else lines[::-1]
+                    # The brushed frames leave a few far-side texels short of 128 (97 at least, measured).
+                    ok = near.mean() < 32 and far.mean() > 120
+                else:
+                    y, x = (-1 if dy > 0 else 0), (-1 if dx > 0 else 0)
+                    ok = own[y, x] < 64 and own[-1 - y, -1 - x] > 120
+                if not ok:
+                    bad.append((mode, bit, phase))
+    assert not bad, bad
 
 
 def test_real_blendomatic_parses_to_eof_as_9_modes_of_31_tiles():

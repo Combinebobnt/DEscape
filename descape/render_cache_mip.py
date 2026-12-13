@@ -273,6 +273,12 @@ class _ChunkCacheMipMixin:
         (Stepped, iso Flat and Sloped) overrides it."""
         return None
 
+    def has_native_prime(self) -> bool:
+        """Whether this cache kind primes levels natively, by kind not runtime
+        state: False on the base (top-down Flat), where a lapsed pending level
+        keeps its D7 deadline (TASK-031.105)."""
+        return False
+
     def native_primed(self, mip: int) -> bool:
         """Whether a native prime walk finished for this level; False on the
         base, which has none. _LeveledChunkCache overrides it."""

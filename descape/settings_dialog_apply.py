@@ -89,6 +89,7 @@ class _SettingsDialogApplyMixin:
         ("_apply_trigger_details", ("trigger_details",)),
         ("_apply_tool_defaults", ("tool_options", *(key for key, _name in settings._LEGACY_TOOL_OPTION_KEYS))),
         ("_apply_autosave_timer", ("autosave_enabled", "autosave_interval_min")),
+        ("_apply_recent_files", ("max_recent_files",)),
         ("_apply_keybinds", ("keybinds",)),
         ("_apply_wheel_bindings", ("wheel_bindings",)),
     )
@@ -105,8 +106,6 @@ class _SettingsDialogApplyMixin:
     )
     # What a tab's Reset leaves alone, for its tooltip.
     _RESET_KEEPS: ClassVar[dict[str, str]] = {
-        "General": " The install path is not reset.",
-        "Mods": " The profile folder is not reset.",
         "Saving": " The autosave folder is not reset.",
     }
     # True while Cancel puts values back: an applier then logs no line that reads as an apply.
@@ -204,8 +203,14 @@ class _SettingsDialogApplyMixin:
 
     def _update_reset_tooltip(self, _index: int | None = None) -> None:
         title = self._tabs.tabText(self._tabs.currentIndex())
+        reset = self._buttons.button(QDialogButtonBox.Reset)
+        # TASK-778: the Game tab's folders apply on their own buttons, so it has nothing to reset.
+        reset.setEnabled(title in settings_snapshot.DIALOG_TAB_KEYS)
+        if not reset.isEnabled():
+            reset.setToolTip(f"The {title} tab has nothing to reset: Clear and Use auto-detect forget its folders.")
+            return
         keeps = self._RESET_KEEPS.get(title, "")
-        self._buttons.button(QDialogButtonBox.Reset).setToolTip(f"Reset the {title} tab to its defaults.{keeps}")
+        reset.setToolTip(f"Reset the {title} tab to its defaults.{keeps}")
 
     def _on_settings_saved(self, config: dict) -> None:
         self._refresh_apply(config)
@@ -309,6 +314,8 @@ class _SettingsDialogApplyMixin:
         any change, so Cancel undoes it. Tools also puts the row on DEscape's defaults."""
         index = self._tabs.currentIndex()
         title = self._tabs.tabText(index)
+        if title not in settings_snapshot.DIALOG_TAB_KEYS:
+            return
         row = tool_options.defaults() if title == "Tools" else self._window.tool_option_values()
         if title == "General":
             self.trigger_header_settings.detach()  # its page is rebuilt; a focus-loss apply would undo the reset
@@ -445,6 +452,9 @@ class _SettingsDialogApplyMixin:
 
     def _apply_autosave_timer(self) -> None:
         self._window._reset_autosave_timer()
+
+    def _apply_recent_files(self) -> None:
+        self._window._rebuild_recent_files_menu()
 
     def _apply_keybinds(self) -> None:
         # Pan directions route through apply_keybind() to their MapView bindings.

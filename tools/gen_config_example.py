@@ -161,7 +161,7 @@ aoe2de_install: /path/to/steamapps/common/AoE2DE
 # Path to your AoE2:DE profile folder, the one holding numeric per-account
 # folders with resources/ and mods/ inside. Only read, never written, and
 # optional: without it only the install's own content is offered. Also
-# settable from the profile folder row in Settings > Mods, or via the
+# settable from the profile folder row in Settings > Game, or via the
 # AOE2DE_PROFILE_PATH env var (checked first, overrides both). Default:
 # detected, as %USERPROFILE%\\Games\\Age of Empires 2 DE on Windows, or on
 # Linux as the Proton prefix beside aoe2de_install's Steam library
@@ -573,10 +573,14 @@ units_favorites_mode: {settings.UNITS_FAVORITES_MODE_DEFAULT}
 
 # File > Open Recent, most-recently-opened first. Persisted automatically
 # on every open -- not something you normally set by hand. Capped at
-# {settings.MAX_RECENT_FILES} entries; omitted entirely until first saved. The value below is
+# max_recent_files entries; omitted entirely until first saved. The value below is
 # only an example.
 # recent_files:
 #   - /path/to/recent_scenario.aoe2scenario
+
+# How many entries File > Open Recent keeps, Settings > General. Clamped to
+# {settings.RECENT_FILES_MIN}-{settings.RECENT_FILES_MAX} on read. Default: {settings.RECENT_FILES_DEFAULT}.
+max_recent_files: {settings.RECENT_FILES_DEFAULT}
 
 # The scripts and addons you have agreed to run: each file's full path and the
 # sha256 of the bytes you agreed to. Written when you answer Yes to "Run

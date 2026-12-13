@@ -1,4 +1,4 @@
-"""A unit whose Unit State is not Alive paints its coloured mark mixed towards
+"""A unit whose Unit State is ghosted paints its coloured mark mixed towards
 grey (unit_state.ghost_mark()), in Flat, Stepped and Sloped alike.
 
 Every mark painter reads render_units._unit_color(), so the check runs each

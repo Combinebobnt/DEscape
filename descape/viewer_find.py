@@ -19,6 +19,7 @@ from descape import (
     find_objects,
     find_triggers,
     game_dataset,
+    gc_hold,
     library_compat,
     map_analysis,
     range_overlay,
@@ -46,6 +47,7 @@ from descape.trigger_panel import TriggerPanel
 from descape.trigger_parse_progress import CANCELLED_MESSAGE
 from descape.unit_filter import GAIA_PLAYER_ID
 from descape.viewer_common import (
+    _carried_note,
     _gaia_only_refused_note,
     _unit_name,
 )
@@ -402,31 +404,36 @@ class _ViewerFindMixin:
 
     def _find_text_replace(self, hits, text: str, regex: bool, case_sensitive: bool, replacement: str) -> dict:
         """Find's Replace text: returns {hit location: reason} for refused and stale hits."""
+        # The model fetch may first-parse (a gc_hold reset), so each scope opens after it.
         model = self._find_trigger_op_model()
         if model is None:
             return {}
-        valid, stale = find_triggers.revalidate(self.scenario, hits)
-        pattern = find_triggers.compile_pattern(text, regex, case_sensitive)
-        if pattern is None:
-            return {}
-        try:
-            plan = find_triggers.plan_text_replace(self.scenario, valid, pattern, replacement, regex)
-        except find_triggers.FindPatternError as e:
-            self._warn("Replace text", str(e))
-            return {}
-        n = len(plan.writes)
-        self._apply_trigger_writes(model, plan, f"Replace text in {n} field{'s' if n != 1 else ''}")
-        return self._trigger_op_report("Replaced text in", plan, stale)
+        with gc_hold.editing():
+            valid, stale = find_triggers.revalidate(self.scenario, hits)
+            pattern = find_triggers.compile_pattern(text, regex, case_sensitive)
+            if pattern is None:
+                return {}
+            try:
+                plan = find_triggers.plan_text_replace(self.scenario, valid, pattern, replacement, regex)
+            except find_triggers.FindPatternError as e:
+                error = str(e)
+            else:
+                n = len(plan.writes)
+                self._apply_trigger_writes(model, plan, f"Replace text in {n} field{'s' if n != 1 else ''}")
+                return self._trigger_op_report("Replaced text in", plan, stale)
+        self._warn("Replace text", error)
+        return {}
 
     def _find_type_replace(self, hits, old_consts, new_const: int) -> dict:
         model = self._find_trigger_op_model()
         if model is None:
             return {}
-        valid, stale = find_triggers.revalidate(self.scenario, hits)
-        plan = find_triggers.plan_type_replace(self.scenario, valid, frozenset(old_consts), new_const)
-        n = len(plan.writes)
-        self._apply_trigger_writes(model, plan, f"Replace type in {n} field{'s' if n != 1 else ''}")
-        return self._trigger_op_report("Replaced type in", plan, stale)
+        with gc_hold.editing():
+            valid, stale = find_triggers.revalidate(self.scenario, hits)
+            plan = find_triggers.plan_type_replace(self.scenario, valid, frozenset(old_consts), new_const)
+            n = len(plan.writes)
+            self._apply_trigger_writes(model, plan, f"Replace type in {n} field{'s' if n != 1 else ''}")
+            return self._trigger_op_report("Replaced type in", plan, stale)
 
     def _trigger_op_report(self, verb: str, plan, stale) -> dict:
         status = f"{verb} {len(plan.writes)} fields across {len(plan.touched)} triggers"
@@ -471,25 +478,27 @@ class _ViewerFindMixin:
         model = self._find_trigger_op_model()
         if model is None:
             return 0
-        indices = self._find_valid_trigger_indices(parents)
-        triggers = model.manager().triggers
-        changing = [i for i in indices if bool(triggers[i].enabled) != value]
-        if not changing:
-            return 0
-        label = f"{'Enable' if value else 'Disable'} {len(changing)} trigger{'s' if len(changing) != 1 else ''}"
-        with self._trigger_edit(model, label, content_touched=changing, refresh="panel") as m:
-            for i in changing:
-                m.manager().triggers[i].enabled = int(value)
-        return len(changing)
+        with gc_hold.editing():
+            indices = self._find_valid_trigger_indices(parents)
+            triggers = model.manager().triggers
+            changing = [i for i in indices if bool(triggers[i].enabled) != value]
+            if not changing:
+                return 0
+            label = f"{'Enable' if value else 'Disable'} {len(changing)} trigger{'s' if len(changing) != 1 else ''}"
+            with self._trigger_edit(model, label, content_touched=changing, refresh="panel") as m:
+                for i in changing:
+                    m.manager().triggers[i].enabled = int(value)
+            return len(changing)
 
     def _find_delete_triggers(self, parents) -> int:
         model = self._find_trigger_op_model()
         if model is None:
             return 0
-        indices = self._find_valid_trigger_indices(parents)
-        if indices:
-            self.trigger_structural_edit("delete", indices)
-        return len(indices)
+        with gc_hold.editing():
+            indices = self._find_valid_trigger_indices(parents)
+            if indices:
+                self.trigger_structural_edit("delete", indices)
+            return len(indices)
 
     def _reveal_trigger_entry(self, trigger_index: int, kind: str, entry_index: int) -> None:
         """Find's Jump: Triggers mode, the panel's filter and tag facet cleared
@@ -547,6 +556,7 @@ class _ViewerFindMixin:
             return True
         return False
 
+    @gc_hold.editing()
     def _find_delete_keys(self, keys) -> tuple[int, int, int]:
         if self._find_op_refused():
             return 0, 0, 0
@@ -559,6 +569,7 @@ class _ViewerFindMixin:
         found = {unit_pick.unit_key(e.player_id, e.unit) for e in entries}
         return {key: "no longer on the map; re-run Find" for key in keys if key not in found}
 
+    @gc_hold.editing()
     def _find_replace_preflight(self, keys, new_const: int) -> dict:
         if self._find_op_refused():
             return dict.fromkeys(keys, "busy")
@@ -569,6 +580,7 @@ class _ViewerFindMixin:
         _candidates, refused = self._replace_preflight(model, entries, new_const)
         return {**self._find_unresolved(keys, entries), **refused}
 
+    @gc_hold.editing()
     def _find_replace_keys(self, keys, new_const: int, follow_writes=()) -> tuple[int, dict]:
         """`follow_writes` are the chosen tiers of _find_follow_preview()'s plan."""
         if self._find_op_refused():
@@ -583,19 +595,18 @@ class _ViewerFindMixin:
         self._find_macro_note(query, "replace", blocked=bool(refused), replace_id=new_const)
         return replaced, {**self._find_unresolved(keys, entries), **refused}
 
+    @gc_hold.editing()
     def _find_reassign_keys(self, keys, new_player: int) -> dict:
         if self._find_op_refused():
             return {}
         query = self._find_macro_query(keys)
         remapped: dict = {}
         entries = self._find_entries(keys)
-        changed, carried, refused, gaia_only, held = self._reassign_units(
+        changed, carried, refused, gaia_only, held, pieces = self._reassign_units(
             entries, new_player, on_applied=remapped.update, skip_orphan_occupants=True
         )
         owner = "GAIA" if new_player == GAIA_PLAYER_ID else f"Player {new_player}"
-        status = f"Reassigned {changed} units to {owner}"
-        if carried:
-            status += f" ({carried} garrisoned)"
+        status = f"Reassigned {changed} units to {owner}" + _carried_note(carried, pieces)
         if refused:
             status += f"; {refused} refused (garrisoned in a host not being reassigned)"
         status += _gaia_only_refused_note(gaia_only, held)

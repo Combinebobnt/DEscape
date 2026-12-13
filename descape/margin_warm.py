@@ -30,7 +30,8 @@ the click back behind the same chunk), but only until a deadline (D7,
 PENDING_DEFER_MAX_MS from when the level became pending): a continuous roll
 never pauses, so an unbounded defer kept a placeholder an upscale for its
 whole visit. start()'s defer_deadline is asked each deferring tick, so a level
-that stops being pending drops its deadline and defers unbounded again.
+that stops being pending drops its deadline and defers unbounded again, except
+on a cache with no native prime (top-down Flat), where it keeps it (TASK-031.105).
 
 **Worker threads (maintainer plan Batch F T2).** Where the cache offers a
 ChunkJob (render_cache_base._ChunkCacheBase.prepare_chunk_job: native backend, Stepped or Sloped),
@@ -89,10 +90,13 @@ _now = time.perf_counter
 # bounds a tick's first chunk. tools/bench_gui_zoom.py's --no-margin-fix clears it.
 DEFER_COLD_FIRST = True
 # TASK-031.82 D7: the viewer's pending level defers at most this long (wall ms)
-# from when it became pending, while it stays pending (start()'s defer_deadline).
+# from when it became pending (start()'s defer_deadline): while it stays pending, or
+# also after it, on a cache with no native prime (TASK-031.105).
 PENDING_DEFER_MAX_MS = 350
 # Ticks deferred so far, process-wide; the bench reports it.
 deferrals = 0
+# Ticks that ran past a defer_deadline, process-wide (TASK-031.105); the bench reports it.
+deadline_runs = 0
 
 # Kernel worker threads, shared by every MarginWarmer; 0 keeps every chunk on
 # the GUI thread. Also each warmer's cap on jobs in flight, since a prepared
@@ -459,6 +463,11 @@ class MarginWarmer(_IdleTimerDriver):
         """The level the queued warm is for, or None after a cancel."""
         return self._mip
 
+    def owed_chunks(self) -> list[tuple[int, int]]:
+        """The chunks this warm still owes, in flight first (a cancel drops
+        their results), then parked, then queued; empty after a cancel."""
+        return [*self._in_flight, *(chunk for chunk, _key in self._parked), *self._queue]
+
     def run_to_completion(self) -> None:
         """Test-only drain, every chunk synchronous: nothing pumps the event
         loop here, so a pooled result could never arrive. Chunks already on
@@ -507,7 +516,15 @@ class MarginWarmer(_IdleTimerDriver):
         self._queue = list(chunks)
         self._on_drained = on_drained
         self._defer_deadline = defer_deadline
+        # A new entry's first tick runs at 0, not the last entry's deferral backoff.
+        self._set_interval(0)
         self._schedule()
+
+    def wake(self) -> None:
+        """Drops a deferral backoff so the next tick runs now, as after a
+        pending level refines (TASK-031.105); a no-op on an idle warmer."""
+        if self.is_active and self._timer is not None and self._timer.isActive():
+            self._set_interval(0)
 
     def cancel(self) -> None:
         """Drops the queued ring -- called alongside LevelWarmer.cancel()
@@ -560,7 +577,11 @@ class MarginWarmer(_IdleTimerDriver):
         nothing and backs off the same way (DEFER_COLD_FIRST); queue and
         in-flight jobs are kept. A defer_deadline is asked for its deadline
         then, once per tick; the backoff is at most the time left, so the
-        first chunk after it is not late."""
+        first chunk after it is not late.
+
+        A resident level whose unit pack is cold (cache.pack_cold()) gets the
+        pack built as one unit of its own, at most once per tick, before the
+        next chunk, so that chunk's atom does not carry the pack build."""
         if self._held_backoff():
             return True
         if self._overdue_collect():
@@ -579,11 +600,16 @@ class MarginWarmer(_IdleTimerDriver):
             with perf_trace.where("margin-warm"):
                 perf_trace.warm_deferred(self._mip)
             return True
+        if until is not None:
+            global deadline_runs
+            deadline_runs += 1
+            perf_trace.level_event("deadline-run", self._mip, 0.0)
         pooled = self._pooled()
         start = _now()
         deadline = start + BUDGET_MS / 1000.0
         slowest = 0.0
         chunks = 0
+        pack_tried = False
         # Tags level builds a chunk triggers, so a slow tick names its cause.
         with perf_trace.where("margin-warm"):
             while self._queue:
@@ -592,6 +618,13 @@ class MarginWarmer(_IdleTimerDriver):
                 before = _now()
                 if chunks and before + slowest >= deadline:
                     break
+                if not pack_tried and self._cache.pack_cold(self._mip):
+                    # A cold unit pack is its own step, not part of the next chunk's atom.
+                    pack_tried = True
+                    self._build_pack()
+                    slowest = max(slowest, _now() - before)
+                    chunks += 1
+                    continue
                 cx, cy = self._queue.pop(0)
                 parked = False
                 try:
@@ -620,6 +653,13 @@ class MarginWarmer(_IdleTimerDriver):
                 self._stop_timer()  # a result or a parked chunk's mask re-arms it
             return True
         return self._drained()
+
+    def _build_pack(self) -> None:
+        try:
+            self._cache.build_pack(self._mip)
+        except Exception as exc:  # noqa: BLE001
+            # Left cold, the next chunk builds it as before (once per tick, so no loop).
+            debug_log.log(f"margin warm: pack build failed ({exc!r})", level=debug_log.ERROR)
 
     def _holder(self, cx: int, cy: int) -> tuple:
         # Pins a chunk's ready masks across its parked retries (mask_queue.MaskQueue).

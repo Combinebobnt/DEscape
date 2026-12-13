@@ -1,4 +1,4 @@
-"""A unit whose Unit State is not Alive draws faded, measured on the real game art.
+"""A unit whose Unit State is ghosted draws faded, measured on the real game art.
 
 render_sprites._resolve_unit_sprite() is the one sprite seam Stepped and
 Sloped share (every walk, splice and drag preview goes through it), so each

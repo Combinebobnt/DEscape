@@ -16,8 +16,8 @@ pale terrain, owned by player 1 as the mod's civ 1 (Empire):
 - c: checkered ground only, frame a's rect moved along +y: the specificity frame.
 
 The Adv Fighter (2860) is not framed: the walk moves only its civ-1 unit_art
-entry, which no render path draws yet (unit_sprites reads unit_art for the
-sprite reach scan only), so no run can change how it looks.
+entry, a unit's art, which this buildings pack leaves out (no render drew
+unit_art when the pack was written).
 
 Injects:
 - `walk-pick` (coarse): the tables derived with `_top_layer_body()` off, so

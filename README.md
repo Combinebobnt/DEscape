@@ -306,8 +306,9 @@ batch_api.save(scenario, "out.aoe2scenario")
 always writes Map terrain exactly like the viewer's Save As does. Units are
 written only when edited through a `descape.unit_model.UnitEditModel` passed as
 `save(..., units=model)`; mutating a `Unit` object returned by `buildings_of()`
-directly (its player, position, etc.) and calling `save()` silently drops that
-edit, on purpose. See `descape/batch_api.py`'s module docstring for the full
+directly (its player, position, etc.) is not saved: with no model edits
+`save()` drops it, and once the model holds an edit the next save or undo
+raises instead of writing a stale unit. See `descape/batch_api.py`'s module docstring for the full
 detail. The model's `set_status(unit, value)` and `set_capture_flag(unit,
 value)` set a unit's Unit State and Capture Flag by raw value (a bare
 `unit.status = ...` is not saved); `set_capture_flag` raises on a scenario saved
@@ -412,7 +413,7 @@ the *actual* average color of each terrain's real texture instead — no visual
 difference in code, `descape/terrain_palette.py`'s `color_for_terrain_id()` just
 starts returning better numbers.
 
-Easiest way: use the "AoE2DE install path" field in Edit > Settings…, General tab (type
+Easiest way: use the "AoE2DE install path" field in Edit > Settings…, Game tab (type
 or Browse… to it, then Load) — it validates the path and writes it to
 `config.yaml` for you. Equivalently, copy `config.example.yaml` to
 `config.yaml` yourself and set `aoe2de_install` to your AoE2DE install root
@@ -459,7 +460,7 @@ content is offered. It is usually found on its own: on Windows at
 `%USERPROFILE%\Games\Age of Empires 2 DE`, and on Linux in the Proton prefix
 beside the install's Steam library
 (`steamapps/compatdata/813780/pfx/drive_c/users/steamuser/Games/Age of Empires 2 DE`).
-To point DEscape elsewhere, use the profile folder row in **Settings > Mods**
+To point DEscape elsewhere, use the profile folder row in **Settings > Game**
 (Browse…, then Load; Use auto-detect goes back to finding it on its own),
 set `aoe2de_profile` in `config.yaml`, or set the `AOE2DE_PROFILE_PATH`
 environment variable (checked first, and it overrides the Settings row). The
@@ -489,8 +490,9 @@ tab with "(data mod)" after its name. The scenario itself records no data
 mod, so DEscape remembers the pick for each saved scenario and applies it
 when that file opens. The first pick of a mod reads its `.dat` in the
 background (about 10-25 s, "Parsing …" in the status bar) and caches the
-result in DEscape's own cache folder, so later picks are instant. An older
-mod whose `.dat` genieutils-py cannot read logs why when picked, and stays
+result in DEscape's own cache folder, so later picks are instant. Cached
+tables unused for 30 days are removed the next time a mod is parsed. A mod
+whose `.dat` cannot be read (one older than VER 7.2, for instance) logs why when picked, and stays
 greyed out with the reason until DEscape restarts. A mod that differs from
 what DEscape measured on the game's own data still loads: those objects are
 drawn simplified or left out. The status log says once, in plain words, what

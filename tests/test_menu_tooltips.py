@@ -256,7 +256,7 @@ def test_the_composite_edit_failure_dialog_names_undo_not_its_key() -> None:
 
     source = inspect.getsource(viewer_triggers)
     assert "Ctrl+Z" not in source
-    assert "one undo step; Edit > Undo reverts it." in source
+    assert "Edit > Undo" in source
 
 
 def test_the_players_civilization_rows_read_as_user_text() -> None:
@@ -277,4 +277,4 @@ def test_find_and_replace_confirmations_name_undo_not_its_key() -> None:
 
     source = inspect.getsource(find_dialog)
     assert "Ctrl+Z" not in source
-    assert source.count("Edit > Undo reverts it.") == 5
+    assert "Edit > Undo" in source

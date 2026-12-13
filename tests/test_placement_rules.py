@@ -77,6 +77,21 @@ def test_a_fishing_ship_is_the_reverse() -> None:
     assert placement_rules.terrain_refusal(scenario, FISHING_SHIP, 6.5, 5.5) == "Fishing Ship can't stand on Grass 1"
 
 
+def test_a_layer_never_changes_the_terrain_rule() -> None:
+    """AoE2:DE reads the base terrain, not the layer, for placement (checked
+    in-game 2026-12-11 with a land unit, a House and a ship): grass under a
+    water layer holds a land unit, water under a grass layer holds a ship and
+    refuses a land unit."""
+    tiles = [SyntheticTile(x, y, 0, GRASS) for y in range(SIZE) for x in range(SIZE)]
+    tiles[5 * SIZE + 5] = SyntheticTile(5, 5, 0, GRASS, layer=WATER_DEEP)
+    tiles[5 * SIZE + 8] = SyntheticTile(8, 5, 0, WATER_DEEP, layer=GRASS)
+    scenario = FakeScenario(SIZE, SIZE, tiles, [[]])
+    assert placement_rules.terrain_refusal(scenario, VILLAGER, 5.5, 5.5) is None
+    assert placement_rules.terrain_refusal(scenario, FISHING_SHIP, 5.5, 5.5) == "Fishing Ship can't stand on Grass 1"
+    assert placement_rules.terrain_refusal(scenario, VILLAGER, 8.5, 5.5) == "Villager Male can't stand on Water Deep"
+    assert placement_rules.terrain_refusal(scenario, FISHING_SHIP, 8.5, 5.5) is None
+
+
 def test_a_house_is_refused_when_any_footprint_tile_is_beach() -> None:
     """The House at (10, 10) covers tiles 9..10 on both axes; one of the four is Beach."""
     scenario = _scenario(terrain={(9, 10): BEACH})
@@ -512,6 +527,33 @@ def test_companions_by_gate_finds_each_moving_gates_pieces_per_owner() -> None:
             raise AssertionError("scanned with no gate moving")
 
     assert placement_rules.companions_by_gate(_NoScan(), [(1, not_corner), (1, ends1[0])]) == {}
+
+
+def test_corner_pairs_matches_companions_by_gate_on_plain_rows() -> None:
+    """TASK-589: rows rather than a scenario, for a block or an owner list.
+    Two stacked pieces per end pair; a wrong-orientation piece, one off the
+    gate's boxes and an open-state gate's (no boxes) do not; a piece inside
+    two gates goes to the first; no A/B gate gives {}."""
+    from descape import gate_orientation
+
+    other_orientation = next(c for c in gate_orientation.orientation_siblings(GATE_RUN_Y_CORNER) if c != GATE_RUN_Y_CORNER)
+    open_gate = 78
+    assert gate_orientation.corner_piece(open_gate) is not None and placement_rules.boxes(open_gate, 4.5, 4) == ()
+    rows = [
+        (GATE_RUN_Y, 10.5, 10),
+        (GATE_RUN_Y_CORNER, 10.5, 8.5),
+        (GATE_RUN_Y_CORNER, 10.5, 8.5),
+        (GATE_RUN_Y_CORNER, 10.5, 11.5),
+        (GATE_RUN_Y_CORNER, 10.25, 11.75),
+        (other_orientation, 10.5, 9.5),
+        (GATE_RUN_Y_CORNER, 10.5, 12.5),
+        (open_gate, 4.5, 4),
+        (gate_orientation.corner_piece(open_gate), 4.5, 2.5),
+        (GATE_RUN_Y, 10.5, 11),
+        (GATE_RUN_Y_CORNER, 10.5, 12.25),
+    ]
+    assert placement_rules.corner_pairs(rows) == {1: 0, 2: 0, 3: 0, 4: 0, 6: 9, 10: 9}
+    assert placement_rules.corner_pairs([(VILLAGER, 1.5, 1.5), (GATE_RUN_Y_CORNER, 1.5, 1.5)]) == {}
 
 
 def test_end_tiles_are_each_orientations_run_extremes() -> None:

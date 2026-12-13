@@ -21,6 +21,7 @@ from descape import (
     game_dataset,
     garrison,
     gate_orientation,
+    gc_hold,
     macro_steps,
     object_catalog,
     perf_trace,
@@ -204,6 +205,7 @@ class _ViewerUnitPlaceMixin:
         # GH #172: the same value on_place_preview's ghost was built with.
         return player, chosen, place_rotation.rotation_for(self._pending_place_rotation(object_id), object_id, player)
 
+    @gc_hold.editing()
     def _place_unit_at(self, x: float, y: float, object_id: int) -> None:
         """A Place Unit click's plain place at the map point (x, y), which a macro's place step replays."""
         player, chosen, rotation = self._place_owner_rotation(object_id)
@@ -219,10 +221,19 @@ class _ViewerUnitPlaceMixin:
                     self._log_status(f"Place Unit: {reason}. Tick Free placement to place it anyway.")
                     return
             if gate_plan:
-                # GH #159: removals shift list indices, so no splice; one wholesale record.
-                with self._unit_edit(model, "Place unit", wall_run.touched_players(player, gate_plan)):
+                # GH #159: the replaced walls, the gate and the reshaped walls as splices (TASK-031.44).
+                removed = []
+                for wall_player, wall in gate_plan.removals:
+                    own, tiles = self._unit_footprint(wall)
+                    removed.append(UnitSplice(wall_player, -1, wall, own, None, tiles, ()))
+                splices: list[UnitSplice] = []
+                with self._unit_edit(model, "Place unit", wall_run.touched_players(player, gate_plan), splices):
                     unit = wall_run.apply_gate_plan(model, player, object_id, x, y, gate_plan)
                     self._selection = [unit_pick.unit_key(player, unit)]
+                    splices += self._membership_splices(
+                        removed, [(player, unit)], [u for _p, u, _v in gate_plan.rewrites]
+                    )
+                    self._patch_unit_index_for_splices(splices)
             else:
                 splices: list[UnitSplice] = []
                 with self._unit_edit(model, "Place unit", [player], splices):
@@ -290,6 +301,7 @@ class _ViewerUnitPlaceMixin:
         self._place_roll_const = None
         self._refresh_place_ghost()
 
+    @gc_hold.editing()
     def _place_into_garrison(self, host_entry, object_id: int, player: int, chosen: int, rotation: float) -> None:
         """Place Unit's click on a host (TASK-549): a new `object_id` at the
         host's point, inside it, in one "Place unit" record, or nothing with a
@@ -737,6 +749,7 @@ class _ViewerUnitPlaceMixin:
             # Around the selected units is not a step: the selection's keys mean nothing on another map.
             self._macro_note("scatter", **macro_steps.scatter_fields(params, pick))
 
+    @gc_hold.editing()
     def _scatter_place(self, params, random_label: str | None) -> bool:
         """Place mode's values-to-run seam, which a macro's replay also calls: whether it placed any."""
         model = self._ensure_unit_edits()
@@ -794,6 +807,7 @@ class _ViewerUnitPlaceMixin:
         entries = [e for e in (index.entry_for_key(k) for k in self._selection) if e is not None]
         return sorted(entries, key=lambda e: unit_pick.unit_key(e.player_id, e.unit))
 
+    @gc_hold.editing()
     def _scatter_selected_units(self, entries, params) -> None:
         """Scatter's move mode (GH #105): every selected unit to a random
         eligible tile of the area (the Select region or the selection's grown
@@ -1206,6 +1220,7 @@ class _ViewerUnitPlaceMixin:
             # The hover ghost comes back at the cursor without a mouse move.
             self.map_view.refresh_cliff_ghost()
 
+    @gc_hold.editing()
     def _commit_cliff_stroke(self, stroke: cliff_chain.ChainStroke, existing: list) -> None:
         pressed_on = self._cliff_stroke_scenario
         if pressed_on is None or pressed_on() is not self.scenario or self.scenario.unit_gen != self._cliff_stroke_gen:
@@ -1347,6 +1362,7 @@ class _ViewerUnitPlaceMixin:
         self._macro_press_fields = self._macro_shape_press_fields()
         return dataclasses.replace(latch, label=self.units_panel.selected_object_label() or "")
 
+    @gc_hold.editing()
     def _commit_wall_run(self, tiles, unit_const, owner: int | None = None, rules: bool | None = None) -> bool:
         """Places a whole wall run (any tile list: a Place Unit drag or a
         Unit Shape outline) as one undo record, with `unit_const` from the
@@ -1407,11 +1423,14 @@ class _ViewerUnitPlaceMixin:
             return False
         name = _unit_name(unit_const)
         label = "Place wall" if len(plan.nodes) == 1 else f"Place {len(plan.nodes)} walls"
-        # splices=None, so one wholesale _after_unit_mutation() per drag --
-        # the cliff tool's own trade. Selection is left untouched for the
-        # reason _end_cliff_stroke() gives.
-        with self._unit_edit(model, label, wall_run.touched_players(player, plan)):
+        # The adds plus the reshaped walls as splices (TASK-031.44). Selection is left untouched
+        # for the reason _end_cliff_stroke() gives.
+        splices: list[UnitSplice] = []
+        players = wall_run.touched_players(player, plan)
+        with self._unit_edit(model, label, players, splices, batch=len(plan.nodes) > 1):
             units = wall_run.apply_wall_plan(model, player, plan)
+            splices += self._membership_splices([], [(player, u) for u in units], [u for _p, u, _v in plan.rewrites])
+            self._patch_unit_index_for_splices(splices)
         owner_text = "GAIA" if player == GAIA_PLAYER_ID else f"Player {player}"
         status = f"Placed {len(plan.nodes)} x {name} for {owner_text}"
         if plan.rewrites:

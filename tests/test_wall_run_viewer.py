@@ -229,18 +229,6 @@ def _gaia_wall(window):
     return next(u for u in window.scenario.unit_manager.units[GAIA_PLAYER_ID] if u.unit_const == WALL)
 
 
-def test_the_wall_run_tool_is_gone():
-    window = _window()
-    try:
-        assert not hasattr(window, "wall_run_action")
-        assert not hasattr(window, "wall_family_combo")
-        assert "wall_run" not in {t.tool_id for t in settings.TOOLS}
-        assert "tool_wall_run" not in {row[0] for row in settings.REBINDABLE_ACTIONS}
-        assert window.place_unit_action.isVisible()
-    finally:
-        _close(window)
-
-
 def test_a_drag_places_a_run_as_one_undo_record():
     window = _window()
     try:
@@ -345,7 +333,7 @@ def test_a_run_reshaping_a_run_end_undoes_and_redoes_through_the_membership_diff
             act()
             assert np.array_equal(mismatch(), baseline), act.__name__
         assert len(diffs) == 2 and None not in diffs
-        assert in_place == [True, True], in_place
+        assert in_place == [], f"the diff should splice its component (TASK-031.44), not {in_place}"
     finally:
         _close(window)
 
@@ -2253,6 +2241,7 @@ def _moved_wall_window(integer: bool = True):
     window = _window()
     if integer:
         _gaia_wall(window).rotation = 2.0
+        window.scenario.unit_gen += 1  # a direct write: the wall overrides must rebuild
     window.on_shape_commit(_RUN)
     window.move_action.setChecked(True)
     (west,), (wall,), (east,) = (_walls_on(window, {(x, _ROW)}) for x in (29, 30, 31))
@@ -2863,6 +2852,7 @@ def _run_window(integer: bool = True):
     window = _window()
     if integer:
         _gaia_wall(window).rotation = 2.0
+        window.scenario.unit_gen += 1  # a direct write: the wall overrides must rebuild
     window.on_shape_commit(_DEL_RUN)
     return window, {int(u.x): u for u in _walls_on(window, set(_DEL_RUN))}
 
@@ -2925,6 +2915,7 @@ def test_deleting_both_ends_of_a_three_wall_run_leaves_the_middle_a_tower():
     window = _window()
     try:
         _gaia_wall(window).rotation = 2.0
+        window.scenario.unit_gen += 1  # a direct write: the wall overrides must rebuild
         window.on_shape_commit([(x, _DEL_ROW) for x in range(50, 53)])
         west, middle, east = sorted(_walls_on(window, {(x, _DEL_ROW) for x in range(50, 53)}), key=lambda u: u.x)
         assert middle.rotation == 0.0
@@ -3089,8 +3080,8 @@ def _stepped(window) -> None:
     window.terrain_style_combo.setCurrentText("Stepped")
 
 
-def test_a_paste_units_that_reshapes_walls_refreshes_wholesale_on_stepped(monkeypatch):
-    """Rewritten walls carry no splice and can flip a radian file's verdict."""
+def test_a_paste_units_that_reshapes_walls_splices_them_on_stepped(monkeypatch):
+    """Rewritten walls ride the batch as same-tile splices (TASK-031.44)."""
     window, row = _run_window()
     try:
         _stepped(window)
@@ -3101,7 +3092,7 @@ def test_a_paste_units_that_reshapes_walls_refreshes_wholesale_on_stepped(monkey
         _paste_units_at(window, (35, _DEL_ROW))
 
         assert row[34].rotation == 0.0
-        assert refreshes == [None]
+        assert len(refreshes) == 1 and any(s.unit is row[34] for s in refreshes[0] or ()), refreshes
     finally:
         _close(window)
 

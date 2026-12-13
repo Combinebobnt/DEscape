@@ -144,9 +144,9 @@ def test_tools_scrolls_vertically_but_never_sideways() -> None:
         conftest.close_window(window)
 
 
-def test_mods_never_scrolls_sideways(monkeypatch, tmp_path) -> None:
-    """GH #244: long scanned paths and mod titles scroll inside their own lists,
-    never widening the Mods page past the dialog's default width."""
+def test_game_and_mods_never_scroll_sideways(monkeypatch, tmp_path) -> None:
+    """GH #244: long scanned paths (Game, TASK-778) and mod titles (Mods) scroll inside
+    their own lists, never widening either page past the dialog's default width."""
     from PyQt5.QtWidgets import QScrollArea
 
     from descape import content_roots, mod_graphics
@@ -159,16 +159,16 @@ def test_mods_never_scrolls_sideways(monkeypatch, tmp_path) -> None:
     monkeypatch.setattr(mod_graphics, "mods_with_art", lambda: [mod])
     dialog, window = conftest.dialog_and_window()
     try:
-        tabs, index = _tab(dialog, "Mods")
-        dialog.show()
-        tabs.setCurrentIndex(index)
-        _pump()
-        scroll = tabs.widget(index)
-        assert isinstance(scroll, QScrollArea)
         assert dialog.mod_art_list.item(0).text() == title
-        for view in (dialog.profile_roots_list, dialog.mod_art_list):
+        dialog.show()
+        for title_, view in (("Game", dialog.profile_roots_list), ("Mods", dialog.mod_art_list)):
+            tabs, index = _tab(dialog, title_)
+            tabs.setCurrentIndex(index)
+            _pump()
+            scroll = tabs.widget(index)
+            assert isinstance(scroll, QScrollArea)
             assert view.horizontalScrollBar().maximum() > 0, "the long row scrolls inside its list"
-        _assert_no_sideways_scroll(scroll)
+            _assert_no_sideways_scroll(scroll)
     finally:
         dialog.close()
         conftest.close_window(window)

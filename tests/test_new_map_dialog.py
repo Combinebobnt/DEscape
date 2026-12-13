@@ -284,6 +284,37 @@ def test_the_panel_is_fixed_at_its_contents_size() -> None:
         window.close()
 
 
+def test_a_size_warning_refits_the_panel_and_leaves_create_enabled() -> None:
+    """GH #162: the off-preset warning grows the fixed panel to fit it, and shrinks it back."""
+    from PyQt5.QtWidgets import QApplication, QDialogButtonBox
+
+    from descape.new_map_dialog import MIN_PANEL_SIZE, NewMapDialog
+
+    window = _main_window()
+    dialog = NewMapDialog(window)
+
+    def check(dialog, modal):
+        label = dialog.size_picker.warning_label
+        create = dialog.buttons.button(QDialogButtonBox.Ok)
+        assert not label.isVisible()
+        plain = dialog.height()
+        dialog.size_picker.set_tiles(20)
+        QApplication.processEvents()
+        assert label.isVisible() and create.isEnabled()
+        assert dialog.height() > plain
+        assert dialog.size() == dialog.sizeHint().expandedTo(MIN_PANEL_SIZE)
+        assert label.height() >= label.heightForWidth(label.width())
+        dialog.size_picker.set_tiles(144)
+        QApplication.processEvents()
+        assert not label.isVisible() and dialog.height() == plain
+        return "reject"
+
+    try:
+        _run_in(window, dialog, check)
+    finally:
+        window.close()
+
+
 def test_set_initial_reshows_a_choice_and_clears_the_last_one(dialog_for) -> None:
     from descape.game_dataset import ROR
     from descape.new_map_dialog import NewMapChoice
@@ -371,7 +402,7 @@ def test_plain_keys_reach_the_panel_over_window_shortcuts() -> None:
         window.close()
 
 
-@pytest.mark.parametrize(("typed", "creates"), [("60", False), ("168", True)])
+@pytest.mark.parametrize(("typed", "creates"), [("15", False), ("168", True)])
 def test_enter_in_the_size_box_creates_only_a_valid_size(typed, creates) -> None:
     """TASK-620: Enter on a size under the minimum used to create at the last
     valid size, which Qt put back silently; now it does nothing."""

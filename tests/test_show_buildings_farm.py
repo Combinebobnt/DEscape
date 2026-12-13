@@ -155,7 +155,7 @@ def _farm_tiles(cache):
 
 @pytest.mark.parametrize("builder", [_iso_cache, _sloped_cache, _flat_cache], ids=["stepped", "sloped", "flat"])
 def test_a_removed_farm_shows_only_its_greyed_outline(builder, textures, monkeypatch) -> None:
-    """TASK-704: a non-Alive farm keeps its drape's tiles (no mark draws) but
+    """TASK-704: a ghosted farm keeps its drape's tiles (no mark draws) but
     not its farm terrain: the map equals the farmless one except where the
     Alive farm strokes its outline, which carries the ghosted colour."""
     empty = _whole_canvas(builder(_scenario(with_farm=False), sprites=True)).copy()

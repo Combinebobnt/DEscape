@@ -338,6 +338,8 @@ _CAPTURED = {
 }
 
 
+# A refactor golden: full suite only (tests/TEST_STRATEGY.md, Admission).
+@pytest.mark.slow
 @pytest.mark.parametrize(("trees", "doodads"), list(_CAPTURED))
 def test_a_seeded_plan_is_the_captured_one(synthetic_tables, trees, doodads):
     """Pins the roll walk's draw order: the same seed plans the same units."""

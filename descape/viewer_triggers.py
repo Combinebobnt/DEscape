@@ -21,6 +21,7 @@ from PyQt5.QtWidgets import (
 from descape import (
     brush,
     debug_log,
+    gc_hold,
     library_compat,
     perf_trace,
     settings,
@@ -158,6 +159,7 @@ class _ViewerTriggersMixin:
             return None
         return self.trigger_edits
 
+    @gc_hold.held
     @contextmanager
     def _composite_edit(
         self,
@@ -213,6 +215,7 @@ class _ViewerTriggersMixin:
                     f"{error}\n\nWhat was changed before the failure is one undo step; Edit > Undo reverts it.",
                 )
 
+    @gc_hold.held
     @contextmanager
     def _trigger_edit(
         self,
@@ -318,6 +321,7 @@ class _ViewerTriggersMixin:
             f"triggers will now be rewritten in full rather than spliced.",
         )
 
+    @gc_hold.editing()
     def set_trigger_field(self, index: int, spec: trigger_fields.FieldSpec, value) -> None:
         """Write one of a trigger's own fields. The single funnel every trigger
         field widget reports through, so the contract lives in one place."""
@@ -464,6 +468,7 @@ class _ViewerTriggersMixin:
         N = 1 call."""
         self.set_entry_fields(index, [(kind, entry_index)], spec, value)
 
+    @gc_hold.editing()
     def set_entry_fields(
         self, index: int, refs: Sequence[tuple[str, int]], spec: trigger_fields.FieldSpec, value
     ) -> None:
@@ -491,6 +496,7 @@ class _ViewerTriggersMixin:
             # One status line: N effects switched the same way say the same thing.
             self._log_status(reports[0] if len(set(reports)) == 1 else f"{label} - adjusted {len(reports)} effects' quantity fields")
 
+    @gc_hold.editing()
     def set_entry_field_group(
         self, index: int, ref: tuple[str, int], values: dict, label: str, defer_refresh: bool = False
     ) -> None:
@@ -787,6 +793,7 @@ class _ViewerTriggersMixin:
         else:
             self.deselect()
 
+    @gc_hold.editing()
     def paste_triggers(self) -> None:
         """Paste the trigger clipboard below the current trigger, or below the
         whole section when it is a collapsed header (GH #134)."""
@@ -897,6 +904,7 @@ class _ViewerTriggersMixin:
             n += 1
         return f"New trigger {n}"
 
+    @gc_hold.editing()
     def trigger_structural_edit(self, op: str, indices: Sequence[int], arg=None) -> None:
         """Add, copy, delete, or reorder triggers. The third funnel, and the
         only one that goes through TriggerEditModel.structural_edit().
@@ -1184,6 +1192,7 @@ class _ViewerTriggersMixin:
             QMessageBox.warning(self, "Cannot use that section title", f'"{title}": {reason}.')
         return bool(reason)
 
+    @gc_hold.editing()
     def _new_section(self, indices: Sequence[int], title) -> None:
         """Add a divider titled `title`, formatted like the file's own, at the
         end of `indices[0]`'s section: an empty section right after it. With
@@ -1217,6 +1226,7 @@ class _ViewerTriggersMixin:
             m.structural_edit(mutate)
         self._land_on([len(model.manager().triggers) - 1])
 
+    @gc_hold.editing()
     def _move_to_section(self, indices: Sequence[int], header_index) -> None:
         """Move the triggers at `indices`, as one block in display order, to
         the end of the section headed by `header_index` (None: the leading
@@ -1257,6 +1267,7 @@ class _ViewerTriggersMixin:
         self._warn_legacy_reorder(order)
         self._land_on(sorted(indices, key=moved.index))
 
+    @gc_hold.editing()
     def _move_to_section_edge(self, indices: Sequence[int], top: bool) -> None:
         """Move the triggers at `indices`, gathered into one block in display
         order, to the top or the bottom of their own section (GH #211): just
@@ -1303,6 +1314,7 @@ class _ViewerTriggersMixin:
         wanted = {id(trigger) for trigger in triggers}
         return [i for i, t in enumerate(live) if id(t) in wanted]
 
+    @gc_hold.editing()
     def _move_trigger_ids(self, indices: Sequence[int], arg) -> None:
         """File order view's Move Up/Down and Move to Top/Bottom (GH #2,
         TASK-569): the triggers at `indices` take earlier or later IDs, the
@@ -1370,6 +1382,7 @@ class _ViewerTriggersMixin:
             select = first + [i for i in select if i not in first]
         self.trigger_panel.show_moved_triggers(select, delta)
 
+    @gc_hold.editing()
     def _move_section(self, indices: Sequence[int], delta: int) -> None:
         """Section Up/Down (GH #133): swap the one section holding every
         trigger at `indices` with its neighbour, as a block. A pure
@@ -1405,6 +1418,7 @@ class _ViewerTriggersMixin:
         # Ids never change on a move, so the pre-move indices still name the rows.
         self.trigger_panel.select_triggers(indices)
 
+    @gc_hold.editing()
     def entry_structural_edit(
         self,
         op: str,
@@ -1533,6 +1547,7 @@ class _ViewerTriggersMixin:
         if report and select:
             self._log_status(report)
 
+    @gc_hold.editing()
     def entry_move(self, index: int, refs: Sequence[tuple[str, int]], delta: int, to_edge: bool = False) -> None:
         """Move the conditions and effects at `refs` up (`delta` < 0) or down
         inside trigger `index`, as one undo record (GH #213): by `abs(delta)`
@@ -1570,6 +1585,7 @@ class _ViewerTriggersMixin:
         if self.mode == "triggers":
             self.trigger_panel.reselect_moved_entries(refs, delta, scroll)
 
+    @gc_hold.editing()
     def _paste_entries_into(self, model, index: int, block, anchor) -> None:
         """entry_structural_edit()'s "paste" (GH #137)."""
         if block is None:
@@ -1599,6 +1615,7 @@ class _ViewerTriggersMixin:
     # The game's Create Object effect id, the only template GH #59 accepts.
     _CREATE_OBJECT_EFFECT = 11
 
+    @gc_hold.editing()
     def stamp_create_objects(self, x: int, y: int) -> None:
         """GH #59's Create Objects tool: one copy of the current Create Object
         effect per tile of the brush footprint at (x, y), as one undo record.
@@ -1748,6 +1765,7 @@ class _ViewerTriggersMixin:
     # 0..255 for the lowest free id and raises IndexError when there is none.
     _MAX_VARIABLES = 256
 
+    @gc_hold.editing()
     def variable_structural_edit(self, op: str, variable_id: int, name: str) -> None:
         """Add, remove, or rename a trigger variable. The fifth funnel (4b.6c).
 

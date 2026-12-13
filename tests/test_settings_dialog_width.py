@@ -93,11 +93,11 @@ def _tab_bar_cuts(dialog) -> list[str]:
     return cuts
 
 
-@pytest.mark.parametrize("font_size", [None, 14], ids=["test font", "14 pt UI font"])
+@pytest.mark.parametrize("font_size", [None, 13], ids=["test font", "13 pt UI font"])
 def test_settings_opens_wide_enough_for_every_tab_title(font_size, _font_baseline) -> None:
     """TASK-500 (decided 2026-10-29): Settings opens at the tab bar's own width hint when that is
-    wider than its coded 520 px, so no tab scrolls out of view at any UI font. 14 pt still fits
-    the 800 px offscreen screen; the next test covers a font that does not."""
+    wider than its coded 520 px, so no tab scrolls out of view at any UI font. 13 pt still fits
+    the 800 px offscreen screen (14 pt did until TASK-778's Game tab); the next test covers a font that does not."""
     from PyQt5.QtWidgets import QApplication
 
     from descape.viewer_dialogs import apply_ui_font

@@ -269,7 +269,8 @@ def _patch_edit(kind: str, cache, scenario, x: int, y: int) -> None:
 def test_a_one_tile_edit_patches_to_a_fresh_render(blend_install, backend, kind, edit):
     """One level warm, then one tile painted the top-priority terrain (all 8
     neighbours gain an influence from it, diagonals included) or given a
-    layer (only its own key changes), patched through the viewer's funnel:
+    layer (its own key changes, and so do the neighbours it now ranks
+    against as its layer terrain, TASK-605), patched through the viewer's funnel:
     the whole canvas equals a fresh cache. The edit leaves the cache's
     mirrors stale until the patch re-reads them. One level per cache, since
     showing another level evicts the first and would recomposite it fresh."""
@@ -292,7 +293,10 @@ def test_a_one_tile_edit_patches_to_a_fresh_render(blend_install, backend, kind,
     keys_after = _keys(scenario, [(x, y), *ring])
     moved = [k0 != k1 for k0, k1 in zip(keys_before, keys_after, strict=True)]
     # The top-priority centre keeps no key of its own; its crop changes instead.
-    assert moved[1:] == [edit == "terrain"] * 8 and (edit == "terrain" or moved[0]), moved
+    if edit == "terrain":
+        assert moved[1:] == [True] * 8, moved
+    else:
+        assert moved[0] and any(moved[1:]), f"the layer moved no neighbour's key, vacuous: {moved}"
     with composite_backend.use_backend("numpy"):
         fresh = _cache(kind, scenario)
         mips = [m for m in fresh.mip_levels() if m in (0, -1)]
@@ -551,6 +555,33 @@ def test_blended_rects_backends_agree(native_kernel, blend_install, monkeypatch,
 
 
 @pytest.mark.parametrize("kind", ["stepped", "sloped"])
+def test_layered_neighbour_bleeds_compose_natively(native_kernel, blend_install, monkeypatch, kind):  # noqa: F811
+    """A layered neighbour's bleed (TASK-605) reaches the kernel as a virtual
+    texture slot, layered_texture_at(), and composes byte-identically to
+    numpy's per-crop lerp, with no per-tile fallback."""
+    seen = SimpleNamespace(pairs=set(), refused=0)
+    real = native_composite._textures
+
+    def spy(tids, tile_px, textures, extra=None, virtual=None):
+        out = real(tids, tile_px, textures, extra, virtual)
+        seen.pairs.update(virtual or ())
+        seen.refused += out is None and bool(virtual)
+        return out
+
+    monkeypatch.setattr(native_composite, "_textures", spy)
+    scenario = _scenario(kind)
+    cache = _blend_cache(kind, scenario)
+    lvl = cache._level(0)
+    anchors = _anchor_origins(lvl.proj, cache.elevations, [(EDIT_X, EDIT_Y), *_corner_tiles(scenario.map_manager)])
+    rects = _rects(cache, 0, anchors)
+    _assert_backends_agree(lambda *r: cache._composite_rect(0, *r), rects)
+    assert any(layer == LAYER_ID for _tid, layer in seen.pairs), f"no layered neighbour bled -- vacuous: {seen.pairs}"
+    assert seen.refused == 0, "a virtual slot sent a rect to numpy"
+    calls = _count_native_calls(lambda *r: cache._composite_rect(0, *r), cache.canvas_dims())
+    assert calls.keys() == {"composite_sloped" if kind == "sloped" else "composite_iso"}, calls
+
+
+@pytest.mark.parametrize("kind", ["stepped", "sloped"])
 def test_a_blended_chunk_job_matches_numpy(native_kernel, blend_install, kind):  # noqa: F811
     """margin_warm's worker path: a chunk job prepared on this thread and run
     on another composes the same blended pixels as the numpy path."""
@@ -606,15 +637,15 @@ def test_blend_tables_build_one_spec_per_distinct_composing_key(blend_install):
     a key. Farm-overridden candidates drop out, and their tids still get
     texture slots."""
     a, b, c = TERRAIN_IDS[:3]
-    shared = (a, LAYER_ID, ((b, 2, 4),))
-    keys = [None, shared, (c, -1, ((b, 2, 5),)), shared, (b, -1, ((c, 2, 6),))]
+    shared = (a, LAYER_ID, ((b, -1, 2, 4),))
+    keys = [None, shared, (c, -1, ((b, -1, 2, 5),)), shared, (b, -1, ((c, -1, 2, 6),))]
     blend = _rect_keys(keys)
     assert blend.ids.tolist() == [terrain_blend.NO_KEY, 0, 1, 0, 2]
     base = np.array([a, a, a, a, b])  # candidate 2's key names c, its crop reads a
-    assert native_composite._blend_extra_tids(blend) == sorted({LAYER_ID, b, c})
-    assert native_composite._blend_extra_tids(None) == []
-    _slots, tex_tables, uniq = native_composite._textures(base, 32, True, native_composite._blend_extra_tids(blend))
-    slot = {int(t): i for i, t in enumerate(uniq.tolist())}
+    assert native_composite._blend_extra_tids(blend) == (sorted({LAYER_ID, b, c}), [])
+    assert native_composite._blend_extra_tids(None) == ([], [])
+    _slots, tex_tables, uniq = native_composite._textures(base, 32, True, *native_composite._blend_extra_tids(blend))
+    slot = {name: i for i, name in enumerate(uniq)}
     cand, starts, ops, masks = native_composite._blend_tables(blend, base, None, 32, tex_tables, uniq)
     assert cand.tolist() == [-1, 0, -1, 0, 1] and cand.dtype == np.int32
     assert starts.tolist() == [0, 2, 3]

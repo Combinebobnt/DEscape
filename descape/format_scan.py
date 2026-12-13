@@ -36,7 +36,7 @@ BODY_CAP = 1 << 30
 
 # Map edge lengths: the corpus spans 120..480 (all square). 480 is
 # scenario_new.MAX_MAP_TILES. 120 is the smallest real map, not
-# scenario_new.MIN_MAP_TILES (61), which is the New Map generator's limit.
+# scenario_new.MIN_MAP_TILES (16), which is the New Map generator's limit.
 MAP_TILES_MIN = 120
 MAP_TILES_MAX = 480
 # Highest elevation measured on any tile (and iso_geometry.MAX_ELEVATION).
@@ -69,14 +69,14 @@ KNOWN_TRIGGER_VERSIONS: dict[str, tuple[float, float]] = {
 TRIGGER_VERSION_HEADROOM = 2.0
 
 # The in-app compat view's bounds (TASK-057), lower than the tool's above
-# because they must admit DEscape's own New Map output. Measured 2026-11-25
-# over 170 files (New Map 61..119 tiles in both games, the library's
+# because they must admit DEscape's own New Map output. Measured 2026-12-12
+# over 251 files (New Map 16..120 tiles in both games, the library's
 # v1.54..v1.59 defaults, the corpus, tests/fixtures): one body and one grid
 # each, at the offsets the normal load finds.
-COMPAT_MAP_TILES_MIN = 61  # scenario_new.MIN_MAP_TILES; admitted no second grid anywhere
-# Half the smallest body measured (47307, a 61x61 Return of Rome New Map);
-# the largest accidental stream found was 22166 bytes.
-COMPAT_MIN_BODY_BYTES = 47307 // 2
+COMPAT_MAP_TILES_MIN = 16  # scenario_new.MIN_MAP_TILES; admitted no second grid anywhere
+# Between the largest accidental stream found (22166 bytes) and the smallest
+# body (23052, a 16x16 Return of Rome New Map; 47307 at 61x61).
+COMPAT_MIN_BODY_BYTES = 22600
 
 # Unit plausibility filters: every unit of every corpus file passes them.
 UNIT_STATUS_RANGE = (0, 7)

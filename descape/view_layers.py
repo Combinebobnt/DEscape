@@ -334,5 +334,5 @@ def availability(
     if spec.requires_mod_art and not mod_art_game:
         return False, "Mods are AoE2:DE's: their art draws only on a scenario shown with AoE2:DE or Return of Rome data"
     if spec.requires_mod_art and not has_mod_art:
-        return False, "No mod in the profile ships art (Settings > Mods shows the profile folder scanned)"
+        return False, "No mod in the profile ships art (Settings > Game shows the profile folder scanned)"
     return True, spec.tooltip

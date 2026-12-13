@@ -41,6 +41,7 @@ class SyntheticUnit:
     garrisoned_in_id: int = -1
     status: int = 2
     capture_flag: int = -1
+    caption_string: str = ""
 
 
 @dataclass
@@ -87,11 +88,12 @@ def test_the_two_rows_follow_rotation_in_the_grid() -> None:
     grid = panel.unit_inspector_grid.layout()
     rows = {
         field_id: grid.getItemPosition(grid.indexOf(panel.unit_field_captions[field_id]))[0]
-        for field_id in ("rotation", "capture_flag", "status", "reference_id")
+        for field_id in ("rotation", "capture_flag", "status", "caption_string", "reference_id")
     }
     assert rows["capture_flag"] == rows["rotation"] + 1
     assert rows["status"] == rows["rotation"] + 2
-    assert rows["reference_id"] == rows["rotation"] + 3
+    assert rows["caption_string"] == rows["rotation"] + 3
+    assert rows["reference_id"] == rows["rotation"] + 4
     assert panel.unit_field_captions["capture_flag"].text() == "Capture Flag:"
     assert panel.unit_field_captions["status"].text() == "Unit State:"
 
@@ -287,7 +289,7 @@ def test_capture_flag_is_disabled_with_a_tooltip_in_a_file_that_does_not_store_i
     assert "1.59" in capture.toolTip() and "September 2026" in capture.toolTip()
     assert panel.unit_field_captions["capture_flag"].toolTip() == capture.toolTip()
     assert capture.isVisibleTo(panel), "disabled, not hidden"
-    assert set(asked) == {"capture_flag", "garrisoned_in_id"}
+    assert set(asked) == {"capture_flag", "caption_string", "garrisoned_in_id"}
     # Unit State is in every version: never gated.
     assert _state(panel).isEnabled()
     assert _state(panel).currentText() == "Remove"
@@ -398,3 +400,21 @@ def test_garrisoned_in_is_disabled_with_a_tooltip_in_a_file_that_does_not_store_
     panel.show_unit(_entry())
     assert panel.unit_field_labels["garrisoned_in_id"].isEnabled()
     assert panel.unit_field_labels["garrisoned_in_id"].toolTip() == ""
+
+
+def test_caption_is_disabled_with_a_tooltip_in_a_file_that_does_not_store_it() -> None:
+    """GH #283: a pre-1.55 file has no caption field, so the box is disabled, says why, and commits nothing."""
+    panel, reported = _panel(codec_field_supported=lambda name: name != "caption_string")
+    panel.show_group([_entry(reference_id=101, caption_string="a"), _entry(reference_id=102)])
+    edit = panel.unit_caption_edit
+    assert not edit.isEnabled() and edit.text() == "" and edit.placeholderText() == ""
+    assert "1.55" in edit.toolTip() and panel.unit_field_captions["caption_string"].toolTip() == edit.toolTip()
+    assert edit.isVisibleTo(panel), "disabled, not hidden"
+    edit.setText("x")
+    edit.setModified(True)
+    edit.editingFinished.emit()
+    assert reported == []
+    panel, _reported = _panel()
+    panel.show_unit(_entry(caption_string="kept"))
+    assert panel.unit_caption_edit.isEnabled() and panel.unit_caption_edit.text() == "kept"
+    assert panel.unit_caption_edit.toolTip() == ""

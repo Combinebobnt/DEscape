@@ -491,8 +491,9 @@ def test_units_fast_path_library_entry_points() -> None:
     from_model(), poisons Unit through each link's own
     overwrite_unsupported_properties(), and constructs Unit/PlayerUnits/
     UnitManager directly. A dirty save of a fast load is written by
-    unit_model._encode_unit_values(), which mirrors the library's str32
-    encoding through its own helpers; its fallback, _serialize_via_commit(),
+    unit_model._encode_unit_values(), which encodes captions through
+    unit_caption with the library's str_to_bytes() (and add_str_trail() for
+    another str32); its fallback, _serialize_via_commit(),
     relies on the library commit growing an empty `units` slot list with
     default structs (update_retriever_length)."""
     import inspect

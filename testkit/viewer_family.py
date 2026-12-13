@@ -57,6 +57,7 @@ VIEWER_MODULES: tuple[str, ...] = (
     "descape.viewer_macro_turn",
     "descape.viewer_trigger_import",
     "descape.viewer_paste_steps",
+    "descape.viewer_load_warm",
 )
 
 VIEWER = ModuleFamily("viewer", lambda: VIEWER_MODULES)

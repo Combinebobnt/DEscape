@@ -43,19 +43,15 @@ def _families() -> list[tuple[str, ...]]:
 
 def test_no_test_or_tool_reaches_into_a_render_modules_globals() -> None:
     files = python_files(ROOT, ("tests", "tools", "testkit"), exclude=_HELPERS)
-    problems = []
-    for family in _families():
-        problems += scan_files(
-            ROOT, files, family, module_defines, _HAND_LISTED_ALIASES, fix=_fix, bare_values=True, bare_fix=_BARE_FIX
-        )
+    problems = scan_files(
+        ROOT, files, _families(), module_defines, _HAND_LISTED_ALIASES, fix=_fix, bare_values=True, bare_fix=_BARE_FIX
+    )
     assert not problems, "\n".join(problems)
 
 
 def test_no_code_reads_a_name_a_render_module_only_imports() -> None:
     files = python_files(ROOT, ("descape", "native"))
-    problems = []
-    for family in _families():
-        problems += scan_files(ROOT, files, family, module_defines, reads_only=True)
+    problems = scan_files(ROOT, files, _families(), module_defines, reads_only=True)
     assert not problems, "\n".join(problems)
 
 
@@ -112,6 +108,17 @@ def test_the_read_rule_resolves_relative_imports(source: str, expected: str) -> 
 def test_the_read_rule_ignores_writes_and_defined_names() -> None:
     source = "from . import render\nrender.SEAM_SHADE = 1\nimg = render.render_terrain(s)"
     assert scan_source(source, _RENDER, _FAKE_DEFINES, package="descape", reads_only=True) == []
+
+
+@pytest.mark.parametrize("families", [_RENDER, [_RENDER, ("descape.render_cache",)]], ids=["one", "list"])
+def test_scan_files_still_reports_through_its_file_shortcut(tmp_path: Path, families) -> None:
+    # Positive control for the skip of files naming no family module: an aliased import still scans.
+    (tmp_path / "tests").mkdir()
+    (tmp_path / "tests" / "a.py").write_text("from descape import render as rr\nmonkeypatch.setattr(rr, 'SEAM_SHADE', 1.0)\n")
+    (tmp_path / "tests" / "b.py").write_text("monkeypatch.setattr(other, 'SEAM_SHADE', 1.0)\n")
+    files = python_files(tmp_path, ("tests",))
+    found = scan_files(tmp_path, files, families, _FAKE_DEFINES)
+    assert found and all(line.startswith("tests/a.py:2:") for line in found), found
 
 
 _HELPERS_BY_FAMILY = {

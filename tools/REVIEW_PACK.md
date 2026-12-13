@@ -32,6 +32,10 @@ and renders off-engine.
 .venv/bin/python3 tools/gen_hover_outline_review_pack.py --check   # needs install, drives Qt
 .venv/bin/python3 tools/gen_ground_zoom_review_pack.py --check   # needs examples/ + install
 .venv/bin/python3 tools/gen_waterfall_review_pack.py --check   # needs examples/ + install
+.venv/bin/python3 tools/gen_unit_art_review_pack.py --check   # needs examples/ + install
+.venv/bin/python3 tools/gen_wall_shapes_review_pack.py --pack shapes --check   # needs examples/ + install
+.venv/bin/python3 tools/gen_wall_shapes_review_pack.py --pack junctions --check   # needs examples/ + install
+.venv/bin/python3 tools/gen_wedge_review_pack.py --source before.aoe2scenario --expect after.aoe2scenario --check   # needs install, drives Qt
 .venv/bin/python3 tools/gen_classic_art_review_pack.py --check   # needs examples/ + the 1999 install
 .venv/bin/python3 tools/gen_classic_terrain_review_pack.py --check   # needs examples/ + the 1999 install
 .venv/bin/python3 tools/gen_hd_review_pack.py --check   # needs the HD Edition install
@@ -95,6 +99,13 @@ A check whose matching inject has never flipped it in a blind pilot, or whose
 clean runs never held, stays in its pack, but every verdict it returns is logged untrusted under rule 4. Its
 inject stays too, for `--check`'s reach and bound assertions only.
 
+- **The wall junctions pack (`objects_v`, both checks).** Two rounds. At a
+  7 x 7-tile crop the posts of a diagonal run seen end-on stand one above
+  the other and read as touching, so the post-group check never moved. At
+  3 x 3 tiles both injects flipped their checks, but the clean replicas split:
+  the gate's grille sat at the crop edge, so its tower was counted as a post,
+  and the cut wall ends in frame c came back `CANNOT-TELL`. The junction
+  shapes are pinned by `tests/test_wall_run_viewer.py`.
 - **native_tier's `ground_continuity`.** `column-shift` rolls one band of the
   96 level's furrow texture by half a furrow period. Two blind pilots, before
   and after the angled texture prefilter, answered `CONTINUOUS` on both
@@ -171,8 +182,8 @@ class of all.
 
 A pack is a `PackSpec` in the tool: frames, checks, and the injects that
 validate them. `testkit/review_pack.py` holds the framing primitives and the
-validation, with no Qt and no rendering, so the default tier exercises it
-cheaply via `tests/test_review_pack.py`.
+validation, with no Qt and no rendering; `tests/test_review_pack.py` checks
+it in the full suite (`slow`, like the other tool self-tests).
 
 Three rules the pilot learned the hard way:
 

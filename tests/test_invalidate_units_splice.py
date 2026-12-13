@@ -114,6 +114,17 @@ def _add_splice(scenario, player_id: int, unit) -> UnitSplice:
     return UnitSplice(player_id, index, unit, None, _own_tile(unit), (), _occupied(scenario, unit))
 
 
+def _owner_move_splice(scenario, source: int, destination: int, unit, new_x: float, new_y: float) -> UnitSplice:
+    """A unit moved to another player's list as it moved: `const:other` for a wall."""
+    old_own, old_tiles = _own_tile(unit), _occupied(scenario, unit)
+    scenario.unit_manager.units[source].remove(unit)
+    scenario.unit_manager.units[destination].append(unit)
+    unit.x, unit.y = new_x, new_y
+    scenario.unit_gen += 1
+    return UnitSplice(destination, len(scenario.unit_manager.units[destination]) - 1, unit, old_own,
+                      _own_tile(unit), old_tiles, _occupied(scenario, unit), old_player_id=source)
+
+
 def _delete_splice(scenario, player_id: int, index: int, unit) -> UnitSplice:
     old_own, old_tiles = _own_tile(unit), _occupied(scenario, unit)
     del scenario.unit_manager.units[player_id][index]
@@ -1418,12 +1429,11 @@ def test_the_refusal_names_the_clause_that_refused():
     onto_target = _move_splice(scenario, 1, 1, mover, MILL_TILE[0] + 1, MILL_TILE[1])
     assert refusal(by_tile, [onto_target, wall_move]) == "const:move"
     assert render_cache_splice._splice_plan(scenario, by_tile, UnitFilter(), [onto_target, wall_move]) is not None
-    # An added or removed wall anywhere in the batch outranks a moved one, and is final.
+    # An added or removed wall outranks a moved one, and the component splice takes it (TASK-031.44).
     wall_add = _add_splice(scenario, 3, _place(scenario, 3, WALL_CONST, 80.0, 80.0))
     assert refusal(by_tile, [wall_move, wall_add]) == "const:add"
-    assert render_cache_splice._splice_plan_or_refusal(scenario, by_tile, UnitFilter(), [wall_move, wall_add]) == (
-        None, "const:add",
-    )
+    plan, why = render_cache_splice._splice_plan_or_refusal(scenario, by_tile, UnitFilter(), [wall_move, wall_add])
+    assert plan is not None and why is None
     assert refusal(by_tile, [wall_move, _remove_splice(scenario, 3, wall_add.unit)]) == "const:remove"
     adds = [_add_splice(scenario, 4, _place(scenario, 4, MILL_CONST, 100.0, 100.0)) for _ in range(2)]
     assert refusal(by_tile, adds) == "claimed"
@@ -1457,13 +1467,17 @@ def test_a_wholesale_unit_edit_says_why_on_its_perf_line(style, traced):
         cache.invalidate_units([_move_splice(scenario, 1, 1, wall, *MOVED_TILE)])
     with perf_trace.op("Nudge"):
         cache.invalidate_units([_move_splice(scenario, 1, 0, lone, 91.0, 90.0)])
+    with perf_trace.op("Hand over"):
+        cache.invalidate_units([_owner_move_splice(scenario, 1, 2, wall, MOVED_TILE[0] + 1, MOVED_TILE[1])])
     perf_trace.flush_idle()
 
     lines = debug_log.get_log_text().splitlines()
     place = next(line for line in lines if "perf op place-unit" in line)
     move = next(line for line in lines if "perf op move-unit" in line)
     nudge = next(line for line in lines if "perf op nudge" in line)
-    assert "splice_refused=const:add" in place
+    hand_over = next(line for line in lines if "perf op hand-over" in line)
+    assert "splice_refused=const:other" in hand_over
+    assert "splice_refused" not in place, "an added wall should splice its component"
     assert "splice_refused" not in move, "a moved wall should splice its component"
     assert "splice_refused" not in nudge, "a spliced edit reported a refusal"
 
@@ -2192,18 +2206,19 @@ def test_past_the_caps_a_group_move_holding_a_wall_splices_the_visible_level(sty
 
 
 @pytest.mark.parametrize("case", [
-    "const_add", "past_visible",
+    "const_other", "past_visible",
     pytest.param("stale_target", marks=pytest.mark.default_tile_px(reason="stale target needs mip -2")),
     "no_cap_levels", "sprites_off",
 ])
 @pytest.mark.parametrize("style", STYLES)
 def test_past_the_caps_these_batches_keep_todays_fallback(style, case, shared_art_install, monkeypatch):
-    """An added wall (`const:add`, final), a batch past
+    """A wall handed to another player as it moved (`const:other`, final), a batch past
     VISIBLE_SPLICE_MAX_UNITS, a named level that is not current, no
     cap_levels, and sprites off: level 0 is left stale as today, and equals a
     fresh cache once composited."""
     scenario = _scenario()
     _place(scenario, 0, SPRITE_CONST, *DECOR_TILE)
+    wall = _place(scenario, 3, WALL_CONST, 90.0, 90.0) if case == "const_other" else None
     cache = _two_level_cache(style, scenario, sprites=case != "sprites_off")
     _pin_caps_below(monkeypatch)
     if case == "past_visible":
@@ -2218,9 +2233,9 @@ def test_past_the_caps_these_batches_keep_todays_fallback(style, case, shared_ar
         assert cache._levels[-2].gen != cache._source_gen
         assert cache._levels[0].gen == cache._source_gen
     adds = [_place(scenario, 0, SPRITE_CONST, *DECOR_TILE), _place(scenario, 3, SPRITE_CONST, *SECOND_TILE)]
-    if case == "const_add":
-        adds.append(_place(scenario, 3, WALL_CONST, 90.0, 90.0))
     batch = [_add_splice(scenario, int(u.player), u) for u in adds]
+    if wall is not None:
+        batch.append(_owner_move_splice(scenario, 3, 4, wall, 91.0, 90.0))
     cap_levels = {"stale_target": (-2,), "no_cap_levels": None}.get(case, (0,))
 
     _apply_visible(cache, batch, cap_levels=cap_levels)

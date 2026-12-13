@@ -773,6 +773,10 @@ def _viewer_standin(cache, scenario, style: str, target):
         _unit_edit_blocks = ViewerWindow._unit_edit_blocks
         _block_sprite_extents = ViewerWindow._block_sprite_extents
         _unit_edit_chunk_rects = ViewerWindow._unit_edit_chunk_rects
+        _flag_flip_splices = ViewerWindow._flag_flip_splices
+        _composite_deferred_terrain = ViewerWindow._composite_deferred_terrain
+        _unit_footprint = ViewerWindow._unit_footprint
+        _visible_levels = ViewerWindow._visible_levels
 
     standin = _Standin()
     standin._cache, standin.scenario, standin.map_view = cache, scenario, _MapView()
@@ -888,6 +892,134 @@ def group_move_bench(path: Path, chunk_px: int, visible_mip: int, counts: bool) 
             print("\n".join(_group_move_rows(path, style, chunk_px, want_walls, visible_mip, counts)), flush=True)
 
 
+def _mid_run_wall(scenario) -> tuple[int, int, object, tuple[int, int]]:
+    """(player, index, unit, free tile): a non-GAIA rotation-variant wall with
+    a wall on both sides along x or y, and a free orthogonal tile beside it to
+    move onto, nearest the map centre."""
+    mm = scenario.map_manager
+    w, h = mm.map_width, mm.map_height
+    occupied: dict[tuple[int, int], list] = {}
+    for units in scenario.unit_manager.units:
+        for u in units:
+            for tile in render_units.unit_occupied_tiles(u, w, h) or ():
+                occupied.setdefault(tile, []).append(u)
+
+    def wall_at(tile) -> bool:
+        return any(unit_sprites.rotation_variant_eligible(u.unit_const) for u in occupied.get(tile, ()))
+
+    best = None
+    for player in range(1, len(scenario.unit_manager.units)):
+        for index, u in enumerate(scenario.unit_manager.units[player]):
+            if not unit_sprites.rotation_variant_eligible(u.unit_const):
+                continue
+            x, y = int(u.x), int(u.y)
+            for (ax, ay), (fx, fy) in (((1, 0), (0, 1)), ((0, 1), (1, 0))):
+                if not (wall_at((x - ax, y - ay)) and wall_at((x + ax, y + ay))):
+                    continue
+                for side in (1, -1):
+                    free = (x + side * fx, y + side * fy)
+                    if 0 <= free[0] < w and 0 <= free[1] < h and free not in occupied:
+                        score = abs(x - w // 2) + abs(y - h // 2)
+                        if best is None or score < best[0]:
+                            best = (score, player, index, u, free)
+    if best is None:
+        raise RuntimeError("no mid-run wall with a free tile beside it")
+    return best[1:]
+
+
+def _wall_tight_rows(path: Path, style: str, chunk_px: int) -> list[str]:
+    """TASK-031.43 Step 0: a mid-run wall moved one tile off its run and back,
+    deleted and placed back, each through _patch_unit_edit_cache() with the
+    old const fallback (reach) and without it (tight, sized over the
+    reshaped neighbours). Mips -2/-1/0 resident, 0 visible."""
+    import types
+
+    from descape import iso_geometry
+    from descape.render_cache_splice import _const_splice_eligible
+
+    scenario = load_map_and_units(path)
+    cache = _make_cache(style, scenario, chunk_px, sprites=True)
+    model = UnitEditModel(scenario)
+    history = EditHistory()
+    player, index, unit, free = _mid_run_wall(scenario)
+    const, home = unit.unit_const, (unit.x, unit.y, unit.z)
+    mips = [m for m in GROUP_MOVE_MIPS if m in cache.mip_levels()]
+    centre = iso_geometry.tile_screen_origin(int(unit.x), int(unit.y), 0, cache.proj)
+    viewports = {m: _level_viewport(cache, m, centre) for m in mips}
+    target = (0, *cache.chunk_index_range(0, *viewports[0]))
+    standin = _viewer_standin(cache, scenario, style, target)
+    real_fallback = type(cache)._extent_fallback
+
+    def reach_fallback(self, changed, mip):
+        if any(not s.is_reassign and not _const_splice_eligible(s.unit) for s in changed):
+            return True
+        return real_fallback(self, changed, mip)
+
+    fallbacks = {"reach": reach_fallback, "tight": real_fallback}
+    samples: dict[tuple[str, str], list[float]] = {}
+    state = {"unit": unit, "index": index}
+
+    def warm() -> None:
+        for m in mips:
+            cache.render_rect(*viewports[m], mip=m)
+
+    def timed_patch(row: str, mode: str, splices, timed: bool) -> None:
+        # The product sends a verdict flip wholesale before this method.
+        assert not cache.wall_verdict_flipped(splices), "the pick flips the radian verdict"
+        t0 = time.perf_counter()
+        standin._patch_unit_edit_cache(splices)
+        if timed:
+            samples.setdefault((row, mode), []).append((time.perf_counter() - t0) * 1000)
+
+    def move(mode: str, to: tuple[float, float], timed: bool) -> None:
+        warm()
+        u, i = state["unit"], state["index"]
+        old_own, old_tiles = _footprint(scenario, u)
+        model.begin_unit_edit([player], fields_only=True)
+        model.set_position(u, to[0], to[1], u.z)
+        model.commit_unit_edit("bench wall move", history, push=False)
+        new_own, new_tiles = _footprint(scenario, u)
+        timed_patch("wall-move", mode, [UnitSplice(player, i, u, old_own, new_own, old_tiles, new_tiles)], timed)
+
+    def delete(mode: str, timed: bool) -> None:
+        warm()
+        u, i = state["unit"], state["index"]
+        own, tiles = _footprint(scenario, u)
+        model.begin_unit_edit([player])
+        model.remove(u)
+        model.commit_unit_edit("bench wall delete", history, push=False)
+        timed_patch("wall-delete", mode, [UnitSplice(player, i, u, own, None, tiles, ())], timed)
+
+    def place(mode: str, timed: bool) -> None:
+        warm()
+        model.begin_unit_edit([player])
+        u = model.add(player, const, home[0], home[1], home[2])
+        model.commit_unit_edit("bench wall place", history, push=False)
+        i = next(k for k, o in enumerate(scenario.unit_manager.units[player]) if o is u)
+        state["unit"], state["index"] = u, i
+        own, tiles = _footprint(scenario, u)
+        timed_patch("wall-place", mode, [UnitSplice(player, i, u, None, own, (), tiles)], timed)
+
+    away = (free[0] + 0.5, free[1] + 0.5)
+    for mode in ("reach", "tight", "reach", "tight"):
+        cache._extent_fallback = types.MethodType(fallbacks[mode], cache)
+        move(mode, away, False)
+        move(mode, home[:2], False)
+        delete(mode, False)
+        place(mode, False)
+        for _ in range(SPRITE_REPEATS):
+            move(mode, away, True)
+            move(mode, home[:2], True)
+            delete(mode, True)
+            place(mode, True)
+    lines = [f"  [{style}, sprites on] wall const={const} player={player} at {home[:2]}, mips {mips}, visible 0"]
+    for row in ("wall-move", "wall-delete", "wall-place"):
+        reach = statistics.median(samples[(row, "reach")])
+        tight = statistics.median(samples[(row, "tight")])
+        lines.append(f"    {row:>12}  reach {reach:7.2f}ms  tight {tight:7.2f}ms  saves {reach - tight:7.2f}ms")
+    return lines
+
+
 def bench(path: Path, chunk_px: int = DEFAULT_CHUNK_PX) -> str:
     lines = [f"  {path.name}"]
 
@@ -930,7 +1062,17 @@ def main() -> None:
     parser.add_argument("--group-move", action="store_true", help=f"Only the group-Move rows (default {GROUP_MOVE_FILE})")
     parser.add_argument("--visible-mip", type=int, default=0, help="--group-move: the level the view shows")
     parser.add_argument("--counts", action="store_true", help="--group-move: tokens and build counts only, no ms")
+    parser.add_argument(
+        "--wall-tight", action="store_true", help=f"Only the wall move/delete/place extent rows (default {GROUP_MOVE_FILE})"
+    )
     args = parser.parse_args()
+
+    if args.wall_tight:
+        path = args.scenario or ROOT / "examples" / GROUP_MOVE_FILE
+        print(f"  {path.name} (code: {CODE_ROOT})", flush=True)
+        for style in ("stepped", "sloped"):
+            print("\n".join(_wall_tight_rows(path, style, args.chunk_px)), flush=True)
+        return
 
     if args.group_move:
         path = args.scenario or ROOT / "examples" / GROUP_MOVE_FILE

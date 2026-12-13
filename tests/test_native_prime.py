@@ -35,6 +35,7 @@ from descape import (
     render_paint,
     render_sloped,
     terrain_blend,
+    viewer_masks,
 )
 from descape.render_cache import FlatChunkCache, IsoChunkCache
 from descape.view_layers import LayerState
@@ -120,6 +121,11 @@ def _arm(kind: str, scenario, tile_px: int = 32) -> tuple[np.ndarray, dict[str, 
     cache = _make(kind, scenario)
     mip = _mip_at(cache, tile_px)
     cache = _seeded(kind, scenario, mip)
+    # As viewer_masks.speculate() seeds them: the walk skips a key whose layer mask is cold, and
+    # a layered tile ranks by its layer (TASK-605), so its masks are its own.
+    layers = {t.layer for t in cache.scenario.map_manager.terrain if t.layer >= 0}
+    for name in viewer_masks.layer_mask_names(layers):
+        asset_source.terrain_mask_at(name, asset_source.terrain_texture_size(tile_px))
     _warm(cache, [mip])
     assert cache.is_level_resident(mip)
     before = _misses()
@@ -153,6 +159,8 @@ PRIMED_PX = (32, 128, 192)
 
 @pytest.mark.parametrize("tile_px", PRIMED_PX)
 @pytest.mark.parametrize("kind", KINDS)
+@pytest.mark.quick_keep(kind="stepped", tile_px=32)
+@pytest.mark.quick_keep(kind="iso-flat", tile_px=192)
 def test_a_primed_level_builds_nothing_primed_while_compositing(blend_install, native_kernel, monkeypatch, kind, tile_px) -> None:  # noqa: F811
     """After a level warm drains, compositing every chunk of that level (a
     centred window above LEVEL_WINDOW) builds none of the factory, producers,
@@ -171,6 +179,8 @@ def test_a_primed_level_builds_nothing_primed_while_compositing(blend_install, n
 
 @pytest.mark.parametrize("tile_px", PRIMED_PX)
 @pytest.mark.parametrize("kind", KINDS)
+@pytest.mark.quick_keep(kind="stepped", tile_px=32)
+@pytest.mark.quick_keep(kind="iso-flat", tile_px=192)
 def test_priming_changes_no_pixel(blend_install, native_kernel, monkeypatch, kind, tile_px) -> None:  # noqa: F811
     """The target level (a centred window above LEVEL_WINDOW) composited
     after priming equals the same pixels composited with WARM_NATIVE_INPUTS off."""
@@ -486,6 +496,7 @@ def _tick_into_native(warmer, steps: int) -> None:
 
 
 @pytest.mark.parametrize("kind", ("stepped", "sloped"))
+@pytest.mark.quick_keep(kind="stepped")
 def test_a_cancelled_or_stale_walk_stops_harmlessly(blend_install, native_kernel, monkeypatch, kind) -> None:  # noqa: F811
     """cancel() mid-walk, a KeyMap reset between slices, the level leaving
     residency, and the warm moving to a replacement cache: nothing raises,
@@ -536,7 +547,7 @@ def test_a_cancelled_or_stale_walk_stops_harmlessly(blend_install, native_kernel
             step += 1
             live = cache._blend_key_map.keys
             live.clear()
-            live.append((0, -1, ((1, 0, 0),)))
+            live.append((0, -1, ((1, -1, 0, 0),)))
             if step == 3:
                 cache._blend_key_map = terrain_blend.KeyMap(mm.map_width, mm.map_height)
             else:
@@ -598,7 +609,7 @@ def test_masks_of_a_key_whose_layer_is_not_loaded_are_skipped(monkeypatch) -> No
     asset_source.get_blend_mask.cache_clear()
     asset_source.terrain_mask_at("layer2.png", size)  # a paint loaded layer 2 only
     loads.clear()
-    unloaded, loaded, bare = (0, 1, ((5, 1, 2),)), (0, 2, ((5, 3, 4),)), (0, -1, ((5, 5, 6),))
+    unloaded, loaded, bare = (0, 1, ((5, -1, 1, 2),)), (0, 2, ((5, -1, 3, 4),)), (0, -1, ((5, -1, 5, 6),))
     _drain(native_composite._prime_masks([unloaded, loaded, bare], tile_px))
     assert loads == [], "the walk loaded a layer mask"
     assert asset_source.get_blend_mask.cache_info().misses == 2
@@ -901,8 +912,9 @@ def _every_tile_px(monkeypatch) -> set[int]:
 
 
 def test_the_blend_mask_lru_covers_every_quality_ladders_key_space(monkeypatch) -> None:
-    """D6: every (mode, tile) at every level any quality and map size reaches
-    fits, so no ladder, nor a quality switch, evicts a primed mask."""
+    """D6: every blendomatic (mode, tile) at every level any quality and map size reaches fits, so no ladder,
+    nor a quality switch, evicts a primed mask. The atlases' composed masks (TASK-595) live apart in
+    blend_atlas, bounded by bytes: they never evict one of these."""
     modes, tiles = _blend_key_space()
     sizes = _every_tile_px(monkeypatch)
     assert {16, 96, 128, 192} <= sizes, f"not every ladder: {sorted(sizes)}"
@@ -918,7 +930,7 @@ def _fake_blendomatic():
 
 def _every_pair_key(modes: int, tiles: int) -> list:
     """KeyMap-shaped keys, no layer, naming every (mode, tile) once."""
-    return [(0, -1, ((1, mode, tile),)) for mode in range(modes) for tile in range(tiles)]
+    return [(0, -1, ((1, -1, mode, tile),)) for mode in range(modes) for tile in range(tiles)]
 
 
 def _drain(gen) -> int:

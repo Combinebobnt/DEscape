@@ -150,6 +150,18 @@ def test_infer_on_the_159_fixture_from_158(tmp_path) -> None:
     assert bt.write_side(judged.structure, judged.names, SAMPLE, "1.59", tmp_path) == []
 
 
+@pytest.mark.parametrize("mode", ["blind", "simulated"])
+def test_a_sample_set_with_no_trigger_or_unit_refuses_rather_than_reading_wrong(mode) -> None:
+    """The blank file has no unit or trigger, so 1.59's UnitStruct and ConditionStruct inserts are
+    invisible in it; compared on the fixture that has both, a confident result would be WRONG."""
+    blank = FIXTURES / "real_blank_120x120_v159.aoe2scenario"
+    outcome = bt.run("1.58", "1.59", [blank], compare=[SAMPLE], mode=mode, terrain_ids=TERRAIN_IDS)
+    assert outcome.kind == bt.REFUSED, (outcome.kind, outcome.detail)
+    for block in (CONDITION, ("Triggers", "TriggerStruct", "EffectStruct"), UNIT):
+        assert "/".join(block) in outcome.detail, outcome.detail
+    assert "VariableStruct" not in outcome.detail and "BitMapInfoStruct" not in outcome.detail
+
+
 @pytest.mark.parametrize(("unit_at", "condition_at", "says"), [(8, 35, "units.garrisoned_in_id"), (9, 34, "conditions.allow_in_fog")])
 def test_the_write_side_fails_a_named_layout_that_misplaces_a_field(tmp_path, unit_at, condition_at, says) -> None:
     """Control: the write side is worth what it can catch. Each layout carries the true names, so
@@ -234,8 +246,12 @@ CORPUS_COVERAGE = {
     "1.55->1.56": (8, bt.REFUSED, bt.EXACT),
     "1.56->1.57": (2, bt.AMBIGUOUS, bt.EXACT),
     "1.57->1.58": (15, bt.AMBIGUOUS, bt.AMBIGUOUS),
-    "1.58->1.59": (1, bt.AMBIGUOUS, bt.AMBIGUOUS),
+    "1.58->1.59": (5, bt.AMBIGUOUS, bt.AMBIGUOUS),
 }
+
+# Corpus files DEscape wrote rather than the game: compared, never samples. The test map's
+# synthetic unit z values fail the search's plausibility filter, so it refuses in both modes.
+NOT_SAMPLES = {"tm434_test_map_resave_source"}  # stems: the fixture's file name would trip the test_map mark lint
 
 
 def _unique(paths: list) -> list:
@@ -250,6 +266,32 @@ def _unique(paths: list) -> list:
     return out
 
 
+def _samples(files: list, base: str, version: str) -> list:
+    """The samples a user following the refusal would pick: the smallest eligible file, the smallest
+    one holding each block the format changed up to `base` that the picks lack (instances under the
+    truth; a file it can't walk holds nothing), then the smallest up to three. Sorted by size."""
+    eligible = [p for p in files if p.stem not in NOT_SAMPLES]  # `files` is smallest first
+    if not eligible:
+        return []
+    truth = si.load_structure(version)
+    every = set(si.block_prefixes(sw.compile_structure(truth)))
+    held: dict = {}
+
+    def holds(path) -> set:
+        if path not in held:
+            held[path] = every - set(si.unseen_blocks(truth, [si.load_file(path)]))
+        return held[path]
+
+    picks = [eligible[0]]
+    for block in sorted(si.changed_blocks(base)):
+        if not any(block in holds(p) for p in picks):
+            holder = next((p for p in eligible if block in holds(p)), None)
+            if holder is not None:
+                picks.append(holder)
+    picks += [p for p in eligible if p not in picks][: max(0, 3 - len(picks))]
+    return sorted(picks, key=eligible.index)
+
+
 def _corpus_transitions() -> list[tuple[str, str, list]]:
     from test_structure_walk import _corpus_by_version
 
@@ -261,25 +303,29 @@ def _corpus_transitions() -> list[tuple[str, str, list]]:
 @pytest.mark.corpus
 @pytest.mark.parametrize("pair", sorted(CORPUS_COVERAGE))
 def test_the_corpus_backtest_is_never_wrong_and_keeps_its_coverage(pair, tmp_path) -> None:
-    """Up to three of the smallest distinct files of the new version are the samples (the first
-    gives the simulated reference); every distinct corpus file of that version is compared. The
-    pin needs the private corpus; with it, a corpus of another size than the table's fails, so the
-    pin is re-measured rather than silently skipped."""
+    """The samples are `_samples()`'s picks, the distinct game-saved files a user would save to cover
+    every block the refusal asks for, smallest first (the first gives the simulated reference);
+    every distinct corpus file of that version is compared. The pin needs the private corpus; with
+    it, a corpus of another size than the table's fails, so the pin is re-measured rather than
+    silently skipped."""
     from test_structure_walk import PRIVATE_CORPUS
 
     found = {f"{a}->{b}": (a, b, files) for a, b, files in _corpus_transitions()}
     if pair not in found:
         pytest.skip(f"no corpus file for {pair}")
     base, version, files = found[pair]
+    samples = _samples(files, base, version)
+    print(f"{pair} samples: {[p.name for p in samples]}")
     outcomes = {}
     for mode in ("blind", "simulated"):
-        outcome = bt.run(base, version, files[:3], compare=files, mode=mode, terrain_ids=TERRAIN_IDS)
+        outcome = bt.run(base, version, samples, compare=files, mode=mode, terrain_ids=TERRAIN_IDS)
         print(f"{pair} {mode}: {outcome.kind} in {outcome.seconds:.1f}s {outcome.detail[:200]}")
         assert outcome.kind != bt.WRONG, outcome.detail
         outcomes[mode] = outcome
     if version == "1.59":
         # The write side on every real 1.59 file, through the layout the blind result was judged on.
         judged = outcomes["blind"].comparison
+        assert judged is not None, f"blind {outcomes['blind'].kind}, no layout for the write side: {outcomes['blind'].detail}"
         for i, path in enumerate(files):
             work = tmp_path / str(i)
             work.mkdir()
@@ -288,3 +334,55 @@ def test_the_corpus_backtest_is_never_wrong_and_keeps_its_coverage(pair, tmp_pat
     if not PRIVATE_CORPUS.is_dir():
         pytest.skip(f"never WRONG on {got[0]} examples/ files; the coverage pin needs the private corpus at {PRIVATE_CORPUS}")
     assert got == CORPUS_COVERAGE[pair], f"re-pin CORPUS_COVERAGE[{pair!r}] to {got} if the corpus or the search changed on purpose"
+
+
+# Single-sample WRONGs the unseen-block refusal doesn't cover, (pair, file stem, mode): the board
+# task tracking each. Listed so the rest of the sweep, the other mode included, stays guarded.
+KNOWN_SINGLE_SAMPLE_WRONG: dict[tuple[str, str, str], str] = {
+    # Ambiguous with the truth not among the candidates: a raw 8-byte insert in VariableStruct,
+    # likely the body tail the 1.37 truth leaves unread (no Files section before 1.40).
+    ("1.36->1.37", "DDay", "blind"): "TASK-790",
+    ("1.36->1.37", "DDay", "simulated"): "TASK-790",
+    # EffectStruct and ConditionStruct first change in this very bump, so the base-1.37 gate can't
+    # name them, and the new Files section is absorbed as a raw insert ending Triggers.
+    ("1.37->1.40", "1v3_Desert_Fort_Invasion", "simulated"): "TASK-790",
+    # Blind absorbs the out-of-vocabulary dependent Triggers insert as a Files retype; simulated
+    # misreads Files.ai_files_present.
+    ("1.46->1.47", "F1_Alaric_4 CO-OP - 3 players", "blind"): "TASK-790",
+    ("1.46->1.47", "F1_Alaric_4 CO-OP - 3 players", "simulated"): "TASK-790",
+}
+
+
+@pytest.mark.corpus
+@pytest.mark.parametrize("rank", range(2))
+@pytest.mark.parametrize("pair", sorted(CORPUS_COVERAGE))
+def test_one_thin_sample_alone_is_never_wrong(pair, rank) -> None:
+    """Each of the two smallest distinct game-saved files of the new version, alone, blind and
+    simulated, compared on every file of that version: a refusal or an ambiguity is fine, a confident
+    misread is not. Thin inputs (units but no conditions, or neither) are what the unseen-block
+    refusal guards; outcome kinds aren't pinned. Two, not three: the third smallest took the sweep
+    from 6.5 to 12 minutes at 4 workers (load 13-26, 2026-12-12). A file the truth can't walk (some 1.54 Joan files)
+    gives no simulated reference, so it runs blind only."""
+    found = {f"{a}->{b}": (a, b, files) for a, b, files in _corpus_transitions()}
+    if pair not in found:
+        pytest.skip(f"no corpus file for {pair}")
+    base, version, files = found[pair]
+    eligible = [p for p in files if p.stem not in NOT_SAMPLES]
+    if rank >= len(eligible):
+        pytest.skip(f"{pair} has {len(eligible)} eligible file(s)")
+    sample = eligible[rank]
+    modes = ["blind", "simulated"]
+    try:
+        sw.walk_file(si.load_structure(version), sample.read_bytes())
+    except sw.WalkError:
+        modes.remove("simulated")
+    modes = [m for m in modes if (pair, sample.stem, m) not in KNOWN_SINGLE_SAMPLE_WRONG]
+    if not modes:
+        pytest.skip(f"{sample.name}: a known WRONG in every mode, {KNOWN_SINGLE_SAMPLE_WRONG[pair, sample.stem, 'blind']}")
+    wrong = []
+    for mode in modes:
+        outcome = bt.run(base, version, [sample], compare=files, mode=mode, terrain_ids=TERRAIN_IDS)
+        print(f"{pair} {sample.name} {mode}: {outcome.kind} in {outcome.seconds:.1f}s {outcome.detail[:200]}")
+        if outcome.kind == bt.WRONG:
+            wrong.append((mode, outcome.detail[:300]))
+    assert not wrong, (sample.name, wrong)

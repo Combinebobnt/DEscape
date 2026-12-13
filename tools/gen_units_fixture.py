@@ -121,8 +121,9 @@ def _build_units(loaded: LoadedScenario) -> None:
     - Player 2: 2 units -- a reassign destination that is not GAIA.
     - The Player 1 villager is garrisoned in the Player 1 house -- exercises
       the remove-path garrisoned_in_id reference check.
-    - The Player 2 archer carries a non-empty caption -- the only coverage
-      anywhere for the caption normalizer's unmeasured non-empty branch.
+    - The Player 2 archer carries a non-empty caption in the NUL-trailed
+      (N+1) form, the form a game resave keeps for a loaded caption (GH
+      #283); unit_caption's trail rule must reproduce it.
     """
     manager = loaded.unit_manager
     for player in range(9):

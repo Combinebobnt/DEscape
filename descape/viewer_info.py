@@ -14,6 +14,7 @@ from PyQt5.QtWidgets import (
 )
 
 from descape import (
+    id_map,
     map_analysis,
     player_stats,
     scenario_compat,
@@ -206,6 +207,12 @@ class _ViewerInfoMixin:
             ("Map size", "", f"{mm.map_width} x {mm.map_height}"),
         ])
         terrain_hist = Counter(t.terrain_id for t in mm.terrain)
+        drawn = id_map.drawn_terrain_ids(s)
+        if drawn is not None:  # an id-mapped file counts the terrain it draws (TASK-769)
+            shown = Counter()
+            for tid, count in terrain_hist.items():
+                shown[id_map.drawn_terrain_id(drawn, tid)] += count
+            terrain_hist = shown
         total_tiles = len(mm.terrain)
         self._set_info_children("Terrain (top 8)", [
             (name_for_terrain_id(tid), f"{100 * count / total_tiles:.1f}%", "")
@@ -394,7 +401,11 @@ class _ViewerInfoMixin:
         # Flat indexing, not get_tile_safe(): that returns None for every tile of a non-square map.
         tile = mm.terrain[y * mm.map_width + x]
         # Before elevation: the Terrain page's copy elides on the right.
-        layer_part = f"  layer={name_for_terrain_id(tile.layer)}" if tile.layer != -1 else ""
+        drawn = id_map.drawn_terrain_ids(self.scenario)
+        shown = id_map.drawn_terrain_id(drawn, tile.terrain_id)
+        stored = f" (stored {id_map.source_name(self.scenario)} id {tile.terrain_id})" if shown != tile.terrain_id else ""
+        layer = id_map.drawn_terrain_id(drawn, tile.layer)
+        layer_part = f"  layer={name_for_terrain_id(layer)}" if tile.layer != -1 else ""
         self._set_hover_text(
-            f"({x}, {y})  {name_for_terrain_id(tile.terrain_id)}{layer_part}  elevation={tile.elevation}"
+            f"({x}, {y})  {name_for_terrain_id(shown)}{stored}{layer_part}  elevation={tile.elevation}"
         )

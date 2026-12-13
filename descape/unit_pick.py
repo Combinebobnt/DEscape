@@ -1087,27 +1087,36 @@ def footprint_entries(index: UnitIndex, scope: str) -> list[UnitEntry]:
     stays on BUILDING_TILE_SPANS, so the two overlap on mobile siege (the
     trebuchets and the rest of .dat classes 51/54) plus 1192, which no
     scenario places."""
+    in_scope = footprint_scope_predicate(scope)
+    if in_scope is None:
+        return list(index.live())
+    return [e for e in index.live() if in_scope(e)]
+
+
+def footprint_scope_predicate(scope: str):
+    """footprint_entries()' rule as `in_scope(entry) -> bool`, or None for
+    "All" (every live entry). Build one per refresh: the Multi-tile memo
+    must not outlive tile_span()'s live tables (a data mod, a test's setitem)."""
     if scope not in FOOTPRINT_SCOPES:
         raise ValueError(f"footprint scope must be one of {list(FOOTPRINT_SCOPES)}, got {scope!r}")
     if scope == FOOTPRINT_SCOPE_ALL:
-        return list(index.live())
+        return None
     if scope == FOOTPRINT_SCOPE_BUILDINGS:
-        return [e for e in index.live() if e.unit.unit_const in BUILDING_TILE_SPANS]
+        return lambda e: e.unit.unit_const in BUILDING_TILE_SPANS
     if scope == FOOTPRINT_SCOPE_UNITS:
         excluded = unit_kind.building_consts() | unit_kind.wall_consts()
-        return [e for e in index.live() if e.unit.unit_const not in excluded]
-    # Memoized per call, not across calls: tile_span() reads its tables live (a data mod, a test's setitem).
+        return lambda e: e.unit.unit_const not in excluded
     multi: dict[int, bool] = {}
-    kept = []
-    for e in index.live():
+
+    def is_multi(e) -> bool:
         const = e.unit.unit_const
-        is_multi = multi.get(const)
-        if is_multi is None:
+        known = multi.get(const)
+        if known is None:
             span_x, span_y = tile_span(const, render_units.NON_BUILDING_SPAN)
-            is_multi = multi[const] = span_x > 1 or span_y > 1
-        if is_multi:
-            kept.append(e)
-    return kept
+            known = multi[const] = span_x > 1 or span_y > 1
+        return known
+
+    return is_multi
 
 
 def _unit_segments(polygon) -> list[tuple[tuple[float, float], tuple[float, float]]]:

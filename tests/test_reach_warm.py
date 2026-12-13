@@ -702,6 +702,7 @@ def test_a_level_that_stops_being_pending_drops_its_deadline(monkeypatch) -> Non
     monkeypatch.setattr(level_warm, "_last_input", None)
     window = _settled(reach=False)
     try:
+        assert window._cache.has_native_prime(), "vacuous: TASK-031.105's lapsed cap skips this cache"
         item = window.map_view._canvas_item
         monkeypatch.setattr(item, "_placeholders", True)
         monkeypatch.setattr(item, "_settled_mip", 1)
@@ -758,5 +759,237 @@ def test_a_coarser_patch_at_the_coarsest_level_is_counted_once(monkeypatch) -> N
         assert window._reach_entries() == [(mip, rng)]
         monkeypatch.setattr(window, "_chunk_budget", lambda: need - 1)
         assert window._reach_entries() == []
+    finally:
+        conftest.close_window(window)
+
+
+# --- TASK-031.105: top-down Flat keeps a lapsed level's D7 deadline -----------------------------------------
+
+
+def _flat_topdown(monkeypatch, *, settled: int):
+    """A top-down Flat window (no native prime) with its warms idle, the clock and
+    input pinned for the caller, every level resident and cold, placeholders on
+    with `settled` the settled level. Returns (window, item, ready): a level in
+    `ready` reads as view-ready."""
+    from descape.render_cache import FlatChunkCache
+
+    clock = _WallClock()
+    monkeypatch.setattr(margin_warm, "_now", clock)
+    monkeypatch.setattr(level_warm, "_now", clock)
+    monkeypatch.setattr(level_warm, "_last_input", None)
+    window = _window(placeholders=False, size=1360, height=1030)
+    window.iso_action.setChecked(False)
+    window.terrain_style_combo.setCurrentText("Flat")
+    _drain(window)
+    window.map_view.stop_viewport_poll()
+    window._cancel_warms()
+    cache = window._cache
+    assert isinstance(cache, FlatChunkCache) and not cache.has_native_prime(), "vacuous: not top-down Flat"
+    item = window.map_view._canvas_item
+    ready: set[int] = set()
+    monkeypatch.setattr(item, "_placeholders", True)
+    monkeypatch.setattr(item, "_settled_mip", settled)
+    monkeypatch.setattr(item, "view_ready", lambda mip, rect, scale: mip in ready)
+    monkeypatch.setattr(item, "_placeholder_source", lambda mip, rect, scale: settled)
+    monkeypatch.setattr(window, "_maybe_refine", lambda: None)
+    monkeypatch.setattr(cache, "level_warmed", lambda mip: False)
+    monkeypatch.setattr(cache, "is_level_resident", lambda mip: True)
+    return window, item, ready, clock
+
+
+def _start_entry(window, mip: int):
+    window._load_warmer.cancel()
+    window._load_warm_queue = [(mip, [(0, 0), (1, 0), (0, 1)])]
+    window._pump_load_warm()
+    warmer = window._load_warmer
+    assert warmer.is_active and warmer.mip == mip, "vacuous: the entry did not start"
+    return warmer
+
+
+def _lapse(window, item, mip: int, to: int):
+    """`mip` pending at the clock's now, then the view moves to `to`."""
+    from PyQt5.QtCore import QRectF
+
+    item._level_to_draw(mip, QRectF(), True, 1.0)
+    window._placeholder_pending_timer.stop()
+    assert item.pending_mip() == mip, "vacuous: the level did not become pending"
+    item._level_to_draw(to, QRectF(), True, 1.0)
+
+
+def _record_level_events(monkeypatch) -> list:
+    events: list = []
+    monkeypatch.setattr(margin_warm.perf_trace, "level_event", lambda kind, mip, ms, *a, **k: events.append((kind, mip)))
+    return events
+
+
+@pytest.mark.gui
+def test_top_down_flat_a_lapsed_level_keeps_its_deadline_and_runs_past_it(monkeypatch) -> None:
+    """L1a/L1b: pending at 0 with its entry started, the view back at the settled
+    level before the cap. Input live, the entry defers until the old deadline
+    and runs a chunk past it, counted once; a re-queued entry reads the same deadline."""
+    window, item, _ready, clock = _flat_topdown(monkeypatch, settled=1)
+    cap = margin_warm.PENDING_DEFER_MAX_MS / 1000.0
+    try:
+        _lapse(window, item, 0, to=1)
+        warmer = _start_entry(window, 0)
+        assert item.pending_mip() is None, "vacuous: branch 2 did not end the wait"
+        queued = list(warmer._queue)
+        events = _record_level_events(monkeypatch)
+        runs = margin_warm.deadline_runs
+
+        clock.t = 100.0 + cap - 0.1
+        level_warm.note_input()
+        assert warmer.tick() is True
+        assert (warmer._queue, warmer._in_flight, events) == (queued, [], []), "ran before the lapsed deadline"
+        assert margin_warm.deadline_runs == runs
+
+        clock.t = 100.0 + cap + 0.01
+        level_warm.note_input()
+        warmer.tick()
+        assert warmer._queue != queued or warmer._in_flight, "the lapsed entry still deferred past its deadline"
+        assert (margin_warm.deadline_runs, events) == (runs + 1, [("deadline-run", 0)])
+
+        warmer = _start_entry(window, 0)
+        assert warmer._defer_deadline() == pytest.approx(100.0 + cap), "a re-queued entry got a new deadline"
+        assert window._pending_stamps == {0: 100.0}
+        warmer.cancel()
+    finally:
+        conftest.close_window(window)
+
+
+@pytest.mark.gui
+def test_top_down_flat_lapsed_deadline_off_cases(monkeypatch) -> None:
+    """L1c-L1e: a never-pending level, either switch off, and a _cancel_warms()
+    each give None, the unbounded defer of TASK-031.82."""
+    from testkit.viewer_family import set_viewer_global
+
+    window, item, _ready, _clock = _flat_topdown(monkeypatch, settled=1)
+    try:
+        _lapse(window, item, 0, to=1)
+        assert window._pending_defer_until(0) is not None, "vacuous: the lapsed level got no deadline"
+        assert window._pending_defer_until(2) is None, "a never-pending level was capped"
+        set_viewer_global(monkeypatch, "LAPSED_PENDING_CAP", False)
+        assert window._pending_defer_until(0) is None, "--no-lapsed-cap still capped"
+        set_viewer_global(monkeypatch, "LAPSED_PENDING_CAP", True)
+        monkeypatch.setattr(margin_warm, "PENDING_DEFER_MAX_MS", None)
+        assert window._pending_defer_until(0) is None, "--no-pending-cap still capped a lapsed level"
+    finally:
+        conftest.close_window(window)
+
+
+@pytest.mark.gui
+def test_top_down_flat_cancel_warms_clears_the_lapsed_deadlines(monkeypatch) -> None:
+    """L1e: a replaced cache must not inherit a document's old deadlines."""
+    window, item, _ready, _clock = _flat_topdown(monkeypatch, settled=1)
+    try:
+        _lapse(window, item, 0, to=1)
+        assert window._pending_defer_until(0) is not None, "vacuous: the lapsed level got no deadline"
+        window._cancel_warms()
+        assert window._pending_stamps == {}
+        assert window._pending_defer_until(0) is None
+    finally:
+        conftest.close_window(window)
+
+
+@pytest.mark.gui
+def test_top_down_flat_a_lapse_runs_while_another_level_is_pending(monkeypatch) -> None:
+    """L1f (B2, the default): the view leaves 0 for a pending 1, and mip 0's
+    entry runs on the first live tick past its old deadline."""
+    window, item, _ready, clock = _flat_topdown(monkeypatch, settled=2)
+    cap = margin_warm.PENDING_DEFER_MAX_MS / 1000.0
+    try:
+        _lapse(window, item, 0, to=1)
+        assert item.pending_mip() == 1, "vacuous: level 1 is not pending"
+        warmer = _start_entry(window, 0)
+        queued = list(warmer._queue)
+        clock.t = 100.0 + cap + 0.1
+        level_warm.note_input()
+        assert window._pending_defer_until(0) == pytest.approx(100.0 + cap)
+        warmer.tick()
+        assert warmer._queue != queued or warmer._in_flight, "a lapse waited on 1 past its deadline"
+        warmer.cancel()
+    finally:
+        conftest.close_window(window)
+
+
+@pytest.mark.gui
+def test_top_down_flat_a_held_lapse_waits_while_another_level_is_pending(monkeypatch) -> None:
+    """L1f (B, LAPSED_CAP_WHILE_PENDING off): mip 0's entry keeps deferring past
+    its old deadline while 1 is pending. Once 1 refines, wake() drops the
+    backoff and the next tick runs."""
+    from testkit.viewer_family import set_viewer_global
+
+    set_viewer_global(monkeypatch, "LAPSED_CAP_WHILE_PENDING", False)
+    window, item, _ready, clock = _flat_topdown(monkeypatch, settled=2)
+    cap = margin_warm.PENDING_DEFER_MAX_MS / 1000.0
+    try:
+        _lapse(window, item, 0, to=1)
+        assert item.pending_mip() == 1, "vacuous: level 1 is not pending"
+        warmer = _start_entry(window, 0)
+        queued = list(warmer._queue)
+        clock.t = 100.0 + cap + 0.1
+        level_warm.note_input()
+        assert window._pending_defer_until(0) is None
+        assert warmer.tick() is True
+        assert (warmer._queue, warmer._in_flight) == (queued, []), "a held lapse ran while 1 was pending"
+        assert warmer._timer.interval() == margin_warm.MarginWarmer.HELD_INTERVAL_MS
+
+        item.refine(1)
+        assert item.pending_mip() is None, "vacuous: level 1 did not settle"
+        window._load_warmer.wake()
+        assert warmer._timer.interval() == 0, "wake() kept the deferral backoff"
+        level_warm.note_input()
+        warmer.tick()
+        assert warmer._queue != queued or warmer._in_flight, "the lapse did not run once 1 settled"
+        warmer.cancel()
+    finally:
+        conftest.close_window(window)
+
+
+@pytest.mark.gui
+def test_top_down_flat_a_level_pending_again_keeps_its_first_deadline(monkeypatch) -> None:
+    """L1g: 0 lapsed, then pending again later: its deadline stays the first
+    stamp's, already past, so its entry runs on the first live tick."""
+    from PyQt5.QtCore import QRectF
+
+    window, item, _ready, clock = _flat_topdown(monkeypatch, settled=1)
+    cap = margin_warm.PENDING_DEFER_MAX_MS / 1000.0
+    try:
+        _lapse(window, item, 0, to=1)
+        clock.t = 101.0
+        item._level_to_draw(0, QRectF(), True, 1.0)
+        window._placeholder_pending_timer.stop()
+        assert item.pending_mip() == 0 and window._pending_since == (0, 100.0)
+        warmer = _start_entry(window, 0)
+        queued = list(warmer._queue)
+        assert warmer._defer_deadline() == pytest.approx(100.0 + cap)
+        level_warm.note_input()
+        warmer.tick()
+        assert warmer._queue != queued or warmer._in_flight, "a re-entered level waited a fresh cap"
+        warmer.cancel()
+    finally:
+        conftest.close_window(window)
+
+
+@pytest.mark.gui
+def test_refine_wakes_the_load_warmer(monkeypatch) -> None:
+    """_maybe_refine() wakes _load_warmer after refine, so a held lapse does not
+    wait out its 50 ms backoff (TASK-031.105)."""
+    from PyQt5.QtCore import QRectF
+
+    window = _settled(reach=False)
+    try:
+        item = window.map_view._canvas_item
+        mip = window.map_view.viewport_chunk_target()[0]
+        woken: list = []
+        monkeypatch.setattr(item, "pending_mip", lambda: mip)
+        monkeypatch.setattr(item, "view_ready", lambda m, rect, scale: True)
+        monkeypatch.setattr(item, "refine", lambda m: woken.append("refine"))
+        monkeypatch.setattr(window.map_view, "_current_scene_rect", lambda: QRectF(0, 0, 1, 1))
+        monkeypatch.setattr(window._load_warmer, "wake", lambda: woken.append("wake"))
+        monkeypatch.setattr(window, "_start_level_warm", lambda keep=None: None)
+        monkeypatch.setattr(window, "_pump_load_warm", lambda: None)
+        window._maybe_refine()
+        assert woken == ["refine", "wake"]
     finally:
         conftest.close_window(window)

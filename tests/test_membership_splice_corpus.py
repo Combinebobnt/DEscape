@@ -11,6 +11,8 @@ other units. A Move round shifts one player's units in a window by a small
 delta, as _move_units() does. A wall Move round does the same around a wall
 with an orthogonal connector neighbour, so the batch holds a moved wall and
 its reshaped neighbours join the component (group-move-wall plan, Step 2).
+A wall Place round adds one wall beside a player's wall, a wall Delete round
+removes one, each with the walls it reshapes as same-tile splices (TASK-031.44).
 C2_ElCid_coop_1 is radian-encoded, the only kind of file where a neighbour
 re-derives at all; the other three are integer-only. A round may fall back to
 the wholesale path only for an over-cap component.
@@ -42,6 +44,7 @@ from descape import (
     render_units,
     terrain_units,
     unit_sprites,
+    wall_run,
 )
 from descape.edit_history import EditHistory
 from descape.render_cache_splice import UnitSplice
@@ -56,8 +59,8 @@ FILES = (
     "2_Joan_coop_1_v0_13.aoe2scenario",
     "C2_ElCid_coop_1_v0_16.aoe2scenario",
 )
-ROUNDS = 9
-KINDS = ("draw", "move", "wall-move")
+ROUNDS = 10
+KINDS = ("draw", "move", "wall-move", "wall-place", "wall-delete")
 BRUSH = 5
 PIXEL_PAD_TILES = 12
 PIXEL_PAD_UP = 1024
@@ -148,6 +151,67 @@ def _move_round(rng, scenario, model, units_by_tile, seed=_shared_seed) -> list[
     return splices
 
 
+def _seed_wall(rng, scenario, units_by_tile):
+    """The non-GAIA rotation-variant wall _wall_seed() lands on, as (player_id, unit), or None."""
+    x, y = _wall_seed(rng, scenario, units_by_tile)
+    units = scenario.unit_manager.units
+    return next(
+        ((p, u) for p in range(1, len(units)) for u in units[p]
+         if (int(u.x), int(u.y)) == (x, y) and unit_sprites.rotation_variant_eligible(u.unit_const)),
+        None,
+    )
+
+
+def _membership_batch(scenario, removed, added, rewritten) -> list[UnitSplice]:
+    """viewer_unit_edit._membership_splices()' shape: removals as built, adds
+    in list order per player, then same-tile rewrites, at post-edit indices."""
+    own_index = render_units.unit_own_tile_index(scenario)
+
+    def splice(unit, add: bool) -> UnitSplice:
+        player_id, index = render_cache_splice._locate(own_index, unit)
+        own, occ = _footprint(scenario, unit)
+        return UnitSplice(player_id, index, unit, None if add else own, own, () if add else occ or (), occ or ())
+
+    adds = sorted((splice(u, True) for u in added), key=lambda s: (s.player_id, s.index))
+    seen = {id(s.unit) for s in [*removed, *adds]}
+    return [*removed, *adds, *(splice(u, False) for u in rewritten if id(u) not in seen)]
+
+
+def _wall_place_round(rng, scenario, model, units_by_tile) -> list[UnitSplice]:
+    """_commit_wall_run()'s one-tile click beside a wall: the add plus the walls it reshapes."""
+    found = _seed_wall(rng, scenario, units_by_tile)
+    if found is None:
+        return []
+    player, wall = found
+    mm = scenario.map_manager
+    tiles, walls = wall_run.wall_scene(scenario, mm.map_width, mm.map_height)
+    free = [
+        (int(wall.x) + dx, int(wall.y) + dy) for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1))
+        if (int(wall.x) + dx, int(wall.y) + dy) not in tiles
+        and 0 <= int(wall.x) + dx < mm.map_width and 0 <= int(wall.y) + dy < mm.map_height
+    ]
+    if not free:
+        return []
+    plan = wall_run.plan_wall_run([rng.choice(free)], unit_const=wall.unit_const, existing_tiles=tiles, existing_walls=walls)
+    added = wall_run.apply_wall_plan(model, player, plan)
+    return _membership_batch(scenario, [], added, [u for _p, u, _v in plan.rewrites])
+
+
+def _wall_delete_round(rng, scenario, model, units_by_tile) -> list[UnitSplice]:
+    """_remove_units()' reshaping Delete of one wall (GH #340)."""
+    found = _seed_wall(rng, scenario, units_by_tile)
+    if found is None:
+        return []
+    player, wall = found
+    mm = scenario.map_manager
+    rewrites = wall_run.scenario_removal_rewrites(scenario, mm.map_width, mm.map_height, [wall])
+    own, occ = _footprint(scenario, wall)
+    removal = UnitSplice(player, -1, wall, own, None, occ or (), ())
+    model.remove_many([wall])
+    wall_run.apply_rewrites(model, rewrites)
+    return _membership_batch(scenario, [removal], [], [u for _p, u, _v in rewrites])
+
+
 def _assert_pixels_match(cache, style: str, scenario, unit_filter, splices, tag: str) -> None:
     """mip 0 around the batch against a fresh cache: the tiles' corners at
     elevation 0, padded generously for sprite reach and elevation."""
@@ -187,14 +251,19 @@ def test_random_draw_and_move_batches_splice_exactly_like_a_fresh_cache(name, st
     wholesale = []
     real_units_by_tile = render_units._units_by_tile
     set_render_global(monkeypatch, "_units_by_tile", lambda *a, **k: (wholesale.append(1), real_units_by_tile(*a, **k))[1])
-    stats = {"batch": 0, "component": 0, "wholesale": 0, "wall": 0, "reshaped": 0}
+    stats = {"batch": 0, "component": 0, "wholesale": 0, "wall": 0, "reshaped": 0, "wall-place": 0, "wall-delete": 0}
 
     for r in range(ROUNDS):
         kind = KINDS[r % len(KINDS)]
         shapes_before = dict(render_units.wall_variant_rotation_overrides(scenario))
-        model.begin_unit_edit(list(range(len(scenario.unit_manager.units))), fields_only=kind != "draw")
+        membership = kind in ("draw", "wall-place", "wall-delete")
+        model.begin_unit_edit(list(range(len(scenario.unit_manager.units))), fields_only=not membership)
         if kind == "draw":
             splices = _draw_round(rng, scenario, model, cache.units_by_tile)
+        elif kind in ("wall-place", "wall-delete"):
+            round_ = _wall_place_round if kind == "wall-place" else _wall_delete_round
+            splices = round_(rng, scenario, model, cache.units_by_tile)
+            stats[kind] += bool(splices)
         else:
             seed = _wall_seed if kind == "wall-move" else _shared_seed
             splices = _move_round(rng, scenario, model, cache.units_by_tile, seed)
@@ -229,6 +298,10 @@ def test_random_draw_and_move_batches_splice_exactly_like_a_fresh_cache(name, st
 
     assert stats["component"], f"no round took the component path: {stats}"
     assert stats["wall"], f"no round spliced a moved wall: {stats}"
+    has_walls = any(
+        unit_sprites.rotation_variant_eligible(u.unit_const) for per in scenario.unit_manager.units[1:] for u in per
+    )
+    assert not has_walls or (stats["wall-place"] and stats["wall-delete"]), f"no wall Place or Delete round: {stats}"
     if name.startswith("C2_ElCid"):
         assert stats["reshaped"], f"no wall round reshaped a stationary wall in the radian file: {stats}"
 

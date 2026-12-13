@@ -21,7 +21,7 @@ from AoE2ScenarioParser.objects.data_objects.units.player_units import PlayerUni
 from AoE2ScenarioParser.objects.managers.unit_manager import UnitManager
 from AoE2ScenarioParser.scenarios.aoe2_de_scenario import AoE2DEScenario
 
-from descape import gate_orientation, library_compat, scenario_io, unit_rotation, unit_sprites, unit_variant, unlinked_fields
+from descape import gate_orientation, library_compat, scenario_io, unit_caption, unit_rotation, unit_sprites, unit_variant, unlinked_fields
 from descape.scenario_io import load_map_and_units, load_map_and_units_from_bytes
 from descape.scenario_write import write_scenario
 from descape.terrain_units import UnitAddSpec
@@ -33,6 +33,8 @@ UNITS_FIXTURE = Path(__file__).resolve().parent / "fixtures" / "units_120x120.ao
 V159_FIXTURE = Path(__file__).resolve().parent / "fixtures" / "v159_units_triggers.aoe2scenario"
 _WITH_UNITS_NAMES = {"units_120x120.aoe2scenario", "v159_units_triggers.aoe2scenario", "triggers_120x120.aoe2scenario"}
 WITH_UNITS = [p for p in FIXTURES if p.name in _WITH_UNITS_NAMES]
+# Game-written: its five captions are NUL-trailed (N+1) beside untrailed empty ones.
+GAME_RESAVE_FIXTURE = Path(__file__).resolve().parent / "fixtures" / "test_map_game_resave.aoe2scenario"
 WORKSHOP_DIR = Path("~/games/steam/steamapps/workshop/content/221380").expanduser()
 
 # Captured at import, before this module loads anything: the fast path must
@@ -450,6 +452,14 @@ def test_a_fast_load_dirty_save_of_every_unit_is_byte_identical(path: Path, tmp_
     _dirty_save_reproduces(path, tmp_path, via_commit)
 
 
+@pytest.mark.test_map
+@pytest.mark.parametrize("via_commit", [False, True], ids=["encoder", "commit"])
+def test_a_dirty_save_keeps_the_game_resaves_trailed_captions(tmp_path: Path, via_commit: bool) -> None:
+    """GH #283: a game resave stores its captions NUL-trailed (N+1) beside
+    untrailed empty ones; every unit re-encoded still saves byte-identical."""
+    _dirty_save_reproduces(GAME_RESAVE_FIXTURE, tmp_path, via_commit)
+
+
 def _edited_saves_agree(path: Path, tmp_path: Path) -> None:
     outs = []
     for fast in (True, False):
@@ -481,9 +491,10 @@ def _encoder_serializer_and_spans_agree(path: Path) -> None:
         for unit, entry, (start, length) in zip(units, player_entries, spans, strict=True):
             raw = body[start : start + length]
             fmt = codec.unit_format
-            assert _serialize_unit(entry) == raw, unit.reference_id
-            assert _encode_unit_values(fmt, scenario_io.unit_values(fmt, raw)) == raw, unit.reference_id
-            assert _encode_unit_values(fmt, _unit_values(codec, unit)) == raw, unit.reference_id
+            trail = fmt.caption is not None and unit_caption.has_trail(raw, fmt.fixed.size)
+            assert _serialize_unit(entry, trail) == raw, unit.reference_id
+            assert _encode_unit_values(fmt, scenario_io.unit_values(fmt, raw), trail) == raw, unit.reference_id
+            assert _encode_unit_values(fmt, _unit_values(codec, unit), trail) == raw, unit.reference_id
 
     fast = load_map_and_units(path)
     manager = fast.unit_manager
@@ -493,7 +504,9 @@ def _encoder_serializer_and_spans_agree(path: Path) -> None:
     for units, player_entries, spans in zip(manager.units, committed, fast.unit_spans, strict=True):
         unlinked_fields.push(Unit, units, player_entries)
         for entry, (start, length) in zip(player_entries, spans, strict=True):
-            assert _serialize_unit(entry) == fast.decompressed_body[start : start + length]
+            raw = fast.decompressed_body[start : start + length]
+            trail = "caption_string" in entry.retriever_map and unit_caption.has_trail(raw, codec.unit_format.fixed.size)
+            assert _serialize_unit(entry, trail) == raw
 
 
 @pytest.mark.parametrize("path", WITH_UNITS, ids=lambda p: p.name)

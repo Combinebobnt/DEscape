@@ -15,8 +15,13 @@ to <key> whole. A complete entry therefore never changes under a viewer reading
 it, and two builds of one key cannot interleave: the second rename finds the
 first's entry and uses it. A build that dies mid-derive, or loses that race,
 leaves its staging folder behind, never a half entry under the real name.
-Nothing here deletes: old entries and leftover staging folders stay until the
-folder is deleted by hand, which is safe while no data mod is active.
+
+Each finished build then sweeps the cache (sweep()): an entry or install id
+set unused for ENTRY_MAX_AGE, and a staging folder or temp file older than
+STAGING_MAX_AGE, go. A failed build removes its own staging folder at once.
+The sweep is by age of last use (lookup() refreshes meta.json's mtime), never
+by key, because tables are read lazily from a live entry and two DEscape
+versions sharing this folder use different keys for the same mod.
 
 meta.json also carries `mod_only_ids`, the unit consts the mod's .dat defines and
 the install's does not, which the catalog tags (object_catalog.DATA_MOD_TAG), and
@@ -43,7 +48,10 @@ import hashlib
 import importlib.metadata
 import json
 import os
+import re
 import secrets
+import shutil
+import time
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -72,6 +80,13 @@ PROGRESS_PREFIX = "descape-progress:"
 CACHE_ROOT = Path(platformdirs.user_cache_dir("DEscape", appauthor=False)) / "dat_tables"
 META_NAME = "meta.json"
 INSTALL_IDS_DIR = "install_ids"
+ENTRY_MAX_AGE = 30 * 24 * 3600
+# A parse takes 5-25 s, so a staging folder this old belongs to no live build.
+STAGING_MAX_AGE = 3600
+_ENTRY_RE = re.compile(r"[0-9a-f]{32}")
+_STAGING_RE = re.compile(r"[0-9a-f]{32}\.(?:partial|stale)-\d+-[0-9a-f]{8}")
+_IDS_RE = re.compile(r"[0-9a-f]{32}\.json")
+_IDS_TMP_RE = re.compile(r"[0-9a-f]{32}\.json\.tmp-\d+-[0-9a-f]{8}")
 # GH #359: each build step's share of the progress bar, by how long it takes.
 PROGRESS_WEIGHTS = {"mod_dat": 45, "generators": 45, "game_ids": 10}
 DAT_SUBPATH = Path("resources") / "_common" / "dat" / "empires2_x2_p1.dat"
@@ -203,9 +218,99 @@ def _read_warning(item) -> dat_derive.DeriveWarning:
 
 
 def lookup(key: str, root: Path | None = None) -> Entry | None:
-    """The complete entry named `key`, or None."""
+    """The complete entry named `key`, or None. A hit refreshes its meta.json's
+    mtime, which is what sweep() reads as last use."""
     root = CACHE_ROOT if root is None else root
-    return _read_entry(root / key, key)
+    entry = _read_entry(root / key, key)
+    if entry is not None:
+        _touch(entry.path / META_NAME)
+    return entry
+
+
+def _touch(path: Path) -> None:
+    with contextlib.suppress(OSError):
+        os.utime(path)
+
+
+def _discard(path: Path, is_dir: bool) -> None:
+    """Removes one cache child the sweep or a failed build has already vetted."""
+    with contextlib.suppress(OSError):
+        if is_dir:
+            shutil.rmtree(path)
+        else:
+            os.remove(path)
+
+
+def _last_used(entry: os.DirEntry) -> float | None:
+    with contextlib.suppress(OSError):
+        return os.stat(Path(entry.path) / META_NAME).st_mtime
+    with contextlib.suppress(OSError):
+        return entry.stat(follow_symlinks=False).st_mtime
+    return None
+
+
+def _sweep_dir(folder: Path, rules, keep: str | None, now: float) -> list[Path]:
+    """Removes each direct child of `folder` that is a real file or folder (never a
+    symlink), fully matches a rule's pattern and is older than its age."""
+    removed: list[Path] = []
+    try:
+        children = list(os.scandir(folder))
+    except OSError:
+        return removed
+    for child in children:
+        if child.name == keep:
+            continue
+        for pattern, is_dir, max_age, age_of in rules:
+            if not pattern.fullmatch(child.name):
+                continue
+            try:
+                kind_ok = child.is_dir(follow_symlinks=False) if is_dir else child.is_file(follow_symlinks=False)
+            except OSError:
+                kind_ok = False
+            if not kind_ok or child.is_symlink():
+                break
+            used = age_of(child)
+            if used is not None and now - used > max_age:
+                path = Path(child.path)
+                _discard(path, is_dir)
+                if not os.path.lexists(path):
+                    removed.append(path)
+            break
+    return removed
+
+
+def _own_mtime(entry: os.DirEntry) -> float | None:
+    with contextlib.suppress(OSError):
+        return entry.stat(follow_symlinks=False).st_mtime
+    return None
+
+
+def sweep(root: Path, *, keep: str | None = None, now: float | None = None) -> list[Path]:
+    """Removes from `root` (and its INSTALL_IDS_DIR) entries and install id sets
+    unused for ENTRY_MAX_AGE and staging folders or temp files older than
+    STAGING_MAX_AGE, skipping the entry named `keep`. Only names this module
+    makes are touched, never a symlink, never `root` or INSTALL_IDS_DIR
+    themselves; a root write_refusal() refuses is left alone. Best-effort:
+    returns the paths actually removed."""
+    root = Path(root)
+    now = time.time() if now is None else now
+    if write_refusal(root) is not None:
+        return []
+    removed = _sweep_dir(
+        root,
+        ((_ENTRY_RE, True, ENTRY_MAX_AGE, _last_used), (_STAGING_RE, True, STAGING_MAX_AGE, _own_mtime)),
+        keep,
+        now,
+    )
+    ids_dir = root / INSTALL_IDS_DIR
+    if ids_dir.is_dir() and not ids_dir.is_symlink():
+        removed += _sweep_dir(
+            ids_dir,
+            ((_IDS_RE, False, ENTRY_MAX_AGE, _own_mtime), (_IDS_TMP_RE, False, STAGING_MAX_AGE, _own_mtime)),
+            None,
+            now,
+        )
+    return removed
 
 
 def _unique_sibling(path: Path, label: str) -> Path:
@@ -223,7 +328,9 @@ def _install_ids(install: Path, root: Path, parsed: dict) -> set[int]:
     name = _digest({"install": install_fingerprint(install), "source_digest": dat_derive.source_digest()})
     path = root / INSTALL_IDS_DIR / f"{name}.json"
     with contextlib.suppress(OSError, ValueError, KeyError, TypeError):
-        return {int(i) for i in json.loads(path.read_text(encoding="utf-8"))["ids"]}
+        ids = {int(i) for i in json.loads(path.read_text(encoding="utf-8"))["ids"]}
+        _touch(path)
+        return ids
     ids = dat_derive.parse_unit_ids(Path(install) / DAT_SUBPATH, parsed)
     path.parent.mkdir(parents=True, exist_ok=True)
     _write_json(path, {"ids": sorted(ids)})
@@ -289,17 +396,26 @@ def build_entry(mod_dat: Path, install: Path, out_dir: Path, *, progress=None) -
     mod_ids = dat_derive.parse_unit_ids(Path(mod_dat), parsed)
     out_dir.parent.mkdir(parents=True, exist_ok=True)
     staging = _unique_sibling(out_dir, "partial")
-    warnings = dat_derive.derive(Path(mod_dat), Path(install), staging, parsed=parsed, progress=lambda i, _script: step("generator", i))
-    # The mod's parse (~1 GB resident) goes before the install's is made.
-    parsed.clear()
-    step("game_ids")
-    install_ids = _install_ids(Path(install), out_dir.parent, parsed)
-    step("done")
-    _write_json(
-        staging / META_NAME,
-        {**inputs, "mod_only_ids": sorted(mod_ids - install_ids), "warnings": [dataclasses.asdict(w) for w in warnings]},
-    )
-    return _place(staging, out_dir)
+    try:
+        warnings = dat_derive.derive(Path(mod_dat), Path(install), staging, parsed=parsed, progress=lambda i, _script: step("generator", i))
+        # The mod's parse (~1 GB resident) goes before the install's is made.
+        parsed.clear()
+        step("game_ids")
+        install_ids = _install_ids(Path(install), out_dir.parent, parsed)
+        step("done")
+        _write_json(
+            staging / META_NAME,
+            {**inputs, "mod_only_ids": sorted(mod_ids - install_ids), "warnings": [dataclasses.asdict(w) for w in warnings]},
+        )
+        entry = _place(staging, out_dir)
+    except BaseException:
+        # The staging folder is uniquely ours, so it goes at any age.
+        if staging.is_dir() and not staging.is_symlink():
+            _discard(staging, True)
+        raise
+    with contextlib.suppress(Exception):
+        sweep(out_dir.parent, keep=out_dir.name)
+    return entry
 
 
 def progress_line(percent: int, caption: str) -> str:

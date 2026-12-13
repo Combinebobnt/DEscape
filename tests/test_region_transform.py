@@ -244,6 +244,56 @@ def test_a_de_bridge_run_keeps_its_ends_facing_its_middles(element):
         assert vx * to_middle[0] + vy * to_middle[1] > 0, (element, end)
 
 
+def _square_run_facts(units, element):
+    """Each square DE piece's image frame checked against the image run, from
+    image positions (TASK-722): an end's inward vector points at the deck's
+    centre, a rail's edge faces away from it, a middle's axis is the run's."""
+    w, h = int(max(u.dx for u in units)) + 1, int(max(u.dy for u in units)) + 1
+    result = transform_block(_block(w, h, units), element, False)
+    images = result.block.units
+    assert [u.unit_const for u in images] == [u.unit_const for u in units], element
+    deck = [u for u in images if bridge_piece_frames.frames(u.unit_const)[0][0] != bridge_piece_frames.EDGE]
+    centre = (sum(u.dx for u in deck) / len(deck), sum(u.dy for u in deck) / len(deck))
+    ends = [u for u in images if bridge_piece_frames.frames(u.unit_const)[0][0] == bridge_piece_frames.END]
+    low = min(ends, key=lambda u: (u.dx, u.dy))
+    high = max(ends, key=lambda u: (u.dx, u.dy))
+    run_axis = "x" if abs(high.dx - low.dx) > abs(high.dy - low.dy) else "y"
+    for image in images:
+        entry = bridge_piece_frames.frames(image.unit_const)[int(image.rotation)]
+        if isinstance(entry[1], str):
+            assert entry[1] == run_axis, (element, image)
+            continue
+        (vx, vy), to_centre = entry[1], (centre[0] - image.dx, centre[1] - image.dy)
+        dot = vx * to_centre[0] + vy * to_centre[1]
+        assert dot > 0 if entry[0] == bridge_piece_frames.END else dot < 0, (element, image)
+    return result
+
+
+@pytest.mark.parametrize("element", [e for e in TRANSFORMS if e != "id"])
+def test_a_square_stone_de_bridge_run_turns_its_ends_rails_and_middles(element):
+    """A three-wide x-run modelled on AoE2:DE's fcam5_00: 1839 ends inward +x
+    (f0) and -x (f1), 1842 solid x middles (f3) around one 1846 cracked 2x2
+    (f1, x), 1847 rails on the -y (f0) and +y (f1) rows."""
+    units = [_unit(1839, 0.5, y + 0.5, rotation=0.0) for y in (1, 2, 3)]
+    units += [_unit(1839, 3.5, y + 0.5, rotation=1.0) for y in (1, 2, 3)]
+    units += [_unit(1846, *render_units.span_anchor(1, 1, 2, 2), rotation=1.0)]
+    units += [_unit(1842, x + 0.5, 3.5, rotation=3.0) for x in (1, 2)]
+    units += [_unit(1847, x + 0.5, 0.5, rotation=0.0) for x in range(4)]
+    units += [_unit(1847, x + 0.5, 4.5, rotation=1.0) for x in range(4)]
+    assert _square_run_facts(units, element).kept_orientation == 0
+
+
+@pytest.mark.parametrize("element", ["r", "mx"])
+def test_a_square_wood_de_bridge_run_turns_its_ends_rails_and_middles(element):
+    """A one-wide y-run: 2037 ends inward +y (f0) and -y (f1), 2043 braced y
+    middles (f0), 2081 rails on the -x (f0) and +x (f1) columns."""
+    units = [_unit(2037, 1.5, 0.5, rotation=0.0), _unit(2037, 1.5, 3.5, rotation=1.0)]
+    units += [_unit(2043, 1.5, y + 0.5, rotation=0.0) for y in (1, 2)]
+    units += [_unit(2081, 0.5, y + 0.5, rotation=0.0) for y in range(4)]
+    units += [_unit(2081, 2.5, y + 0.5, rotation=1.0) for y in range(4)]
+    assert _square_run_facts(units, element).kept_orientation == 0
+
+
 def test_a_2x2_wooden_bridge_is_kept_under_an_axis_swap_only():
     block = _block(4, 4, [_unit(WOODEN_2X2, *render_units.span_anchor(0, 0, 2, 2)), _unit(904, 3.5, 3.5)])
     assert transform_block(block, "r", False).kept_orientation == 1  # 911, not the 1x1 904
@@ -583,12 +633,69 @@ def test_a_turned_bridge_keeps_its_top_and_bottom_at_the_screen_top_and_bottom_e
         u.unit_const, u.dx, u.dy, block.width, block.height)}) == 3 * sx * sy, "the pieces still tile the turned block"
 
 
+def _gate_block(gate: int, with_gate: bool = True) -> RegionBlock:
+    """An 8x6 block: `gate` at low corner (2, 2) and two pieces per end tile, the gate itself left out on request."""
+    from descape import placement_rules
+
+    corner = gate_orientation.corner_piece(gate)
+    x, y = render_units.span_anchor(2, 2, *tile_span(gate, render_units.NON_BUILDING_SPAN))
+    units = [_unit(gate, x, y)] if with_gate else []
+    for tx, ty in placement_rules.end_tiles(gate, x, y):
+        units += [_unit(corner, tx + 0.5, ty + 0.5), _unit(corner, tx + 0.25, ty + 0.75)]
+    return _block(8, 6, units)
+
+
+def _closed_corner_gates() -> list[int]:
+    from descape import placement_rules
+
+    return sorted(
+        c
+        for group in gate_orientation.groups().values()
+        for c in group
+        if gate_orientation.corner_piece(c) and placement_rules.boxes(c, 10.5, 10.5)
+    )
+
+
+@pytest.mark.parametrize("element", [e for e in ELEMENTS if e != "id"])
+def test_a_pasted_turn_gives_a_gates_corner_pieces_its_image_corner_on_its_ends(element):
+    """TASK-589: a block holding a gate and its pieces turns each piece to
+    corner_piece() of the gate image, on the image's end tiles, still paired.
+    A piece copied without its gate, and an open gate's, stay verbatim."""
+    from descape import mirror_tools, placement_rules
+
+    gates = _closed_corner_gates()
+    assert len(gates) >= 16
+    for gate in gates:
+        turned = transform_block(_gate_block(gate), element, False).block.units
+        image, pieces = turned[0], turned[1:]
+        ends = set(placement_rules.end_tiles(image.unit_const, image.dx, image.dy))
+        assert {p.unit_const for p in pieces} == {gate_orientation.corner_piece(image.unit_const)}, (gate, element)
+        assert {(int(p.dx), int(p.dy)) for p in pieces} == ends, (gate, element)
+        assert placement_rules.corner_pairs([(u.unit_const, u.dx, u.dy) for u in turned]) == dict.fromkeys(range(1, 5), 0)
+        lone = transform_block(_gate_block(gate, with_gate=False), element, False).block.units
+        corner = gate_orientation.corner_piece(gate)
+        assert {u.unit_const for u in lone} == {mirror_tools.reorient_gate_const(corner, element)} == {corner}
+    open_gate = 78
+    turned = transform_block(_gate_block(open_gate), element, False).block.units
+    assert {u.unit_const for u in turned[1:]} == {gate_orientation.corner_piece(open_gate)}
+
+
+def test_four_pasted_quarter_turns_give_a_gate_and_its_pieces_back():
+    """TASK-589: each turn re-pairs the previous result, never the "id" shortcut."""
+    for gate in _closed_corner_gates():
+        block = _gate_block(gate)
+        turned = block
+        for _ in range(4):
+            turned = transform_block(turned, "r", False).block
+        assert turned == block, gate
+
+
 @pytest.mark.parametrize("element", [e for e in ELEMENTS if e != "id"])
 def test_a_carried_corner_piece_takes_its_gate_images_corner_on_an_image_end_tile(element):
     """TASK-532: for every gate with a corner const, a piece with `gate` set
     lands on an end tile of its gate's image as corner_piece() of the image's
-    const; one without keeps reorient_gate_const()'s verbatim const, as the
-    paste turn and Mirror Map hand it."""
+    const; one without keeps reorient_gate_const()'s verbatim const, as a
+    piece without its gate."""
     from descape import mirror_tools, placement_rules
 
     gates = sorted(c for group in gate_orientation.groups().values() for c in group if gate_orientation.corner_piece(c))

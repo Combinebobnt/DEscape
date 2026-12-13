@@ -85,11 +85,12 @@ def test_typing_selects_the_matching_preset_or_custom(picker_for) -> None:
     from descape.map_size_picker import CUSTOM_LABEL
 
     picker = picker_for()
-    _type(picker, "200")
-    assert picker.combo.currentText() == "Normal (200×200)"
+    # Sizes whose typed prefixes (1, 14, 15) are all under the minimum emit once each.
+    _type(picker, "144")
+    assert picker.combo.currentText() == "Small (144×144)"
     _type(picker, "150")
     assert picker.combo.currentText() == CUSTOM_LABEL and picker.is_custom
-    assert picker.emitted == [200, 150]
+    assert picker.emitted == [144, 150]
 
 
 def test_custom_keeps_the_size_until_a_game_size_is_retyped(picker_for) -> None:
@@ -109,10 +110,10 @@ def test_enter_on_text_under_the_minimum_keeps_it_and_emits_nothing(picker_for, 
     from PyQt5.QtCore import Qt
 
     picker = picker_for(enter_applies=enter_applies)
-    _type(picker, "60")
+    _type(picker, "15")
     assert not picker.acceptable and picker.validity == [False]
     _key(picker, Qt.Key_Return, target)
-    assert picker.spin.lineEdit().text().startswith("60")
+    assert picker.spin.lineEdit().text().startswith("15")
     assert picker.emitted == [] and picker.tiles == 240
     assert picker.host.keys == []
 
@@ -123,9 +124,9 @@ def test_enter_on_a_valid_size_passes_on_only_without_enter_applies(picker_for, 
     from PyQt5.QtCore import Qt
 
     picker = picker_for(enter_applies=enter_applies)
-    _type(picker, "168")
+    _type(picker, "144")
     _key(picker, Qt.Key_Enter, target)
-    assert picker.emitted == [168] and picker.tiles == 168
+    assert picker.emitted == [144] and picker.tiles == 144
     assert picker.host.keys == ([] if enter_applies else [Qt.Key_Enter])
 
 
@@ -142,14 +143,14 @@ def test_enter_on_the_combo_passes_on_only_without_enter_applies(picker_for, ent
 def test_leaving_bad_text_or_retyping_the_size_ends_acceptable(picker_for) -> None:
     from PyQt5.QtCore import Qt
 
-    picker = picker_for()
-    _type(picker, "60")
-    _key(picker, Qt.Key_Tab)  # Qt puts 240 back, with no textChanged or valueChanged
-    assert picker.acceptable and picker.tiles == 240
+    picker = picker_for(120)
+    _type(picker, "15")
+    _key(picker, Qt.Key_Tab)  # Qt puts 120 back, with no textChanged or valueChanged
+    assert picker.acceptable and picker.tiles == 120
     assert picker.validity == [False, True]
     _type(picker, "")
     assert picker.validity == [False, True, False]
-    _type(picker, "240")
+    _type(picker, "120")  # "12" is under the minimum, so nothing is emitted on the way
     assert picker.acceptable and picker.validity == [False, True, False, True]
     assert picker.emitted == []
 
@@ -164,5 +165,60 @@ def test_the_current_size_is_marked(picker_for) -> None:
     sizes = [odd.combo.itemData(i) for i in range(odd.combo.count() - 1)]
     assert sizes == sorted(sizes)
     # A map below the minimum gets no entry the spin could not hold.
-    small = picker_for(61, current=40)
-    assert small.combo.findData(40) < 0 and small.combo.count() == odd.combo.count() - 1
+    small = picker_for(61, current=10)
+    assert small.combo.findData(10) < 0 and small.combo.count() == odd.combo.count() - 1
+
+
+@pytest.mark.parametrize(
+    ("tiles", "lines"),
+    [(120, 0), (480, 0), (150, 1), (36, 1), (35, 2), (16, 2)],
+)
+def test_a_size_off_the_game_presets_warns_and_under_the_tested_floor_twice(picker_for, tiles, lines) -> None:
+    """GH #162: the warnings never block the size, and a preset shows none."""
+    from descape.map_size_picker import size_warnings
+
+    picker = picker_for(240)
+    picker.set_tiles(tiles)
+    assert picker.tiles == tiles and picker.acceptable
+    assert len(size_warnings(tiles)) == lines
+    assert picker.warning_label.isVisibleTo(picker) is bool(lines)
+    assert picker.warning_label.text() == "\n".join(size_warnings(tiles))
+
+
+def _settle_warning() -> None:
+    from PyQt5.QtTest import QTest
+
+    from descape.map_size_picker import WARNING_DELAY_MS
+
+    QTest.qWait(WARNING_DELAY_MS + 100)
+
+
+def test_text_the_spin_cannot_take_shows_no_warning(picker_for) -> None:
+    picker = picker_for(16)
+    assert picker.warning_label.isVisibleTo(picker)
+    _type(picker, "15")
+    _settle_warning()
+    assert not picker.acceptable and not picker.warning_label.isVisibleTo(picker)
+
+
+def test_a_typed_size_warns_after_a_pause_and_never_for_its_valid_prefix(picker_for) -> None:
+    """GH #162: typing 200 passes through 20, a valid size, which `changed`
+    reports as it does any size the spin holds; its warning never flashes."""
+    picker = picker_for(240)
+    warned = []
+    picker.warning_changed.connect(warned.append)
+    _type(picker, "200")
+    assert picker.emitted == [20, 200]
+    _settle_warning()
+    assert warned == [] and not picker.warning_label.isVisibleTo(picker)
+    _type(picker, "150")
+    assert not picker.warning_label.isVisibleTo(picker)
+    _settle_warning()
+    assert picker.warning_label.isVisibleTo(picker) and len(warned) == 1
+
+
+def test_the_open_maps_own_size_gets_no_warning(picker_for) -> None:
+    picker = picker_for(100, current=100)
+    assert not picker.warning_label.isVisibleTo(picker)
+    picker.set_tiles(101)
+    assert picker.warning_label.isVisibleTo(picker)

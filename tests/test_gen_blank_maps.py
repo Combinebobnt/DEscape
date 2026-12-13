@@ -17,6 +17,9 @@ from descape.scenario_write import _compress_bytes
 
 import conftest
 
+# A tool's own test: full suite only (tests/TEST_STRATEGY.md, Admission).
+pytestmark = pytest.mark.slow
+
 
 @pytest.fixture(scope="module")
 def tool():

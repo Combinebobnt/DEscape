@@ -486,6 +486,8 @@ def test_draw_through_existing_trees_splices_and_repaints_like_a_fresh_render(
         assert (len(changed) > 2 * len(SHIFTED_TILES)) is (size > 1), len(changed)
         removed = {s.old_own_tile for s in changed if s.new_own_tile is None}
         assert removed and removed <= {s.new_own_tile for s in changed}, "expected remove + add on shared tiles"
+        # TASK-031.57: no GAIA position walk for removals, dropped by identity with their old footprint.
+        assert all(s.index == -1 and s.old_tiles for s in changed if s.new_own_tile is None)
         assert calls["wholesale"] == 0, "the cache fell back to a wholesale source rebuild"
         after = _canvas(window)
         assert not np.array_equal(after, before), "the new trees changed nothing on screen"
@@ -809,18 +811,32 @@ def test_undo_and_redo_of_a_mirror_map_with_units_and_elevation_run_the_unit_sou
         events = []
         real_dirty, real_units = window._apply_dirty, window._cache.invalidate_units
         real_scoped = window._patch_unit_edit_cache
-        monkeypatch.setattr(window, "_apply_dirty", lambda d: (events.append("tiles"), real_dirty(d))[1])
+        real_repaint = window._repaint_after_sources_first
+        monkeypatch.setattr(window, "_apply_dirty", lambda d, **k: (events.append("tiles"), real_dirty(d, **k))[1])
         monkeypatch.setattr(
             window._cache, "invalidate_units", lambda *a, **k: (events.append("units"), real_units(*a, **k))[1]
         )
         monkeypatch.setattr(
             window, "_patch_unit_edit_cache", lambda *a, **k: (events.append("scoped"), real_scoped(*a, **k))[1]
         )
+        def repaint(*a):
+            events.append(f"repaint={real_repaint(*a)}")
+            return events[-1] == "repaint=True"
+
+        monkeypatch.setattr(window, "_repaint_after_sources_first", repaint)
+        from test_region_paste_render import _fresh_level, _visible_mip
+
+        mip = _visible_mip(window)
+        level = lambda: window._cache.render_rect(0, 0, *window._cache.canvas_dims(mip), mip=mip)  # noqa: E731
         for step, act in (("undo", window.undo), ("redo", window.redo)):
             _canvas(window)
+            level()
             del events[:]
             act()
             assert events[:2] == ["units", "tiles"] and "scoped" not in events, f"{step}: {events}"
+            # TASK-031.29: the unit repaint is scoped, not the whole-canvas pair; the visible level first.
+            assert "repaint=True" in events, f"{step}: {events}"
+            assert np.array_equal(level(), _fresh_level(window, mip)), f"{step}: level {mip}"
             assert np.array_equal(_canvas(window), _fresh(window, style)), step
             _assert_ref_index_current(window, step)
     finally:

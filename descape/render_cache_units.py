@@ -9,12 +9,13 @@ from descape import (
     render_bbox,
     render_sprites,
     render_units,
+    unit_sprites,
 )
 from descape.render_cache_splice import (
     _ELEV_SPLICE_MAX_UNITS,
     REACH_FALLBACK,
     UnitSplice,
-    _const_splice_eligible,
+    _connector_neighbours,
     _drop_from_tiles,
     _elevation_component,
     _splice_overrides,
@@ -48,17 +49,37 @@ class _ChunkCacheUnitsMixin:
         off Sloped. Level-independent, since a fold reads elevations only."""
         return None
 
+    def _with_reshaped_neighbours(self, changed: list[UnitSplice]) -> list[UnitSplice]:
+        """`changed` plus a re-anchor splice for every wall whose drawn shape
+        a connector in it can change (_connector_neighbours(), as the source
+        splice widens), or `changed` itself when it holds no connector. The
+        extent helpers size a wall's repaint over this list (moved, added or
+        removed), so its reshaped neighbours' old and new art is covered too.
+        The neighbours come from the post-edit own index, so after a removal
+        their (player_id, index) match the post-edit overrides
+        _resolved_extent() reads; the before side reads the layer by tile only."""
+        connectors = unit_sprites.wall_connector_consts()
+        # A pure reassign changes no neighbour's mask.
+        shaping = [s for s in changed if not s.is_reassign and s.unit.unit_const in connectors]
+        if not shaping:
+            return changed
+        own_index = render_units.unit_own_tile_index(self.scenario)
+        known = {id(s.unit) for s in changed}
+        neighbours = _connector_neighbours(self.scenario, self.unit_filter, own_index, shaping, known)
+        return [*changed, *(UnitSplice(p, i, unit, own, own, occ, occ) for p, i, unit, own, occ in neighbours)]
+
     def _extent_fallback(self, changed: list[UnitSplice], mip: int | None) -> bool:
         """Whether a unit edit must be sized with today's reach bbox rather
-        than sprite_extent_before()/after(): a moved or added wall, connector
-        or rotation-variant const (its neighbours' art changes too), or a
-        visible level with no resident chunks, or a level whose unit state was
-        never built. A pure reassign of one is exempt: it moves nothing, so no
-        neighbour mask changes (see _splice_eligible). Also a level with
+        than sprite_extent_before()/after(): a visible level with no resident
+        chunks, or a level whose unit state was never built. A wall,
+        connector or rotation-variant const is not one (TASK-031.43): its
+        extent widens by its reshaped neighbours (_with_reshaped_neighbours()),
+        and a batch that flips the radian verdict never gets here. An added
+        or removed one with a cold own-tile index (after an undo or redo) is
+        not one either: the widening builds the index, which the membership
+        splice then reuses rather than building it itself. Also a level with
         deferred elevation work: its layer is behind, and flushing here would
         read units the caller already moved against pre-edit buckets."""
-        if any(not s.is_reassign and not _const_splice_eligible(s.unit) for s in changed):
-            return True
         if mip is None or mip not in self.resident_levels() or self._defers_patch(mip):
             return True
         _proj, sprites, building_bboxes, _rise, _top = self._unit_level_state(mip)
@@ -103,7 +124,7 @@ class _ChunkCacheUnitsMixin:
         building bbox at that own tile. A reference-canvas bbox or None."""
         _proj, sprites, building_bboxes, _rise, _top = self._unit_level_state(mip)
         box = None
-        for s in changed:
+        for s in self._with_reshaped_neighbours(changed):
             tiles, own = (s.new_tiles, s.new_own_tile) if after else (s.old_tiles, s.old_own_tile)
             if sprites is not None:
                 for tile in tiles:
@@ -127,8 +148,8 @@ class _ChunkCacheUnitsMixin:
         arguments, since a level the wholesale fallback left stale has no
         post-edit layer until its next composite. overrides are
         _splice_overrides()': the real dict when a reassigned wall reads it,
-        else {}. A moved one takes REACH_FALLBACK even though its sources now
-        splice: its reshaped neighbours are not in `changed`."""
+        else {}. A moved, added or removed one widens by its reshaped
+        neighbours (_with_reshaped_neighbours()), which are not in `changed`."""
         if self._extent_fallback(changed, mip):
             return REACH_FALLBACK
         if self._layer_current(mip):
@@ -141,6 +162,8 @@ class _ChunkCacheUnitsMixin:
         scenario = self.scenario
         mm = scenario.map_manager
         with_farms, tree_scale, hero_glow, wall_alpha = self._layer_resolve_args()
+        # Over the widened list: a gate-only edit still resolves its neighbour walls' drawn shapes.
+        changed = self._with_reshaped_neighbours(changed)
         overrides = _splice_overrides(scenario, changed)
         box = None
         for s in changed:

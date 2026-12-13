@@ -8,7 +8,7 @@ import contextlib
 import dataclasses
 from typing import NamedTuple
 
-from descape import debug_log, edit_history, region_transform
+from descape import debug_log, edit_history, gc_hold, region_transform
 from descape.edit_history import CompositeDiffRecord, TileDiffRecord
 from descape.mirror_tools import compose, walls_are_radian
 from descape.viewer_common import _reshaping_clause
@@ -133,6 +133,7 @@ class _ViewerPasteStepsMixin:
         elif target is None and self._chain_state(history.peek_redo()) is None:
             self._drop_paste_chain()
 
+    @gc_hold.editing()
     def on_region_move(self, dx: int, dy: int) -> None:
         """Commit a region drag: an armed paste re-placed (_move_paste()), else
         the committed region's contents moved in place (_move_region(), TASK-448)."""
@@ -161,6 +162,7 @@ class _ViewerPasteStepsMixin:
         suffix = _reshaping_clause(outcome.reshaped) if outcome.changed else " (no change)"
         self._log_status(f"Moved pasted region to ({tx0}, {ty0}){suffix}")
 
+    @gc_hold.editing()
     def on_region_transform(self, step: str) -> None:
         """Turn or flip the just-pasted region as a block (GH #197), as its own
         undo record (_write_paste_step()). `step` is a region_transform direction.
@@ -232,10 +234,16 @@ class _ViewerPasteStepsMixin:
             self._arm_paste(new)
             return _StepOutcome(changed=False)
         with self._paste_step_scope():
+            pending = None
             if state.whole is not None:
+                # No warm job may install while the caches lag the rewind (the re-paste pumps no events but a warning box).
+                self._cancel_warms()
                 try:
                     # The old placement is gone before the new one is written, so a short drag reads restored terrain.
-                    self._move_history(state.whole, state.whole.undo, "Undo", quiet=True, undo=True, note=False)
+                    # Its refresh is deferred, to run once, merged with the re-paste's (TASK-031.30).
+                    pending = self._move_history(
+                        state.whole, state.whole.undo, "Undo", quiet=True, undo=True, note=False, defer=True
+                    )
                 except Exception:
                     # A record's own undo raises plainly, not HistoryMoveFailed: repaint wholesale, as a stopped undo does.
                     try:
@@ -245,14 +253,18 @@ class _ViewerPasteStepsMixin:
                     raise
             try:
                 record, _parts, _skipped, _added, reshaped = self._paste_block_at(
-                    new.block, *new.anchor, state.do_terrain, state.do_elevation, state.do_units
+                    new.block, *new.anchor, state.do_terrain, state.do_elevation, state.do_units, pending=pending
                 )
                 vanished = record is None and turn
                 if not vanished:
                     armed, changed = self._settle_paste_step(state, new, record, label)
             except Exception:
-                # Undoes and drops a re-paste left on top, then puts `state`'s placement back.
-                self._restore_paste_step(state)
+                try:
+                    # A rewind the paste did not fold or run: wholesale, from caches that may be either side.
+                    self._flush_pending_refresh(pending, wholesale=True)
+                finally:
+                    # Undoes and drops a re-paste left on top, then puts `state`'s placement back.
+                    self._restore_paste_step(state)
                 raise
             if vanished:
                 # Nothing landed (a units-only paste turned wholly off the map): a turn must not make it vanish.

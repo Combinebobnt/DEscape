@@ -785,8 +785,9 @@ def test_a_gaia_delete_undo_splices_its_mid_list_restore(art, monkeypatch) -> No
 
 
 def test_a_delete_that_reshapes_no_wall_leaves_a_stale_own_tile_index_unbuilt(art) -> None:  # noqa: F811
-    """Only GH #340's rewrites read the own-tile index: a plain Delete after an
-    undo (which leaves the index stale) must not pay a whole-map build for it."""
+    """Only GH #340's rewrites read the own-tile index: a plain Delete with no
+    current index (an undo splices one only if it was built) must not pay a
+    whole-map build for it."""
     from PyQt5.QtCore import Qt
 
     window = _window()
@@ -797,7 +798,7 @@ def test_a_delete_that_reshapes_no_wall_leaves_a_stale_own_tile_index_unbuilt(ar
             unit = model.add(0, HERO, 18.5, 26.5)
         window.undo()
         window.redo()
-        assert render_units.live_own_tile_index(window.scenario) is None, "the fixture's index is not stale"
+        assert render_units.live_own_tile_index(window.scenario) is None, "the fixture left a current own-tile index"
         unit = next(u for u in window.scenario.unit_manager.units[0] if (u.x, u.y) == (18.5, 26.5))
         _select(window, 0, unit)
         window.on_unit_delete(Qt.NoModifier)

@@ -22,13 +22,26 @@ def gen(monkeypatch):
     return importlib.import_module("gen_object_catalog")
 
 
-def unit(icon: int, enabled: bool = True, string_id: int = 5000) -> NS:
-    return NS(
-        name="MONKX", language_dll_name=string_id, class_=18, type=70, hide_in_editor=0, icon_id=icon,
-        creatable=None, standing_graphic=(10, -1), resource_storages=(), obstruction_type=0,
-        combat_level=0, terrain_restriction=0, clearance_size=(0, 0), placement_side_terrain=(),
-        enabled=enabled,
-    )
+def unit(icon: int, enabled: bool = True, string_id: int = 5000, **fields) -> NS:
+    return NS(**{
+        "name": "MONKX", "language_dll_name": string_id, "class_": 18, "type": 70, "hide_in_editor": 0,
+        "icon_id": icon, "creatable": None, "standing_graphic": (10, -1), "resource_storages": (),
+        "obstruction_type": 0, "combat_level": 0, "terrain_restriction": 0, "clearance_size": (0, 0),
+        "placement_side_terrain": (), "enabled": enabled, "collision_size_x": 0.0, "collision_size_y": 0.0,
+        "speed": None, "interaction_mode": 0, **fields,
+    })
+
+
+def test_the_map_edge_keys_are_present_only_when_they_add_something(gen):
+    """GH #152: a Lion's collision differs from its clearance, a Villager's does not."""
+    lion = unit(1, clearance_size=(0.5, 0.5), collision_size_x=0.25, collision_size_y=0.25, speed=0.7, interaction_mode=4)
+    villager = unit(2, clearance_size=(0.2, 0.2), collision_size_x=0.2, collision_size_y=0.2, speed=0.8)
+    hawk = unit(3, collision_size_x=0.1, collision_size_y=0.1, speed=0.0)
+    entries = gen._object_entries([lion, villager, hawk], frozenset())
+    assert (entries["0"]["collision"], entries["0"]["speed"], entries["0"]["interaction"]) == ([0.25, 0.25], 0.7, 4)
+    assert "collision" not in entries["1"] and "interaction" not in entries["1"]
+    assert entries["2"]["collision"] == [0.1, 0.1], "compared with no clearance as 0"
+    assert "speed" not in entries["2"], "speed 0 is left out"
 
 
 def civs(*lists) -> list[NS]:

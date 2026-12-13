@@ -282,20 +282,22 @@ def test_task365_a_button_on_only_for_the_gather_says_so(tmp_path: Path) -> None
         up, down = panel.trigger_move_up_button, panel.trigger_move_down_button
         _ctrl_select(panel, 0, 2)
         assert up.isEnabled()
-        assert up.toolTip() == panel._MOVE_UP_TIP + " (already first" + gather
-        assert down.toolTip() == panel._MOVE_DOWN_TIP
+        from descape import key_tips
+
+        assert key_tips.base(up) == panel._MOVE_UP_TIP + " (already first" + gather
+        assert key_tips.base(down) == panel._MOVE_DOWN_TIP
 
         _modifier_click(up, Qt.ControlModifier)
         assert not up.isEnabled()
-        assert up.toolTip() == panel._MOVE_UP_TIP + " (already first)"
+        assert key_tips.base(up) == panel._MOVE_UP_TIP + " (already first)"
 
         last = _LONG_COUNT - 1
         _ctrl_select(panel, last - 2, last)
         assert down.isEnabled()
-        assert down.toolTip() == panel._MOVE_DOWN_TIP + " (already last" + gather
+        assert key_tips.base(down) == panel._MOVE_DOWN_TIP + " (already last" + gather
         _modifier_click(down, Qt.ControlModifier)
         assert not down.isEnabled()
-        assert down.toolTip() == panel._MOVE_DOWN_TIP + " (already last)"
+        assert key_tips.base(down) == panel._MOVE_DOWN_TIP + " (already last)"
     finally:
         _release_modifiers(window)
         window.edit_history.mark_saved()

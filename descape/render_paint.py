@@ -10,8 +10,10 @@ import numpy as np
 
 from descape import (
     asset_source,
+    blend_atlas,
     composite_backend,
     grid_overlay,
+    id_map,
     iso_geometry,
     settings,
     terrain_blend,
@@ -166,7 +168,13 @@ def _crop_offset(x: int, y: int, texture_size: int, tile_px: int) -> tuple[int, 
 
 
 def _top_block(
-    tile, tile_px: int, textures: bool = True, blend=None, terrain_override: int | None = None, angled: bool = False
+    tile,
+    tile_px: int,
+    textures: bool = True,
+    blend=None,
+    terrain_override: int | None = None,
+    angled: bool = False,
+    drawn: np.ndarray | None = None,
 ) -> np.ndarray:
     """The square tile_px x tile_px top block every terrain style builds
     first and only then places (Flat blits it, Stepped scatters it into the
@@ -187,8 +195,11 @@ def _top_block(
     returned array may be a read-only view of a cached texture or block.
 
     angled: Stepped and Sloped crop the prefiltered texture
-    (asset_source.angled_prefilter()); top-down Flat the sharp one."""
-    terrain_id = tile.terrain_id if terrain_override is None else terrain_override
+    (asset_source.angled_prefilter()); top-down Flat the sharp one.
+
+    drawn: id_map.drawn_terrain_ids() of the tile's document, so an id-mapped
+    file's tile draws the terrain it means (the mirrors read through it too)."""
+    terrain_id = id_map.drawn_terrain_id(drawn, tile.terrain_id) if terrain_override is None else terrain_override
     size = asset_source.terrain_texture_size(tile_px)
     texture = asset_source.terrain_texture_at(terrain_id, size, angled=angled) if textures else None
     if texture is not None:
@@ -203,13 +214,13 @@ def _top_block(
     return np.full((tile_px, tile_px, 3), (r, g, b), dtype=np.uint8)
 
 
-def _tile_block(tile, tile_px: int, textures: bool = True, blend=None) -> np.ndarray:
+def _tile_block(tile, tile_px: int, textures: bool = True, blend=None, drawn: np.ndarray | None = None) -> np.ndarray:
     """Flat's per-tile content: _top_block() with no farm override (a draped
     farm tile calls _top_block() itself, GH #150). Split
     out of render_tile() (Phase B-E) so composite_rect_flat() can reuse the
     exact same per-tile content without going through render_tile()'s own
     img-mutating, tile.x/tile.y-derived placement."""
-    return _top_block(tile, tile_px, textures, blend)
+    return _top_block(tile, tile_px, textures, blend, drawn=drawn)
 
 
 def blend_effective(layers: LayerState = DEFAULT_LAYERS, blend: bool = True) -> bool:
@@ -265,14 +276,19 @@ def flat_dirty_rects(coords, map_w: int, map_h: int, tile_px: int, layers: Layer
 
 def tile_field_mirror(scenario: LoadedScenario, field_name: str, idx: np.ndarray | None = None) -> np.ndarray:
     """Flat int64 `terrain_id` or `layer` per tile index (y * w + x), over idx
-    or the whole map: the mirror a chunk cache keeps and blend keys read."""
+    or the whole map: the mirror a chunk cache keeps and blend keys read. Both
+    are terrain ids, so an id-mapped document's read as drawn (id_map)."""
     terrain = scenario.map_manager.terrain
     get = attrgetter(field_name)
     if idx is None:
-        return np.fromiter(map(get, terrain), dtype=np.int64, count=len(terrain))
-    # list.__getitem__ skips UuidList's pure-Python override, halving the read.
-    tiles = map(list.__getitem__, repeat(terrain, idx.size), idx.tolist())
-    return np.fromiter(map(get, tiles), dtype=np.int64, count=idx.size)
+        out = np.fromiter(map(get, terrain), dtype=np.int64, count=len(terrain))
+    else:
+        # list.__getitem__ skips UuidList's pure-Python override, halving the read.
+        tiles = map(list.__getitem__, repeat(terrain, idx.size), idx.tolist())
+        out = np.fromiter(map(get, tiles), dtype=np.int64, count=idx.size)
+    if field_name not in ("terrain_id", "layer"):
+        return out
+    return id_map.drawn_terrain(id_map.drawn_terrain_ids(scenario), out)
 
 
 def _blend_keys(
@@ -321,7 +337,8 @@ def _rect_blend_keys(
         key_map = terrain_blend.KeyMap(w, mm.map_height)
     else:
         assert terrain_ids.size == layer_ids.size == key_map.ids.size, "a key map sized for another map"
-        key_map.bind((terrain_ids, layer_ids, terrain_blend.BLEND_TABLE, _blend_keys), mirrors=(terrain_ids, layer_ids))
+        sources = (terrain_ids, layer_ids, terrain_blend.BLEND_TABLE, _blend_keys, blend_atlas.modes())
+        key_map.bind(sources, mirrors=(terrain_ids, layer_ids))
     ids = key_map.lookup(
         candidates[:, 1] * w + candidates[:, 0], lambda xs, ys: _blend_keys(scenario, xs, ys, terrain_ids, layer_ids)
     )

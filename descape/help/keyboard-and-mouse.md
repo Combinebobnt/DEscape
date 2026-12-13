@@ -1,6 +1,6 @@
 # Keyboard and Mouse
 
-In DEscape this page shows your current keys and mouse wheel settings next, read from **Settings > Keybinds** each time you open it, so it stays right after you rebind something. Below them are the gestures you cannot rebind, grouped by where they work. Everything else in the guide names a command rather than its key, and you find the key here.
+In DEscape this page shows your current keys and mouse wheel settings next, read from **Settings > Keybinds** each time you open it, so it stays right after you rebind something. Below them are the gestures you cannot rebind, grouped by where they work. Everything else in the guide names a command rather than its key, and you find the key here. A toolbar or panel control whose command has a key, such as a button, a Mode or Elevation View row or Brush size, also shows that key in its tooltip while the key is live in the current mode.
 
 ## Anywhere on the map
 

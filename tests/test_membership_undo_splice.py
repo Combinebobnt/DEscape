@@ -1,10 +1,9 @@
 """TASK-739: undo and redo of a unit record that adds or removes units anywhere
 in any player's list take the scoped splice through
 ViewerWindow._membership_diff()'s ordered shape, top-down Flat included, and
-Flat also takes the tail shape (Place, Paste Region, a wall run). Stepped and
-Sloped keep a non-GAIA wall add or remove on the wholesale path (the gate,
-until TASK-031.44's const add/remove splice). Every repaint is compared with a
-fresh render.
+Flat also takes the tail shape (Place, Paste Region, a wall run). On Stepped
+and Sloped a non-GAIA wall add or remove splices too since TASK-031.44 lifted
+the gate. Every repaint is compared with a fresh render.
 
 The Flat window checks use tests/test_flat_unit_splice_viewer.py's sprite
 fixture and its three resident levels; the cost ratio is pinned off
@@ -305,7 +304,9 @@ def test_flat_undo_and_redo_of_a_reshaping_paste_splice(monkeypatch) -> None:
 
 @pytest.mark.parametrize("case", ["plain", "two_players", "wall", "reshaping"])
 @pytest.mark.parametrize("style", ["Stepped", "Sloped"])
-def test_stepped_and_sloped_splice_a_player_delete_but_gate_a_wall(style, case, monkeypatch) -> None:
+def test_stepped_and_sloped_splice_a_player_delete_walls_included(style, case, monkeypatch) -> None:
+    """A mid-list Delete's undo and redo splice, a wall's and a reshaping one's
+    too since TASK-031.44 lifted TASK-739's gate (the tail shape still refuses them)."""
     from PyQt5.QtCore import Qt
 
     _splice_any_batch(monkeypatch)
@@ -337,11 +338,10 @@ def test_stepped_and_sloped_splice_a_player_delete_but_gate_a_wall(style, case, 
             _canvas(window)
             act()
             changed = calls["changed"][-1]
+            assert changed and {id(u) for _p, u in picks} <= {id(s.unit) for s in changed}, f"{step}: took {changed}"
             if case in ("plain", "two_players"):
-                assert changed and len(changed) == len(picks), f"{step}: took {changed}"
-                assert calls["wholesale"] == 0, f"{step}: the cache rebuilt its sources wholesale"
-            else:
-                assert changed is None, f"{step}: the gate let a wall add/remove splice"
+                assert len(changed) == len(picks), f"{step}: took {changed}"
+            assert calls["wholesale"] == 0, f"{step}: the cache rebuilt its sources wholesale"
             assert np.array_equal(_canvas(window), _fresh(window, style)), step
     finally:
         _close(window)

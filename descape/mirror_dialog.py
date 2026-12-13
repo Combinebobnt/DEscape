@@ -23,6 +23,7 @@ from PyQt5.QtWidgets import (
 )
 
 from descape import (
+    gc_hold,
     player_fields,
 )
 from descape.mirror_tools import (
@@ -447,20 +448,23 @@ class MirrorDialog(QDialog):
             self._window.undo()
         self._preview_record = None
 
+    # A scope in the body, not a decorator: clicked(bool) cannot be dropped through a wrapper.
     def _on_preview(self) -> None:
-        self._undo_own_preview()
-        plan = self._compute_plan()
-        dirty = self._window.on_mirror(plan, self._compute_unit_plan(plan))
-        if dirty:
-            self._preview_record = self._window.edit_history.peek_undo()
-        self._refresh_overlay_and_summary()
+        with gc_hold.editing():
+            self._undo_own_preview()
+            plan = self._compute_plan()
+            dirty = self._window.on_mirror(plan, self._compute_unit_plan(plan))
+            if dirty:
+                self._preview_record = self._window.edit_history.peek_undo()
+            self._refresh_overlay_and_summary()
 
     def _on_apply(self) -> None:
         if self._preview_record is not None and self._window.edit_history.peek_undo() is self._preview_record:
             self.accept()
             return
-        plan = self._compute_plan()
-        dirty = self._window.on_mirror(plan, self._compute_unit_plan(plan))
+        with gc_hold.editing():
+            plan = self._compute_plan()
+            dirty = self._window.on_mirror(plan, self._compute_unit_plan(plan))
         if dirty is None:
             return  # refused (elevation violations) -- status already logged, stay open
         self.accept()

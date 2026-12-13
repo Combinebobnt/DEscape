@@ -22,37 +22,91 @@ would draw one variant throughout. drawn_variant_overrides() spreads those
 units over their live const's variants (TASK-515.10), judged by the id space's
 own game's art (AoE1's for an .aoescn file too; AoE:DE's own trees store a
 variant index already). It is draw-only, read by
-render_units' override seam like the wall shapes; no write path reads it, and
-it is not part of the const exception above.
+render_units' override seam like the wall shapes, except the *Copy from an
+id-mapped document* exception (TASK-766): copy_view() copies the drawn variant
+as a mapped block's rotation. It is not part of the const exception above.
+
+The terrain half (TASK-769) is draw-only too. AoE:DE's own terrain ids 23-37
+(and AoE1's 21) name other terrains in Return of Rome, so while a map with a
+`terrains` section is applied, drawn_terrain_ids() gives the renderer, the
+minimap and the readouts a lookup from the stored id to the drawn one. Live
+tiles keep their stored ids: the write path packs `tile.terrain_id`, so a
+mapped live tile would turn an unedited save into a terrain edit. A copied
+block's tiles do go through the rows (copy_view()), so a paste into a Return of
+Rome document writes what the map showed.
 """
 
 from __future__ import annotations
 
+import dataclasses
 import functools
 import json
 from pathlib import Path
+
+import numpy as np
 
 from descape import game_dataset, games, legacy_write, scenario_format, terrain_palette, unit_kind, unit_variant
 
 # The table row key (`how`) of a row that matched nothing better than the object's class.
 FALLBACK = "fallback"
+# A terrain row's keys (tools/gen_aoe1_ror_id_map.py).
+TERRAIN_HOWS = ("hand", "same", "name")
+# Return of Rome terrains a hand or name terrain row never draws: farms, foundations, construction, pastures.
+EXCLUDED_TERRAIN_TARGETS = frozenset({7, 8, 27, 29, 30, 31, 36, 63, 64, 65, 66, 67, *range(117, 122)})
+# A stored terrain id is a byte.
+TERRAIN_LOOKUP_SIZE = 256
 # Each id space's own game, whose art says which stored ids draw one frame.
 _SPACE_GAMES = {scenario_format.IDS_AOE1: games.AOE1}
 
 
 class Table:
-    """One id map: stored id -> shown id, plus which ids only fell back to their class."""
+    """One id map: stored id -> shown id, plus which ids only fell back to their
+    class, and stored terrain id -> drawn terrain id (empty without a section)."""
 
     def __init__(self, path: Path):
-        rows = json.loads(Path(path).read_text(encoding="utf-8"))["units"]
+        data = json.loads(Path(path).read_text(encoding="utf-8"))
+        rows = data["units"]
         self.path = Path(path)
         self.ids = {int(k): int(row["ror"]) for k, row in rows.items()}
         self.fallbacks = frozenset(int(k) for k, row in rows.items() if row["how"] == FALLBACK)
+        self.terrains = {int(k): int(row["ror"]) for k, row in data.get("terrains", {}).items()}
 
 
 @functools.lru_cache(maxsize=4)
 def table(path: Path) -> Table:
     return Table(path)
+
+
+@functools.lru_cache(maxsize=4)
+def _terrain_lookup(path: Path) -> np.ndarray | None:
+    terrains = table(path).terrains
+    if not terrains:
+        return None
+    lookup = np.arange(TERRAIN_LOOKUP_SIZE, dtype=np.int64)
+    for stored, drawn in terrains.items():
+        lookup[stored] = drawn
+    lookup.setflags(write=False)
+    return lookup
+
+
+def drawn_terrain_ids(loaded) -> np.ndarray | None:
+    """The applied map's terrain lookup (stored id -> drawn id, identity off its
+    rows) while one with a terrains section is applied, else None. Draw-only."""
+    path = getattr(loaded, "id_map", None)
+    return None if path is None else _terrain_lookup(path)
+
+
+def drawn_terrain(drawn: np.ndarray | None, ids: np.ndarray) -> np.ndarray:
+    """`ids` (int64) as `drawn` draws them; an id outside the lookup stays as is."""
+    if drawn is None:
+        return ids
+    inside = (ids >= 0) & (ids < drawn.size)
+    return np.where(inside, drawn[np.where(inside, ids, 0)], ids)
+
+
+def drawn_terrain_id(drawn: np.ndarray | None, terrain_id: int) -> int:
+    """One stored terrain id as `drawn` draws it."""
+    return int(drawn[terrain_id]) if drawn is not None and 0 <= terrain_id < drawn.size else terrain_id
 
 
 def _check(loaded) -> None:
@@ -172,6 +226,59 @@ def drawn_variant_overrides(loaded) -> dict[tuple[int, int], float]:
                 continue
             overrides[(player_id, i)] = float(_mix(int(unit.reference_id)) % unit_variant.variant_count_for(const))
     return overrides
+
+
+@dataclasses.dataclass(frozen=True)
+class CopyView:
+    """What a copy out of a mapped document writes instead of the stored values
+    (TASK-766): `terrain` stored id -> the map's id; the rest keyed by id(unit),
+    live only while the document's units are. `rotation`/`frame` are the drawn
+    variant, `status` the status a copy takes."""
+
+    terrain: dict[int, int]
+    no_row: frozenset[int]
+    fallback: frozenset[int]
+    rotation: dict[int, float]
+    frame: dict[int, int]
+    status: dict[int, int]
+
+    def counts(self, units) -> tuple[int, int]:
+        """(units of `units` left out for having no row, units shown as the nearest kind)."""
+        keys = [id(u) for u in units]
+        return sum(1 for k in keys if k in self.no_row), sum(1 for k in keys if k in self.fallback)
+
+
+# GAIA status 7 (trees, decor in AoE:DE and AoE1 files) copies as 2: AoE2:DE stores 7 on no GAIA tree or decor (TASK-766).
+COPIED_STATUS = {7: 2}
+
+
+def copy_view(loaded) -> CopyView | None:
+    """The CopyView of `loaded` while a map shows it, None when none is applied.
+    Raises ValueError outside a view-only legacy document in another game's id
+    space, as apply() does. One of AGENTS.md's exceptions to "verbatim": the
+    drawn variant is copied as the unit's rotation (and frame, where it follows)."""
+    _check(loaded)
+    if getattr(loaded, "id_map", None) is None:
+        return None
+    mapping = table(loaded.id_map)
+    spread = drawn_variant_overrides(loaded)
+    no_row, fallback, status = set(), set(), {}
+    rotation: dict[int, float] = {}
+    frame: dict[int, int] = {}
+    for player_id, (units, stored) in enumerate(zip(loaded.unit_manager.units, loaded.stored_ids, strict=True)):
+        for i, (unit, own) in enumerate(zip(units, stored, strict=True)):
+            key = id(unit)
+            if own not in mapping.ids:
+                no_row.add(key)
+            elif own in mapping.fallbacks:
+                fallback.add(key)
+            if (variant := spread.get((player_id, i))) is not None:
+                rotation[key] = variant
+                if unit_variant.frame_follows_variant(unit.unit_const):
+                    frame[key] = int(variant)
+            if player_id == 0 and unit.status in COPIED_STATUS:
+                status[key] = COPIED_STATUS[unit.status]
+    return CopyView(dict(mapping.terrains), frozenset(no_row), frozenset(fallback), rotation, frame, status)
 
 
 def match_counts(loaded) -> tuple[int, int]:

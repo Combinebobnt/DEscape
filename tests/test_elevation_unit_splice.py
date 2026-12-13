@@ -12,8 +12,8 @@ both halves.
 Same fixture posture as tests/test_invalidate_units_splice.py (whose helpers
 this reuses): BLANK_TEMPLATE_PATH with duck-typed units appended BEFORE the
 cache is built. That ordering matters here: render_units.unit_own_tile_index() and
-render_units.wall_variant_rotation_overrides() are memoized on scenario.unit_gen,
-which a bare list append never bumps.
+render_units.wall_variant_rotation_overrides() are current only at the
+scenario.unit_gen they were built or spliced at, which a bare list append never bumps.
 
 Sloped fixtures carry one far-away bump (BUMP_TILE) so the first raise does
 not move _unit_rise_headroom_px from 0 to one elev_step: that transition

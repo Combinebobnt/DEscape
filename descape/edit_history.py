@@ -551,6 +551,24 @@ def _flat_children(record: DiffRecord) -> list[DiffRecord]:
     return [record]
 
 
+def elevation_only_indices(records: Iterable[DiffRecord]) -> set[int]:
+    """Tile indices whose every TileDiffRecord entry across `records` keeps
+    terrain_id and layer, changing elevation alone. A tile any entry paints
+    is excluded, and non-tile leaves contribute nothing."""
+    elevation_only: set[int] = set()
+    painted: set[int] = set()
+    for record in records:
+        for leaf in _flat_children(record):
+            if not isinstance(leaf, TileDiffRecord):
+                continue
+            for i, old, new in leaf.changes:
+                if old[0] == new[0] and old[2] == new[2]:
+                    elevation_only.add(i)
+                else:
+                    painted.add(i)
+    return elevation_only - painted
+
+
 def same_items(a: Sequence, b: Sequence) -> bool:
     """Same length and the same object at every index, by identity: Unit's
     value equality would let a distinct but equal unit answer for another."""

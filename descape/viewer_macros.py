@@ -38,6 +38,7 @@ from descape import (
     find_text,
     game_dataset,
     games,
+    gc_hold,
     legacy_write,
     macro,
     macro_dialogs,
@@ -423,52 +424,54 @@ class _ViewerMacrosMixin:
         # A menu pick moves the pointer off the map: a cursor macro lands where it last was (TASK-726).
         if anchor_tile is None and self._hover_tile is None and self._region is None and mac.anchor == macro.ANCHOR_CURSOR:
             anchor_tile = remembered = self._hover_memory.last
-        refusal, prepared, expanded, turned = self._macro_prepare(mac, anchor_tile, resolve, element)
-        if not refusal and self._macro_plants(prepared) and self._ensure_unit_edits() is None:
-            refusal = "a step changes units or plants Trees or Eye candy, and units are read-only for this file"
-        if refusal:
-            return self._macro_outcome(MacroOutcome(False, f"{title} refused: {refusal}", refused=True), remembered)
-        self.on_lift_finalize()
-        # A typed value is the user's own edit, not the run's: committed before the run's mark.
-        self._commit_focused_field()
-        session = self._macro_session()
-        self._replaying = True
-        # No dialog mid-run: a step's warning (a delete a garrison blocks) goes to the Status Log.
-        warn, self._warn = self._warn, self._macro_warn
-        QApplication.setOverrideCursor(Qt.WaitCursor)
-        outcome = None
-        guards = contextlib.ExitStack()
+        with gc_hold.editing():
+            refusal, prepared, expanded, turned = self._macro_prepare(mac, anchor_tile, resolve, element)
+        with gc_hold.editing():
+            if not refusal and self._macro_plants(prepared) and self._ensure_unit_edits() is None:
+                refusal = "a step changes units or plants Trees or Eye candy, and units are read-only for this file"
+            if refusal:
+                return self._macro_outcome(MacroOutcome(False, f"{title} refused: {refusal}", refused=True), remembered)
+            self.on_lift_finalize()
+            # A typed value is the user's own edit, not the run's: committed before the run's mark.
+            self._commit_focused_field()
+            session = self._macro_session()
+            self._replaying = True
+            # No dialog mid-run: a step's warning (a delete a garrison blocks) goes to the Status Log.
+            warn, self._warn = self._warn, self._macro_warn
+            QApplication.setOverrideCursor(Qt.WaitCursor)
+            outcome = None
+            guards = contextlib.ExitStack()
 
-        def first_show() -> None:
-            guards.enter_context(self._event_pump_guards())
-            # The arrow with an hourglass, so Cancel reads as clickable.
-            QApplication.changeOverrideCursor(Qt.BusyCursor)
+            def first_show() -> None:
+                guards.enter_context(self._event_pump_guards())
+                # The arrow with an hourglass, so Cancel reads as clickable.
+                QApplication.changeOverrideCursor(Qt.BusyCursor)
 
-        progress = MacroProgress(self, title, len(prepared), on_first_show=first_show, pump_guard=self._macro_pump_guard)
-        self._macro_progress = progress
-        self._macro_turned = turned
-        try:
-            with guards:
-                try:
-                    outcome = self._macro_replay(expanded, prepared, progress, title)
-                finally:
-                    progress.close()
-                    self._macro_progress = None
-                    self._macro_turned = self._macro_shape_image = self._macro_fit = None
-        finally:
-            self._warn = warn
-            QApplication.restoreOverrideCursor()
+            progress = MacroProgress(self, title, len(prepared), on_first_show=first_show, pump_guard=self._macro_pump_guard)
+            self._macro_progress = progress
+            self._macro_turned = turned
             try:
-                # Still replaying, so the mode switch back leaves the user's panels as they were.
-                refused = outcome is None or outcome.refused or outcome.cancelled
-                self._macro_restore(session, refused=refused)
+                with guards:
+                    try:
+                        outcome = self._macro_replay(expanded, prepared, progress, title)
+                    finally:
+                        progress.close()
+                        self._macro_progress = None
+                        self._macro_turned = self._macro_shape_image = self._macro_fit = None
             finally:
-                self._replaying = False
-            # A selection step re-gated the menu while _replaying held, and the restore may change nothing.
-            self._update_tool_enabled()
-            # The History window's Save as Macro was off for the run.
-            self._refresh_history_dialog()
-        return self._macro_outcome(outcome, remembered)
+                self._warn = warn
+                QApplication.restoreOverrideCursor()
+                try:
+                    # Still replaying, so the mode switch back leaves the user's panels as they were.
+                    refused = outcome is None or outcome.refused or outcome.cancelled
+                    self._macro_restore(session, refused=refused)
+                finally:
+                    self._replaying = False
+                # A selection step re-gated the menu while _replaying held, and the restore may change nothing.
+                self._update_tool_enabled()
+                # The History window's Save as Macro was off for the run.
+                self._refresh_history_dialog()
+            return self._macro_outcome(outcome, remembered)
 
     @contextlib.contextmanager
     def _macro_pump_guard(self):
@@ -534,11 +537,12 @@ class _ViewerMacrosMixin:
             if turned is not None:
                 self._macro_shape_image, self._macro_fit = turned.shapes.get(index), turned.fits.get(index)
             step_mark, region = self.edit_history.top_serial, self._region
-            reason = self._macro_run_step(ready, where)
-            if not reason:
-                with self._macro_capture("replay tag"):
-                    self._macro_tag_replayed(ready, step_mark, region, flat.map_size)
-            folded = self.edit_history.fold_since(mark, label) or folded
+            with gc_hold.editing():
+                reason = self._macro_run_step(ready, where)
+                if not reason:
+                    with self._macro_capture("replay tag"):
+                        self._macro_tag_replayed(ready, step_mark, region, flat.map_size)
+                folded = self.edit_history.fold_since(mark, label) or folded
             if reason:
                 # The tool checks share the dry pass's wording, which leads with the step.
                 if reason.startswith(where):

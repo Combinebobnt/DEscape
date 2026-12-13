@@ -292,22 +292,6 @@ def test_entering_terrain_widens_a_too_narrow_pane() -> None:
         _close(window)
 
 
-def test_the_toolbar_terrain_combo_and_browse_button_are_gone() -> None:
-    from PyQt5.QtWidgets import QLabel, QPushButton, QToolBar
-
-    window = _terrain_window()
-    try:
-        assert not hasattr(window, "terrain_combo")
-        assert not hasattr(window, "terrain_browse_button")
-        toolbars = window.findChildren(QToolBar)
-        assert toolbars
-        for toolbar in toolbars:
-            assert not any("Terrain type" in label.text() for label in toolbar.findChildren(QLabel))
-            assert not any(button.text() == "…" for button in toolbar.findChildren(QPushButton))
-    finally:
-        _close(window)
-
-
 def test_the_default_terrain_is_the_retired_combos_first_entry() -> None:
     """The combo listed terrains sorted by enum name and started on index 0;
     moving the picker must not change what an untouched Draw stroke paints.
@@ -524,7 +508,7 @@ def test_clear_forgets_the_install_path_and_its_art_caches(tmp_path, monkeypatch
         assert dialog.install_path_edit.text() == ""
         assert not dialog.install_clear_button.isEnabled()
         assert dialog._install_status_ok is False
-        assert "No install path configured" in dialog.install_status_label.text()
+        assert "No install path set" in dialog.install_status_label.text()
         assert "Install path cleared" in window.status_log.toPlainText()
 
         from descape.settings_dialog import SettingsDialog

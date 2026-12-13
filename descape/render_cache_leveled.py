@@ -122,6 +122,15 @@ class _LeveledChunkCache(_ChunkCacheBase):
         # Bumped whenever units_by_tile is mutated in place, which a unit
         # pack's identity check can't see.
         self._units_version = 0
+        # (units_by_tile, _units_version, its tile_index()): the unit half of every level's pack mask.
+        self._unit_tiles: tuple | None = None
+
+    def _unit_tile_index(self, w: int, h: int) -> np.ndarray:
+        cached = self._unit_tiles
+        if cached is None or cached[0] is not self.units_by_tile or cached[1] != self._units_version:
+            idx = native_composite.tile_index([self.units_by_tile], w, h)
+            cached = self._unit_tiles = (self.units_by_tile, self._units_version, idx)
+        return cached[2]
 
     def _level_corner_rise(self, lvl: _IsoLevel) -> np.ndarray | None:
         """The corner_rise the level's sprite walk and re-anchor read."""
@@ -485,8 +494,8 @@ class _LeveledChunkCache(_ChunkCacheBase):
         so a Convert of N units copies each SpriteLayer dict once, not N
         times. overrides come from _splice_overrides() over the plan: a
         reassigned wall, a moved one and the walls a moved connector reshapes
-        (_connector_neighbours()) all resolve with the real dict. An added or
-        removed wall/connector still goes wholesale (`const:add`/`const:remove`).
+        (_connector_neighbours()) all resolve with the real dict, as do an
+        added or removed one and the walls it reshapes (TASK-031.44).
 
         A refused batch, or any batch with splice_levels=False (the caller knows
         a later elevation patch will bump the gen anyway, so a level splice would
@@ -677,6 +686,9 @@ class _LeveledChunkCache(_ChunkCacheBase):
         lvl = self._levels[mip]
         return lvl.gen == self._source_gen and not lvl.pending_elev
 
+    def has_native_prime(self) -> bool:
+        return True
+
     def native_prime_job(self, mip: int, after_level_warm: bool = False) -> LevelWarmJob | None:
         """native_composite.prime_walk() for this level, as a job whose install
         is a no-op: pack_warm_job()'s shape. It only fills caches earlier
@@ -850,8 +862,18 @@ class _LeveledChunkCache(_ChunkCacheBase):
                 pack = lvl.unit_pack = native_composite.UnitPack(
                     self._sloped, mm.map_width, mm.map_height, lvl.proj, self.units_by_tile, lvl.sprites,
                     self._units_version, self._level_heights(lvl), self._level_fold(),
+                    unit_tiles=self._unit_tile_index(mm.map_width, mm.map_height),
                 )
         return pack
+
+    def pack_cold(self, mip: int) -> bool:
+        if composite_backend.native is None or not self.with_units or not self.is_level_resident(mip):
+            return False
+        return self._current_pack(self._levels[mip]) is None
+
+    def build_pack(self, mip: int) -> None:
+        if self.pack_cold(mip):
+            self._native_units(self._levels[mip], mip)
 
     def opening_pack_cold(self, mip: int) -> bool:
         if not (self.with_units and self.sprites_enabled and self.pools_chunks()):

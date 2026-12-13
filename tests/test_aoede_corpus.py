@@ -2,7 +2,8 @@
 scenario dir. A band-3.13 file loads, and its map and units equal a hand-walk from the
 Map separator written out below, not read from the structure; the walk ends at the
 PlayerDataThree run, which the loader's empty trigger tail pins as the body's end. Its
-Messages texts read whole, and the AoE1 id map has a row for every const it places.
+Messages texts read whole, and the AoE1 id map has a row for every const it places, so a
+whole-map copy through it (TASK-766) leaves no unit out.
 Every other band (3.125, 3.00) is refused by name, never skipped. Point it at a folder:
 
     pytest -m corpus tests/test_aoede_corpus.py --scenario-dir <dir>
@@ -13,13 +14,14 @@ explicit --scenario-dir holding none fails rather than skips.
 
 from __future__ import annotations
 
+import json
 import struct
 from collections import Counter
 from pathlib import Path
 
 import pytest
 
-from descape import games, id_map, messages_fields, scenario_format, scenario_io
+from descape import game_dataset, games, id_map, messages_fields, region_clipboard, scenario_format, scenario_io
 
 pytestmark = pytest.mark.corpus
 
@@ -110,3 +112,17 @@ def _assert_every_const_has_a_row(loaded) -> None:
     table = id_map.table(games.ROR.id_map(scenario_format.IDS_AOE1))
     placed = {u.unit_const for player in loaded.unit_manager.units for u in player}
     assert not placed - set(table.ids), "every placed const has an id-map row"
+    # TASK-769: every stored terrain id has a row drawing a textured terrain; a moved one no farm or foundation.
+    stored = {t.terrain_id for t in loaded.map_manager.terrain}
+    assert not stored - set(table.terrains), "every placed terrain id has a terrain row"
+    textures = json.loads((games.ROR.tables_dir / "terrain_texture_map.json").read_text(encoding="utf-8"))["mapping"]
+    drawn = {table.terrains[t] for t in stored}
+    assert all(str(t) in textures for t in drawn)
+    assert not {table.terrains[t] for t in stored if table.terrains[t] != t} & id_map.EXCLUDED_TERRAIN_TARGETS
+    # TASK-766: a whole-map copy shown through the map writes only terrain-row targets and leaves no unit out.
+    with game_dataset.activated(games.ROR.id):
+        id_map.apply(loaded, table)
+        mm = loaded.map_manager
+        block = region_clipboard.copy_region(mm, loaded.unit_manager, 0, 0, mm.map_width, mm.map_height, view=id_map.copy_view(loaded))
+    assert set(block.terrain_ids) <= set(table.terrains.values())
+    assert len(block.units) == sum(len(player) for player in loaded.unit_manager.units), "no placed id lacks a row"

@@ -19,6 +19,22 @@ frames alone. Middle and broken frames are cosmetic kinds, and a pair's `b` and
 frame's damage sits on one end or one side and no frame holds it reversed:
 that side does not turn (accepted, as a reflected classic bridge's railings).
 
+The square pieces (TASK-722) keep their const under a turn, so only the frame
+moves. A 1x1 end's four frames face each way (inward vector, as above). A rail
+is drawn on one tile edge (its ink sits wholly on one side of the hotspot), so
+a rail frame is recorded by that edge's outward vector, which turns like an
+inward one. A middle or cracked piece's frames come in axial pairs, one per
+run axis (`x` or `y`), so an axis swap takes the other frame of the pair.
+Which frame of a pair is `x` is inert for a turn; the labels follow the ab
+middle's campaign runs (even frame `y`). The cd middle's two frames are plain
+decks, cosmetic. Every end and rail table passes the mirror-pair test (a
+screen mirror is the reflection (x, y) -> (-y, -x), so a frame's mirrored
+render matches the reflected direction's frame) and AoE2:DE's campaign runs
+agree for ab ends, rails and middles, except two placements stored past the
+frame count (5.0). Left out, so they keep their frame: the
+ab broken 1x1 (its frames have no clean D4 structure) and the cd rails (20
+unclassified frames, and two consts of one axis each).
+
 A row applies only while the active dataset's graphic for its const has the
 measured file name and frame count (covers()), so a data mod that swaps or
 reshapes the art keeps the piece as it was. Stdlib plus the dataset modules.
@@ -29,9 +45,12 @@ from __future__ import annotations
 from descape import games, unit_sprites, unit_variant
 
 END = "end"
+EDGE = "edge"
+AXES = ("x", "y")
 _N, _S, _E, _W = (0, -1), (0, 1), (1, 0), (-1, 0)
 
-# const -> (file_name, frames): each frame ("end", inward vector) or (kind,).
+# const -> (file_name, frames): each frame ("end", inward vector), ("edge",
+# outward vector), (kind, axis) or (kind,).
 _AOE2 = {
     1840: ("s_bridge_piece_ab_end_b_x1", ((END, _N), (END, _S))),
     1841: ("s_bridge_piece_ab_end_c_x1", ((END, _E), (END, _W))),
@@ -45,6 +64,23 @@ _AOE2 = {
     1845: ("s_bridge_piece_ab_broken_c_x1", (("gap",), ("holed",), ("broken_deck",))),
     1999: ("s_bridge_piece_cd_broken_b_x1", (("crumbled",), ("broken_side",), ("gap",))),
     2000: ("s_bridge_piece_cd_broken_c_x1", (("gap",), ("crumbled",), ("broken_side",))),
+    1839: ("s_bridge_piece_ab_end_a_x1", ((END, _E), (END, _W), (END, _N), (END, _S))),
+    1992: ("s_bridge_piece_cd_end_a_x1", ((END, _E), (END, _W), (END, _N), (END, _S))),
+    2037: ("s_bridge_piece_wood_end_a_x1", ((END, _S), (END, _N), (END, _W), (END, _E))),
+    1998: ("s_bridge_piece_cd_broken_a_x1", ((END, _W), (END, _E), (END, _S), (END, _N))),
+    1847: ("s_bridge_piece_ab_rails_x1", ((EDGE, _N), (EDGE, _S), (EDGE, _W), (EDGE, _E))),
+    2081: ("s_bridge_piece_wood_rails_x1", ((EDGE, _W), (EDGE, _E), (EDGE, _N), (EDGE, _S))),
+    1842: (
+        "s_bridge_piece_ab_middle_x1",
+        (("arched_axial", "y"), ("arched_axial", "x"), ("solid_axial", "y"), ("solid_axial", "x")),
+    ),
+    2043: (
+        "s_bridge_piece_wood_middle_x1",
+        (("braced_one", "y"), ("braced_one", "x"), ("braced_both", "y"), ("braced_both", "x")),
+    ),
+    1995: ("s_bridge_piece_cd_middle_a_x1", (("deck_a",), ("deck_b",))),
+    1846: ("s_bridge_piece_ab_cracked_x1", (("cracked", "y"), ("cracked", "x"))),
+    2001: ("s_bridge_piece_cd_cracked_x1", (("cracked", "y"), ("cracked", "x"))),
 }
 
 _TABLE = games.PerGame(
@@ -72,6 +108,13 @@ def covers(unit_const: int) -> bool:
     return graphic.get("file_name") == file_name and len(row_frames) == unit_variant.variant_count_for(unit_const)
 
 
+def is_square_piece(unit_const: int) -> bool:
+    """Whether `unit_const`'s row is one of the square pieces' (TASK-722),
+    whose const never changes: not a `b`/`c` one-axis piece's."""
+    row = _TABLE.active().get(unit_const)
+    return row is not None and not row[0].endswith(("_b_x1", "_c_x1"))
+
+
 def _row(unit_const: int) -> tuple[tuple, ...]:
     row = frames(unit_const)
     if row is None:
@@ -82,23 +125,34 @@ def _row(unit_const: int) -> tuple[tuple, ...]:
 def image_frame(unit_const: int, frame: int, new_const: int, linear) -> int:
     """The frame of `new_const` that shows `unit_const`'s `frame` after the
     element whose linear part is `linear` (a function of a direction vector).
-    An end frame takes the end frame whose inward vector is nearest the image
-    of its own (exact for D4); a cosmetic frame the frame of the same kind.
-    Raises for a const with no row, a frame outside its row, or a tie."""
+    An end or edge frame takes the frame of the same kind whose vector is
+    nearest the image of its own (exact for D4); an axial frame the same kind
+    on the other axis iff the element's x axis lands nearer y; a cosmetic
+    frame the frame of the same kind. Raises for a const with no row, a frame
+    outside its row, no match, or a tie."""
     source, target = _row(unit_const), _row(new_const)
     if not 0 <= frame < len(source):
         raise ValueError(f"unit_const {unit_const} has no frame {frame} (it has {len(source)})")
     entry = source[frame]
-    if entry[0] != END:
+    kind = entry[0]
+    if len(entry) == 2 and isinstance(entry[1], str):
+        ix, iy = linear(1, 0)
+        axis = entry[1] if abs(iy) <= abs(ix) else AXES[1 - AXES.index(entry[1])]
+        entry = (kind, axis)
+    if len(entry) == 1 or isinstance(entry[1], str):
         matches = [k for k, other in enumerate(target) if other == entry]
         if len(matches) != 1:
-            raise ValueError(f"unit_const {new_const} has no single {entry[0]} frame")
+            raise ValueError(f"unit_const {new_const} has no single {entry} frame")
         return matches[0]
     vx, vy = linear(*entry[1])
     scored = sorted(
-        ((vx * dx + vy * dy, k) for k, (kind, *rest) in enumerate(target) if kind == END for dx, dy in rest),
+        (
+            (vx * other[1][0] + vy * other[1][1], k)
+            for k, other in enumerate(target)
+            if other[0] == kind and len(other) == 2 and not isinstance(other[1], str)
+        ),
         reverse=True,
     )
     if not scored or (len(scored) > 1 and scored[0][0] - scored[1][0] < 1e-9):
-        raise ValueError(f"unit_const {unit_const} frame {frame}'s image has no single nearest end of {new_const}")
+        raise ValueError(f"unit_const {unit_const} frame {frame}'s image has no single nearest {kind} of {new_const}")
     return scored[0][1]

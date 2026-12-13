@@ -3,18 +3,21 @@
 lone unit's. Run from a DEscape checkout root:
 
     .venv/bin/python3 tools/probe_shared_tile_nudge.py [--nudges 20] [--mode alt|right]
-        [--only 837|solo] [--analyse]
+        [--only 837|solo|wall] [--analyse] [--no-profile]
 
 Drives a real offscreen ViewerWindow (install pinned, settings isolated to a
 throwaway dir), no trigger held, on Dos Pilas (32k units), and arrow-nudges
 (a) the first player unit, a Map Revealer (837) sharing its tile with a GAIA
-Reeds tree (1350), and (b) a lone Longship. Logs every _batch_splice_eligible()
+Reeds tree (1350), (b) a lone Longship and (c) the first player-owned wall. Logs every _batch_splice_eligible()
 answer with the rejecting tile and occupant, which invalidate_units() branch
 ran, and a cProfile of the timed nudges. `--mode right` walks the unit off
 the shared tiles, so the same unit flips to the splice path part-way.
 `--analyse` runs render_cache_splice._reanchor_units() on copies of the visible
 level for (a)'s nudge and diffs the result against the full rebuild's: what
 the splice would get wrong if the shared-tile guard were dropped.
+cProfile inflates the wall overrides' walk about 3x, so price it with
+`--no-profile`: no cProfile, and a count and per-call time for the uncached
+walk, the wall state's build and its view() rebuilds instead.
 Informational only; absolute times drift under load, shares don't.
 """
 
@@ -40,6 +43,38 @@ from testkit.render_family import render_cache_global, set_render_cache_global
 SCENARIO = Path("examples/F7_2_Dos Pilas (648).aoe2scenario")
 LOG: list[dict] = []
 COUNTS: dict[str, int] = {}
+# label -> [calls, total ms], for --no-profile.
+TIMES: dict[str, list] = {}
+
+
+def _timed(original, label: str, counted=lambda a: True):
+    def wrapped(*a, **k):
+        hit = counted(a)
+        t0 = time.perf_counter()
+        try:
+            return original(*a, **k)
+        finally:
+            if hit:
+                entry = TIMES.setdefault(label, [0, 0.0])
+                entry[0] += 1
+                entry[1] += (time.perf_counter() - t0) * 1000
+
+    return wrapped
+
+
+def _install_timers() -> None:
+    """Times the walk, plus the wall state's build and view() rebuilds where they exist (getattr: the baseline has none)."""
+    import pytest
+
+    from testkit.render_family import render_global, set_render_global
+
+    walk = render_global("_wall_overrides_and_verdict_uncached")
+    # Never undone: the probe lasts the process.
+    set_render_global(pytest.MonkeyPatch(), "_wall_overrides_and_verdict_uncached", _timed(walk, "uncached walk"))
+    state_cls = render_global("WallOverrideState", None)
+    if state_cls is not None:
+        state_cls.build = staticmethod(_timed(state_cls.build, "state build"))
+        state_cls.view = _timed(state_cls.view, "view rebuild", lambda a: a[0]._view is None)
 
 
 def _install_probes() -> None:
@@ -108,6 +143,13 @@ def _solo_entry(loaded, entries):
             if all(all(u is e.unit for u, _ in by_tile.get(t, ())) for t in tiles):
                 return e
     return None
+
+
+def _wall_entry(entries):
+    """The first player-owned wall the overrides draw (rotation_variant_eligible())."""
+    from descape import unit_sprites
+
+    return next((e for e in entries if e.player_id != 0 and unit_sprites.rotation_variant_eligible(e.unit.unit_const)), None)
 
 
 def _nudges(window, n: int, mode: str) -> list[float]:
@@ -251,7 +293,7 @@ def _analyse_splice_on_copies(window, entry) -> None:
             print(f"       {d}")
 
 
-def _session(label: str, pick: str, nudges: int, mode: str, analyse: bool = False) -> None:
+def _session(label: str, pick: str, nudges: int, mode: str, analyse: bool = False, profile: bool = True) -> None:
     from PyQt5.QtWidgets import QApplication
 
     from descape import unit_pick
@@ -272,6 +314,8 @@ def _session(label: str, pick: str, nudges: int, mode: str, analyse: bool = Fals
         entry = next(e for e in entries if e.player_id != 0)
         if pick == "solo":
             entry = _solo_entry(window.scenario, entries) or entry
+        elif pick == "wall":
+            entry = _wall_entry(entries) or entry
         window._selection = [unit_pick.unit_key(entry.player_id, entry.unit)]
         window._refresh_selection_view()
         # Centre the view on the unit so the patched bbox is on screen.
@@ -290,8 +334,10 @@ def _session(label: str, pick: str, nudges: int, mode: str, analyse: bool = Fals
         _nudges(window, 2, "alt")  # warm-up, returns home
         LOG.clear()
         COUNTS.clear()
+        TIMES.clear()
         prof = cProfile.Profile()
-        prof.enable()
+        if profile:
+            prof.enable()
         totals = _nudges(window, nudges, mode)
         prof.disable()
         print(
@@ -299,6 +345,11 @@ def _session(label: str, pick: str, nudges: int, mode: str, analyse: bool = Fals
             f"min {min(totals):.1f} max {max(totals):.1f} (n={nudges})"
         )
         print(f"  counts over {nudges} nudges: {COUNTS}")
+        for label, (calls, ms) in sorted(TIMES.items()):
+            print(f"  {label}: {calls} calls, {ms / calls:.2f}ms/call, {ms / nudges:.2f}ms/nudge")
+        if not profile:
+            print(f"  timed calls: {', '.join(TIMES) or 'none'}")
+            return
         results = [e["result"] for e in LOG]
         print(f"  _batch_splice_eligible calls {len(LOG)}: True {results.count(True)} False {results.count(False)}")
         print(
@@ -350,9 +401,11 @@ def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--nudges", type=int, default=20)
     parser.add_argument("--mode", choices=("alt", "right"), default="alt")
-    parser.add_argument("--only", choices=("837", "solo"), default=None)
+    parser.add_argument("--only", choices=("837", "solo", "wall"), default=None)
     parser.add_argument("--analyse", action="store_true", help="splice-on-copies diff for the 837 unit")
+    parser.add_argument("--no-profile", action="store_true", help="no cProfile; time the wall overrides instead")
     args = parser.parse_args()
+    profile = not args.no_profile
     qt_window.ensure_qapp()
     settings_isolation.pin_install_path()
     with tempfile.TemporaryDirectory(prefix="probe_shared_tile_") as tmp:
@@ -361,10 +414,14 @@ def main() -> None:
 
         settings_module._autosave_enabled = False
         _install_probes()
+        if not profile:
+            _install_timers()
         if args.only in (None, "837"):
-            _session("shared-tile unit", "first", args.nudges, args.mode, args.analyse)
+            _session("shared-tile unit", "first", args.nudges, args.mode, args.analyse, profile)
         if args.only in (None, "solo"):
-            _session("splice-eligible unit", "solo", args.nudges, args.mode)
+            _session("splice-eligible unit", "solo", args.nudges, args.mode, profile=profile)
+        if args.only in (None, "wall"):
+            _session("player wall", "wall", args.nudges, args.mode, profile=profile)
 
 
 if __name__ == "__main__":

@@ -169,8 +169,31 @@ def _unfiltered_angled() -> None:
     asset_source.angled_prefilter = lambda arr: arr
 
 
+def _blendomatic_blends() -> None:
+    """Put the pre-TASK-595 neighbour blends back: blendomatic tiles, no terrain/blends atlas cell."""
+    import functools
+
+    from descape import blend_atlas
+
+    _require(blend_atlas, "modes")
+    # blend_atlas.clear_caches() calls its cache_clear().
+    blend_atlas.modes = functools.lru_cache(maxsize=1)(frozenset)
+
+
+def _base_rank_layers() -> None:
+    """Put the pre-TASK-605 layer blend back: tiles rank and bleed by their own terrain, a layer stays
+    inside its tile, and an empty-name layer mask is neutral_50.png."""
+    from descape import terrain_blend
+    from testkit import blend_models
+
+    _require(terrain_blend, "influences", "LAYER_MASK_FALLBACK", "clear_caches")
+    terrain_blend.influences = blend_models.base_rank_influences(terrain_blend.influences)
+    terrain_blend.LAYER_MASK_FALLBACK = blend_models.OLD_LAYER_MASK_FALLBACK
+    terrain_blend.clear_caches()
+
+
 def _no_unit_state_fade() -> None:
-    """Put the pre-TASK-275 draw back: a unit whose Unit State is not Alive draws as a live one."""
+    """Put the pre-TASK-275 draw back: a unit whose Unit State is ghosted draws as a live one."""
     from descape import unit_state
 
     _require(unit_state, "GHOSTED_STATES")
@@ -194,6 +217,14 @@ def _waterfalls_as_marks() -> None:
     table = {k: v for k, v in unit_sprites.graphic_map().items() if k not in (896, 1635, 2598)}
     unit_sprites.graphic_map = lambda: table
     unit_sprites.clear_caches()
+
+
+def _gaia_unit_art() -> None:
+    """Put the pre-TASK-140 unit draw back: no unit's art follows its owner, every one draws Gaia's."""
+    from descape import civ_art
+
+    _require(civ_art, "unit_art_civ")
+    civ_art.unit_art_civ = lambda _group, _art_civ, _tech_civ: None
 
 
 # ---------------------------------------------------------------------------
@@ -253,7 +284,7 @@ NEUTRALIZATIONS: tuple[Neutralization, ...] = (
     ),
     Neutralization(
         "unit-state-fade",
-        "GH #332 (TASK-275): units whose Unit State is not Alive draw faded, marks mixed towards grey",
+        "GH #332 (TASK-275): units whose Unit State is not Alive or Almost Alive draw faded, marks mixed towards grey",
         since="v0.11", control_file=OLD_ALLIES,
         must_fail=ALL_CONFIGS,
         patch=_no_unit_state_fade,
@@ -271,6 +302,28 @@ NEUTRALIZATIONS: tuple[Neutralization, ...] = (
         since="v0.11", control_file=LELOI,
         must_fail=SPRITES_ON,
         patch=_waterfalls_as_marks,
+    ),
+    Neutralization(
+        "blend-atlas",
+        "GH #13 (TASK-595): terrain edges blend through the game's terrain/blends atlases, not blendomatic shapes",
+        since="v0.11", control_file=ELCID,
+        must_fail=ALL_CONFIGS,
+        patch=_blendomatic_blends,
+    ),
+    Neutralization(
+        "layer-blend",
+        "GH #13 (TASK-605): a tile with a layer blends as its layer terrain, so the layer fades across its edges; "
+        "an empty-name layer mask is blend_mask_01.png",
+        since="v0.11", control_file=JOAN,
+        must_fail=ALL_CONFIGS,
+        patch=_base_rank_layers,
+    ),
+    Neutralization(
+        "unit-art",
+        "GH #284 (TASK-140): units draw their owner's architecture's regional art (monks, carts, sails, antiquity lines)",
+        since="v0.11", control_file=LELOI,
+        must_fail=SPRITES_ON,
+        patch=_gaia_unit_art,
     ),
 )
 

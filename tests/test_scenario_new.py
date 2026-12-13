@@ -239,11 +239,8 @@ def test_rejects_non_int_size(donor) -> None:
 
 
 def test_min_map_tiles_loads_blank_and_square(donor) -> None:
-    """MIN_MAP_TILES (61) is the structural floor set by the fixed (60, 60)
-    editor camera -- see scenario_new.py's own comment on that constant.
-    Confirms the splice itself is sound at the boundary; whether the real
-    game accepts a scenario this small has not been confirmed in-game
-    (tracked in this project's private planning docs, not a public path)."""
+    """MIN_MAP_TILES is the game's floor, measured in AoE2:DE (GH #162):
+    the splice is sound at that boundary too."""
     scenario = load_blank_scenario(MIN_MAP_TILES, donor)
     mm = scenario.map_manager
     assert mm.map_width == mm.map_height == MIN_MAP_TILES
@@ -358,11 +355,20 @@ def test_ror_donor_camera_past_a_small_map_is_clamped_onto_it(ror_donor) -> None
     assert _camera_values(load_blank_scenario(144, ror_donor)) == _camera_values(ror_donor)
 
 
-def test_aoe2_donor_cameras_never_need_a_clamp(donor) -> None:
-    assert max(_camera_values(donor)) <= MIN_MAP_TILES - 1
-    assert blank_body(donor, MIN_MAP_TILES)[: donor.terrain_block_offset - 8] == (
+def test_aoe2_donor_cameras_need_no_clamp_from_61_tiles(donor) -> None:
+    assert max(_camera_values(donor)) <= 60
+    assert blank_body(donor, 61)[: donor.terrain_block_offset - 8] == (
         donor.decompressed_body[: donor.terrain_block_offset - 8]
     )
+
+
+def test_aoe2_donor_cameras_are_clamped_onto_a_floor_sized_map(donor) -> None:
+    """Under 61 tiles the AoE2 donor's (60, 60) cameras land past the last tile."""
+    assert max(_camera_values(donor)) > MIN_MAP_TILES - 1
+    small = load_blank_scenario(MIN_MAP_TILES, donor)
+    values = _camera_values(small)
+    assert max(values) <= MIN_MAP_TILES - 1
+    assert values.count(-1.0) == _camera_values(donor).count(-1.0)
 
 
 def test_refuses_unverified_donor(donor) -> None:

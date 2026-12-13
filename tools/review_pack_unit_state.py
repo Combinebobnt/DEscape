@@ -1,4 +1,4 @@
-"""The unit_state review pack: units whose Unit State is not Alive draw faded.
+"""The unit_state review pack: units whose Unit State is ghosted draw faded.
 
 Registered in gen_review_pack.py's PACKS; this module holds its scenes,
 frames, checks, injects and --check. Seven frames, sprites on, at 64 px tiles
@@ -7,7 +7,8 @@ but rows_b at 48, where the rows' diagonal would not fit the band:
 - rows_a (Stepped) and rows_b (Flat): rows 1-3 of
   tools/gen_unit_state_pair.py's states file (Almost Alive, Alive, Dead),
   the first six objects of each row (Player 1's Villager, House, Oak and
-  Stone Wall, Player 2's Villager and House). The middle row is Alive.
+  Stone Wall, Player 2's Villager and House). The first two rows draw
+  live (Almost Alive is not ghosted), the third faded.
 - forest_a (Stepped) and forest_b (Flat): a forest of
   examples/8tp3w9j.aoe2scenario with a 6x6-tile block of its trees set to
   Remove in memory, the trees around it Alive.

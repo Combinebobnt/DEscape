@@ -199,6 +199,8 @@ class _Steps:
 
 @pytest.mark.parametrize("show_garrisoned", [False, True], ids=["occupants_hidden", "occupants_shown"])
 @pytest.mark.parametrize("style", ["Stepped", "Sloped"])
+@pytest.mark.quick_keep(style="Stepped", show_garrisoned=False)
+@pytest.mark.quick_keep(style="Sloped", show_garrisoned=True)
 def test_link_unload_and_garrison_add_repaint_the_hosts_flag(art, monkeypatch, style, show_garrisoned) -> None:
     """Equality only, not a control: each of these puts the occupant on the
     tower's point or takes it off it, so the cache's shared-tile component

@@ -6,7 +6,12 @@ through a real ViewerWindow, for Stepped and Sloped at scope Multi-tile and All:
   (b) one Move of a mid-map building by one tile (_move_units), then its undo;
   (c) one Set Elevation drag step at brush 9 (on_edit_stroke_tile() plus
       processEvents()), only the deferred flush's footprint refresh;
+  (c0) the first step of a fresh brush-9 stroke (one per repeat, each undone),
+      which changes the whole patch;
   (d) a refresh with nothing changed.
+
+Each row also lists the planner modes its refreshes took (outline_chunks'
+OutlinePlan.mode; "-" on a build without one).
 
 Every refresh_footprint_overlay() call an action makes is summed; the ring
 layer and the selection refresh that share the flush are not timed. Raw and x4
@@ -21,6 +26,7 @@ interleaved. Informational, never pass/fail.
 from __future__ import annotations
 
 import argparse
+import collections
 import os
 import statistics
 import sys
@@ -44,22 +50,42 @@ def _load() -> str:
     return Path("/proc/loadavg").read_text().split(" ")[0]
 
 
-def _row(label: str, samples: list[float]) -> str:
+def _row(label: str, samples: list[float], modes: str) -> str:
     median = statistics.median(samples)
-    return f"    {label:<26} median {median:8.2f} ms (x4 {4 * median:8.2f})  min {min(samples):8.2f}  n={len(samples)}"
+    return (
+        f"    {label:<30} median {median:8.2f} ms (x4 {4 * median:8.2f})  min {min(samples):8.2f}"
+        f"  n={len(samples)}  modes {modes}"
+    )
 
 
 class _Timer:
-    """Wraps the view's refresh_footprint_overlay() and sums every call between take()s."""
+    """Wraps the view's refresh_footprint_overlay() and sums every call between take()s;
+    also counts the footprint planner's modes between modes() calls."""
 
     def __init__(self, view) -> None:
         self._real = view.refresh_footprint_overlay
         self._ms = 0.0
+        self._modes: collections.Counter = collections.Counter()
         view.refresh_footprint_overlay = self._call
+        planner = getattr(view, "_footprint_chunks", None)
+        if planner is not None:
+            real_plan = planner.plan
 
-    def _call(self) -> None:
+            def plan(*args, **kwargs):
+                result = real_plan(*args, **kwargs)
+                self._modes[getattr(result, "mode", "-")] += 1
+                return result
+
+            planner.plan = plan
+
+    def modes(self) -> str:
+        text = " ".join(f"{mode}:{count}" for mode, count in sorted(self._modes.items())) or "none"
+        self._modes.clear()
+        return text
+
+    def _call(self, *args) -> None:
         started = time.perf_counter()
-        self._real()
+        self._real(*args)
         self._ms += (time.perf_counter() - started) * 1000
 
     def take(self) -> float:
@@ -90,27 +116,37 @@ def _case(window, timer: _Timer, repeats: int) -> list[str]:
     from PyQt5.QtWidgets import QApplication
 
     view = window.map_view
-    full, move, undo, step, idle = [], [], [], [], []
+    full, move, undo, first, step, idle = [], [], [], [], [], []
+    modes: dict[str, str] = {}
+    timer.modes()
     for _ in range(repeats):
         _reset_planner(view)
         timer.take()
         view.refresh_footprint_overlay()
         full.append(timer.take())
+    modes["full"] = timer.modes()
+    for _ in range(repeats):
         view.refresh_footprint_overlay()
         idle.append(timer.take())
+    modes["idle"] = timer.modes()
 
     key = _mid_building(view)
     window.mode_combo.setCurrentText("Units")
     QApplication.processEvents()
+    move_modes, undo_modes = collections.Counter(), collections.Counter()
     for _ in range(repeats):
         entry = view._unit_index.entry_for_key(key)
         timer.take()
         window._move_units(window._ensure_unit_edits(), [entry], 1.0, 0.0, "Move unit")
         QApplication.processEvents()
         move.append(timer.take())
+        move_modes[timer.modes()] += 1
         window.undo()
         QApplication.processEvents()
         undo.append(timer.take())
+        undo_modes[timer.modes()] += 1
+    modes["move"] = ", ".join(sorted(move_modes))
+    modes["undo"] = ", ".join(sorted(undo_modes))
 
     entry = view._unit_index.entry_for_key(key)
     x0, y0 = entry.own_x - 4, entry.own_y
@@ -118,12 +154,28 @@ def _case(window, timer: _Timer, repeats: int) -> list[str]:
     window._on_tool_selected("elevation")
     window.brush_size_spin.setValue(BRUSH)
     QApplication.processEvents()
+    first_modes = collections.Counter()
+    for _ in range(repeats):
+        timer.take()
+        timer.modes()
+        window.on_edit_stroke_start()
+        window.on_edit_stroke_tile(x0, y0, Qt.NoModifier)
+        QApplication.processEvents()
+        first.append(timer.take())
+        first_modes[timer.modes()] += 1
+        window.on_edit_stroke_end()
+        QApplication.processEvents()
+        window.undo()
+        QApplication.processEvents()
+    modes["first"] = ", ".join(sorted(first_modes))
     timer.take()
+    timer.modes()
     window.on_edit_stroke_start()
     for k in range(repeats * 2):
         window.on_edit_stroke_tile(x0 + k, y0, Qt.NoModifier)
         QApplication.processEvents()
         step.append(timer.take())
+    modes["step"] = timer.modes()
     window.on_edit_stroke_end()
     QApplication.processEvents()
     window.undo()
@@ -132,11 +184,12 @@ def _case(window, timer: _Timer, repeats: int) -> list[str]:
     window.mode_combo.setCurrentText("Units")
     QApplication.processEvents()
     return [
-        _row("(a) full rebuild", full),
-        _row("(b) one-unit Move", move),
-        _row("(b') its undo", undo),
-        _row(f"(c) brush-{BRUSH} elevation step", step),
-        _row("(d) unchanged refresh", idle),
+        _row("(a) full rebuild", full, modes["full"]),
+        _row("(b) one-unit Move", move, modes["move"]),
+        _row("(b') its undo", undo, modes["undo"]),
+        _row(f"(c0) first brush-{BRUSH} step", first, modes["first"]),
+        _row(f"(c) brush-{BRUSH} elevation step", step, modes["step"]),
+        _row("(d) unchanged refresh", idle, modes["idle"]),
     ]
 
 

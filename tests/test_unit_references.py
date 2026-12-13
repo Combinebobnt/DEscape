@@ -300,8 +300,9 @@ def test_the_dangling_check_and_describe_agree_on_the_fixture() -> None:
 
 
 # Per file, (references, dangling, duplicate ids, off-map, garrisoned), or None
-# where parse_triggers() gives up. The plan measured the 20 files before the 1.59 example joined.
+# where parse_triggers() gives up. The plan measured the 20 files before the 1.59 examples joined.
 _JOINED_AFTER_THE_PLAN = "8tp3w9j.aoe2scenario"
+_JOINED_LATER = {_JOINED_AFTER_THE_PLAN, "task556_game_saved.aoe2scenario"}
 _REFERENCES_PER_FILE = {
     "0_June_Event_Scenario.aoe2scenario": (8, 0, 0, 0, 0),
     "2_Joan_coop_1_v0_13.aoe2scenario": None,
@@ -324,13 +325,14 @@ _REFERENCES_PER_FILE = {
     "blank_map.aoe2scenario": (0, 0, 0, 0, 0),
     "old-allies-final-v2.aoe2scenario": (235, 0, 0, 0, 0),
     "ring75_v0_scx_resaved.aoe2scenario": (0, 0, 0, 0, 0),
+    "task556_game_saved.aoe2scenario": (0, 0, 0, 0, 0),
 }
 
 
 def test_the_per_file_reference_table_sums_to_the_plan() -> None:
     """The plan's table: 852 non-empty references, 1 dangling, no duplicate
     ids, none off-map or garrisoned, over the 16 of 20 files that parse."""
-    planned = [row for name, row in _REFERENCES_PER_FILE.items() if name != _JOINED_AFTER_THE_PLAN]
+    planned = [row for name, row in _REFERENCES_PER_FILE.items() if name not in _JOINED_LATER]
     parsed = [row for row in planned if row is not None]
     assert (len(planned), len(parsed)) == (20, 16)
     assert tuple(sum(column) for column in zip(*parsed, strict=True)) == (852, 1, 0, 0, 0)
@@ -369,11 +371,12 @@ def _measure_references(path: Path) -> tuple[int, int, int, int, int] | None:
 
 
 @pytest.mark.corpus
-def test_corpus_unit_references_match_the_plan(corpus_files) -> None:
-    """Every corpus file against its pinned row; an unpinned file fails with its measured row."""
-    measured = {path.name: _measure_references(path) for path in corpus_files}
-    unpinned = {name: row for name, row in measured.items() if name not in _REFERENCES_PER_FILE}
-    assert not unpinned, f"pin these new files' rows in _REFERENCES_PER_FILE: {unpinned}"
+def test_corpus_unit_references_match_the_plan(corpus_files, request) -> None:
+    """Every pinned corpus file against its row. An unpinned file is skipped, so a new corpus file
+    needs no re-pin; pin its row to cover it."""
+    conftest.require_reference_corpus(request.config)
+    measured = {path.name: _measure_references(path) for path in corpus_files if path.name in _REFERENCES_PER_FILE}
+    assert measured, "no corpus file from _REFERENCES_PER_FILE is present"
     assert measured == {name: _REFERENCES_PER_FILE[name] for name in measured}
 
 

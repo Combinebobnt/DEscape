@@ -10,6 +10,7 @@ from PyQt5.QtWidgets import (
 )
 
 from descape import (
+    key_tips,
     trigger_organize,
 )
 from descape.trigger_model import (
@@ -498,7 +499,7 @@ class _TriggerPanelStructureMixin:
         the button stays enabled and the window logs it on press."""
         self._clipboard_ready = ready
         self._clipboard_reason = reason
-        self.trigger_paste_button.setToolTip(reason or self._PASTE_TOOLTIP)
+        key_tips.set_tip(self.trigger_paste_button, reason or self._PASTE_TOOLTIP)
         self._update_buttons()
 
     def set_entry_clipboard_state(self, ready: bool, reason: str = "") -> None:

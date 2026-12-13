@@ -22,6 +22,9 @@ from testkit import review_pack as rp
 
 import conftest
 
+# A tool's own test: full suite only (tests/TEST_STRATEGY.md, Admission).
+pytestmark = pytest.mark.slow
+
 
 def test_gen_review_pack_check_passes() -> None:
     gen = conftest.load_verify_module("gen_review_pack")
@@ -73,8 +76,9 @@ def test_sloped_fine_pack_check_passes() -> None:
 
 @pytest.mark.corpus
 def test_ground_borders_pack_check_passes() -> None:
-    """Needs examples/ and the real install's textures and blendomatic: terrain
-    blending never engages without them."""
+    """Needs examples/ and the real install's textures, blendomatic and
+    terrain/blends atlases: the pack reviews the atlas masks and holds the
+    blendomatic ones to their own bounds."""
     gen = conftest.load_verify_module("gen_review_pack")
     reason = gen._border_prerequisites()
     if reason:
@@ -147,7 +151,7 @@ def test_native_tier_pack_check_passes() -> None:
 
 @pytest.mark.corpus
 def test_unit_state_pack_check_passes() -> None:
-    """Needs examples/8tp3w9j.aoe2scenario and the real install: units in a Unit State other than Alive, faded."""
+    """Needs examples/8tp3w9j.aoe2scenario and the real install: units in a ghosted Unit State, faded."""
     gen = conftest.load_verify_module("gen_review_pack")
     reason = gen.unit_state_pack.prerequisites()
     if reason:

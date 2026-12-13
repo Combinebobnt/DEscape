@@ -359,6 +359,7 @@ def test_erasing_a_mid_run_wall_turns_its_neighbours_into_run_ends_at_release() 
     try:
         gaia_wall = next(u for u in window.scenario.unit_manager.units[0] if u.reference_id == 102)
         gaia_wall.rotation = 2.0  # literal, so the file is integer-only
+        window.scenario.unit_gen += 1  # a direct write: the wall overrides must rebuild
         model = window._ensure_unit_edits()
         with window._unit_edit(model, "Add", [1]):
             row = {x: model.add(1, 117, x + 0.5, 40.5, rotation=0.0 if 40 < x < 46 else 2.0) for x in range(40, 47)}

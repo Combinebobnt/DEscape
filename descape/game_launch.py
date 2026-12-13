@@ -34,7 +34,7 @@ LEDGER_DIRNAME = "launch"
 LEDGER_FILENAME = "owned.json"
 
 NO_PROFILE_REFUSAL = (
-    "DEscape could not find your AoE2:DE profile folder. Set it in Settings > Mods (profile folder)."
+    "DEscape could not find your AoE2:DE profile folder. Set it in Settings > Game (profile folder)."
 )
 NO_SCENARIO_FOLDER_REFUSAL = (
     "Your AoE2:DE profile has no scenario folder yet. Save one scenario from the game's own "

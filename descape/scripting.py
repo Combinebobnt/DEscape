@@ -84,7 +84,7 @@ ENV_SCRIPT_PATH = "DESCAPE_SCRIPT_PATH"
 # The `__name__` a script runs under, so an `if __name__ == "__main__":` guard runs nothing.
 SCRIPT_MODULE_NAME = "__descape_script__"
 
-# saved_values()'s fields, in order: unit_state()'s nine, then the three the encoder also writes.
+# saved_values()'s fields, in order: unit_state()'s ten, then the two the encoder also writes.
 FIELD_NAMES = (
     "x",
     "y",
@@ -95,9 +95,9 @@ FIELD_NAMES = (
     "initial_animation_frame",
     "status",
     "capture_flag",
+    "caption_string",
     "reference_id",
     "caption_string_id",
-    "caption_string",
 )
 
 # How many units or tiles one check names before it only counts the rest.
@@ -246,13 +246,13 @@ def _optional(unit: Unit, name: str):
 
 def saved_values(unit: Unit, support: tuple[bool, bool, bool] = _ALL_FIELDS) -> SavedValues:
     """Every field the unit encoder writes, in FIELD_NAMES order:
-    unit_state()'s nine plus reference_id and the two caption fields. A field
-    the file does not store (`support`, from field_support()) reads as None."""
+    unit_state()'s ten (the caption among them) plus reference_id and
+    caption_string_id. A field the file does not store (`support`, from
+    field_support()) reads as None."""
     return (
-        *unit_state(unit, support[0]),
+        *unit_state(unit, support[0], support[2]),
         unit.reference_id,
         _optional(unit, "caption_string_id") if support[1] else None,
-        _optional(unit, "caption_string") if support[2] else None,
     )
 
 
@@ -794,10 +794,14 @@ class ScriptRun:
                 restore_image(self.image, self.loaded, lists=False)
             elif self._unit_record is not None:
                 # _commit() closed the edit, then raised before its push.
+                self.model.resync_states()
                 self.model.restore(self._unit_record.before)
                 restore_image(self.image, self.loaded, lists=False)
             else:
                 restore_image(self.image, self.loaded)
+            if self.model is not None:
+                # restore_image() writes fields directly; the model's kept states follow.
+                self.model.resync_states()
             if units_moved:
                 rolled.append("units")
             if image_differs(self.image, self.loaded):

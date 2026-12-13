@@ -139,6 +139,7 @@ def test_undo_restores_a_cycled_gates_const_and_anchor_on_the_live_unit(tmp_path
     gate = _unit(loaded, _REF_WALL)
     wall_fields = (gate.unit_const, gate.x, gate.y)
     gate.unit_const, gate.x, gate.y = 64, 10.0, 5.5
+    model.resync_states()
     original = (gate.unit_const, gate.x, gate.y)
 
     model.begin_unit_edit([0])

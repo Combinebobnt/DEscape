@@ -8,6 +8,7 @@ import numpy as np
 
 from descape import (
     composite_backend,
+    id_map,
     iso_geometry,
     render_paint,
     terrain_blend,
@@ -308,6 +309,7 @@ def _render_tile_iso(
     terrain_override: int | None = None,
     textures: bool = True,
     blend=None,
+    drawn: np.ndarray | None = None,
 ) -> None:
     """Paints one tile's skirts (if it's higher than its "left" or "right"
     neighbor -- see iso_geometry.skirt_quad_indices' docstring for exactly
@@ -404,7 +406,7 @@ def _render_tile_iso(
         if base_y + y_hi < 0 or base_y + y_lo >= h or base_x + x_hi < 0 or base_x + x_lo >= w:
             return
 
-    top_block = _top_block(tile, tile_px, textures, blend, terrain_override, angled=True)
+    top_block = _top_block(tile, tile_px, textures, blend, terrain_override, angled=True, drawn=drawn)
 
     # Every paint is collected first, in paint order, then run on one backend
     # below, so the gates stay shared and the native call is one per tile.
@@ -637,6 +639,7 @@ def render_terrain_iso_with_proj(
     _paint_candidates_iso(
         img, [tile_grid[y][x] for x, y in order], None if keys is None else [keys[y * w + x] for x, y in order],
         units_by_tile, tile_px, proj, elevations, w, h, sprites=sprites, grid=grid,
+        drawn=id_map.drawn_terrain_ids(scenario),
     )
     return img, elevations, proj
 
@@ -769,6 +772,7 @@ def composite_rect_iso(
     _paint_candidates_iso(
         scratch, [mm.terrain[cy * w + cx] for cx, cy in candidates.tolist()], keys, units_by_tile, tile_px, proj,
         elevations, w, h, offset=(x0, y0), sprites=sprite_layer, textures=layers.terrain_textures, grid=grid,
+        drawn=id_map.drawn_terrain_ids(scenario),
     )
     return scratch
 
@@ -848,6 +852,7 @@ def _paint_tile_and_units_iso(
     textures: bool = True,
     grid: GridBake = DEFAULT_GRID,
     blend=None,
+    drawn: np.ndarray | None = None,
 ) -> None:
     """Terrain, then that tile's own units: the single per-tile step of the
     sprites-off render, which the full loop and every rect composite call in
@@ -881,7 +886,7 @@ def _paint_tile_and_units_iso(
     it paints at that tile's own moment, same as the seam line does."""
     _paint_terrain_iso(
         img, tile, tile_px, proj, elevations, map_w, map_h, offset=offset, sprites=sprites,
-        textures=textures, grid=grid, blend=blend,
+        textures=textures, grid=grid, blend=blend, drawn=drawn,
     )
     _paint_objects_iso(img, tile, units_by_tile, tile_px, proj, elevations, offset=offset, sprites=sprites)
 
@@ -899,6 +904,7 @@ def _paint_terrain_iso(
     textures: bool = True,
     grid: GridBake = DEFAULT_GRID,
     blend=None,
+    drawn: np.ndarray | None = None,
 ) -> None:
     """A tile's terrain half: its terrain (a farm's override included), the
     farm outline, the grid. `sprites` is read for its farm tiles only."""
@@ -906,7 +912,7 @@ def _paint_terrain_iso(
     terrain_override = farm[0] if farm is not None else None
     _render_tile_iso(
         img, tile, tile_px, proj, elevations, map_w, map_h,
-        offset=offset, terrain_override=terrain_override, textures=textures, blend=blend,
+        offset=offset, terrain_override=terrain_override, textures=textures, blend=blend, drawn=drawn,
     )
     if farm is not None:
         _, outline_color, edge_mask = farm
@@ -1013,10 +1019,12 @@ def _paint_candidates_iso(
     sprites: SpriteLayer | None = None,
     textures: bool = True,
     grid: GridBake = DEFAULT_GRID,
+    drawn: np.ndarray | None = None,
 ) -> None:
     """Paints `tiles` (already in depth order; keys is their blend keys or
     None) into img: the loop of the full render and of composite_rect_iso's
     per-tile path, and the reference native_composite's kernel mirrors.
+    drawn: the document's id_map.drawn_terrain_ids() (_top_block()).
 
     Sprites off: one interleaved loop, _paint_tile_and_units_iso per tile.
     Sprites on, two passes over the same tiles. Pass 1 paints every terrain
@@ -1031,13 +1039,13 @@ def _paint_candidates_iso(
         for i, tile in enumerate(tiles):
             _paint_tile_and_units_iso(
                 img, tile, units_by_tile, tile_px, proj, elevations, map_w, map_h, offset=offset,
-                textures=textures, grid=grid, blend=None if keys is None else keys[i],
+                textures=textures, grid=grid, blend=None if keys is None else keys[i], drawn=drawn,
             )
         return
     for i, tile in enumerate(tiles):
         _paint_terrain_iso(
             img, tile, tile_px, proj, elevations, map_w, map_h, offset=offset, sprites=sprites,
-            textures=textures, grid=grid, blend=None if keys is None else keys[i],
+            textures=textures, grid=grid, blend=None if keys is None else keys[i], drawn=drawn,
         )
     floor = _ink_floor(tiles, units_by_tile, sprites, lambda unit, _tile: _unit_mark_rise_iso(unit, proj, elevations))
     terrain = ink = None

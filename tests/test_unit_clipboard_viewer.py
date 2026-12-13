@@ -1017,7 +1017,9 @@ def test_the_focused_garrison_list_takes_cut_copy_and_paste_from_the_window(floa
         assert _edit_state(window) == [
             ("Cu&t Garrisoned Units", False), ("&Copy Garrisoned Units", False), ("&Paste Garrisoned Units", False),
         ]
-        assert window.copy_action.toolTip() == panel.garrison_copy_button.toolTip()
+        from descape import key_tips
+
+        assert window.copy_action.toolTip() == key_tips.base(panel.garrison_copy_button)
         window._dispatch_paste()
         assert _unit_count(window) == count, "nothing to paste in the list, and no map paste"
 

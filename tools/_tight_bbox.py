@@ -64,6 +64,8 @@ def fallback_reason(cache, changed, visible_mip: int | None, relax_stale: bool =
     """Which of the plan's reach-padded fallbacks this edit takes, read at pre
     time (before invalidate_units): a wall/connector const, a resident Stepped
     level whose layer is stale, or a visible mip holding no resident chunks.
+    The wall clause is the sprite-bbox plan's original rule, kept for its
+    bench rows; the product sizes walls tight since TASK-031.43.
 
     relax_stale (bench-only variant): a stale level that isn't the visible one
     no longer forces the fallback. The caller then sizes the tight bbox over

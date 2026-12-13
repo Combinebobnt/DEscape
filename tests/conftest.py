@@ -18,12 +18,13 @@ import importlib.util
 import os
 import sys
 import tempfile
+import time
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
-from testkit import gc_amortize, qt_capture, qt_window, settings_isolation, tile_px, window_reaper, xdist_crash
+from testkit import gate_budget, gc_amortize, qt_capture, qt_window, settings_isolation, tile_px, window_reaper, xdist_crash
 
 # Helper modules the split test files import: rewritten like test files, so their asserts report values.
 pytest.register_assert_rewrite("trigger_panel_helpers", "unit_edit_viewer_helpers")
@@ -545,6 +546,10 @@ def pytest_configure(config) -> None:
     """Fires the font/DPI pin at session start, ahead of any fixture. Not left
     to pytest_report_header: `--no-header` skips that hook."""
     xdist_crash.fail_fast_on_worker_crash(config)
+    from descape import outline_chunks
+
+    # Every fast outline plan is checked against a full diff (TASK-031.78).
+    outline_chunks.CROSS_CHECK = True
     if PYQT5_AVAILABLE:
         ensure_qapp()
     # A CI runner can create symlinks, so requires_symlinks skipping there would hide hard-rule guards.
@@ -871,15 +876,27 @@ def _aoe2_dataset():
 
 
 @pytest.fixture(autouse=True)
-def _no_stubbed_cliff_families_left():
-    """22 tests stub unit_sprites.graphic_map; a window built under one caches
+def _no_stubbed_graphic_map_caches_left():
+    """Many tests stub unit_sprites.graphic_map; a window built under one caches
     cliff_catalog.families() from the fake table (every cliff its own one-piece
     family) for the rest of the xdist worker. Dropped after every test (~5 ms to refill),
-    with suffixes(), which is built from it: a warm suffixes() left families() cold (TASK-709)."""
+    with suffixes(), which is built from it: a warm suffixes() left families() cold (TASK-709).
+    Likewise object_orientation's groups, which lose the DE bridge pieces when
+    bridge_piece_frames.covers() reads a stub (~40 ms to refill, only when next used).
+    Those are cleared on both sides: this teardown runs before monkeypatch undoes the stub."""
+    _clear_orientation_groups()
     yield
     if "descape.cliff_catalog" in sys.modules:
         sys.modules["descape.cliff_catalog"].families.cache_clear()
         sys.modules["descape.cliff_catalog"].suffixes.cache_clear()
+    _clear_orientation_groups()
+
+
+def _clear_orientation_groups() -> None:
+    if "descape.object_orientation" in sys.modules:
+        orientation = sys.modules["descape.object_orientation"]
+        for cached in (orientation.groups, orientation._group_by_const, orientation._unturned_wooden):
+            cached.cache_clear()
 
 
 @pytest.fixture(autouse=True)
@@ -1018,7 +1035,7 @@ def _isolated_settings(tmp_path, monkeypatch):
         monkeypatch.setattr(settings_module, name, None)
     # GH #191: a SettingsDialog a test never closed must not hear a later test's saves.
     monkeypatch.setattr(settings_module, "_SAVE_LISTENERS", [])
-    # Settings > Mods lists content_roots(), so a developer's AOE2DE_PROFILE_PATH must not reach it (GH #126).
+    # Settings > Game lists content_roots(), so a developer's AOE2DE_PROFILE_PATH must not reach it (GH #126).
     # setenv first so teardown restores "unset" even after testkit.isolate_settings() sets it (TASK-378).
     monkeypatch.setenv("AOE2DE_PROFILE_PATH", "")
     monkeypatch.delenv("AOE2DE_PROFILE_PATH", raising=False)
@@ -1154,6 +1171,11 @@ def pytest_fixture_post_finalizer(fixturedef, request) -> None:
 
 # Under xdist the controller never collects, so each worker reports its deselected count back through workeroutput.
 _WORKER_DESELECTED: list[int] = []
+_SESSION_START: list[float] = []
+
+
+def pytest_sessionstart(session) -> None:
+    _SESSION_START.append(time.monotonic())
 
 
 def pytest_deselected(items) -> None:
@@ -1171,7 +1193,8 @@ def pytest_terminal_summary(terminalreporter, exitstatus, config) -> None:
     """'Silent skips must not read as green' (see the Tiers section this
     implements): one line naming how much of the run was deselected or
     skipped, so an empty examples/ or a default `-m` run doesn't look
-    indistinguishable from full coverage."""
+    indistinguishable from full coverage. A plain quick-suite run past its
+    time budget also gets a `budget:` warning (testkit/gate_budget.py)."""
     # Every worker collects and deselects the same full set, so take one count, not the sum.
     deselected = len(terminalreporter.stats.get("deselected", [])) or max(_WORKER_DESELECTED, default=0)
     skipped = len(terminalreporter.stats.get("skipped", []))
@@ -1180,3 +1203,8 @@ def pytest_terminal_summary(terminalreporter, exitstatus, config) -> None:
             f"tiers: {deselected} deselected (by -m/-k; run_full_tests selects every item), "
             f"{skipped} skipped this run (see reasons above; not the same as passing)"
         )
+    if _SESSION_START and gate_budget.is_gate_run(config):
+        wall = time.monotonic() - _SESSION_START[0]
+        line = gate_budget.warning(wall, gate_budget.summed_item_seconds(terminalreporter.stats), gate_budget.load_average())
+        if line:
+            terminalreporter.write_line(line, yellow=True)

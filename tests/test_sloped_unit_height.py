@@ -14,9 +14,11 @@ Checks:
   3. Tip agreement: at each of the diamond's four tips (fx, fy) in
      {0, 1}^2, unit_rise_px must equal that tip's own corner value
      exactly, not merely to within 1px.
-  4. _corner_weights is gone. Its docstring called deleting it "a real
-     decision", so pin that the decision stuck rather than a stale
-     import quietly reappearing.
+  4. Exact rounding: the integer body equals the former Fraction body
+     (_reference_rise) exactly, on every corner configuration over a
+     dyadic grid and both fold lines, on a seeded fuzz, for every
+     exact-ratio input type, and (corpus tier) for every on-map unit of
+     the real files.
 
 The two mutation checks the plan calls for (swap the triangle diagonal;
 substitute a bilinear blend) were run by hand against check 1's oracle
@@ -30,11 +32,16 @@ than a vacuous re-statement of the code it's checking.
 from __future__ import annotations
 
 import itertools
+import random
+from decimal import Decimal
+from fractions import Fraction
 
 import numpy as np
 import pytest
 
 from descape import iso_geometry as ig
+from descape import render_sloped
+from descape.scenario_io import load_map_and_units
 
 # 3 deltas (0, 1, 2 elevation levels) x 4 corners = 81 configurations, the
 # same corpus check 1 of test_sloped_geometry.py's docstring describes
@@ -105,8 +112,101 @@ def test_unit_rise_px_is_exact_at_the_four_tips():
     assert ig.unit_rise_px(corner_rise, 0, 0, 1.0, 1.0) == se
 
 
-def test_corner_weights_is_gone():
-    assert not hasattr(ig, "_corner_weights"), (
-        "_corner_weights was deleted as part of C5 Step 1 (unit_rise_px is tile_uv_fractions' "
-        "replacement motivating example) -- it should not have come back"
-    )
+def _reference_rise(corner_rise, x, y, fx, fy, nwse=False):
+    """unit_rise_px()'s former body, kept verbatim as the oracle: the same
+    formula over fractions.Fraction, rounded half-up once from the exact
+    rational. The integer body must equal it exactly, not within a tolerance."""
+    nw = int(corner_rise[y, x])
+    ne = int(corner_rise[y, x + 1])
+    sw = int(corner_rise[y + 1, x])
+    se = int(corner_rise[y + 1, x + 1])
+    p = Fraction(fx)
+    q = Fraction(fy)
+    if nwse:
+        if p >= q:
+            rise = nw + p * (ne - nw) + q * (se - ne)
+        else:
+            rise = nw + q * (sw - nw) + p * (se - sw)
+    elif p + q <= 1:
+        rise = nw + p * (ne - nw) + q * (sw - nw)
+    else:
+        rise = se - (1 - p) * (se - sw) - (1 - q) * (se - ne)
+    return int(ig._round_div(rise.numerator, rise.denominator))
+
+
+def _grid_points():
+    """k/16 on both axes (dyadic half-ties on and off both fold lines) plus
+    points on fx + fy = 1 and fx = fy that are not on that grid."""
+    pts = [(i / 16, j / 16) for i in range(17) for j in range(17)]
+    for v in (0.1, 0.3, 1 / 3, 0.7, 0.9, 0.123456789):
+        pts += [(v, 1 - v), (1 - v, v), (v, v)]
+    return pts
+
+
+@pytest.mark.parametrize("nwse", [False, True])
+def test_unit_rise_px_equals_the_exact_rational_reference_on_every_corner_config(nwse):
+    elev_step = 8
+    pts = _grid_points()
+    for combo in itertools.product([d * elev_step for d in _DELTAS], repeat=4):
+        cr = np.array([[combo[0], combo[1]], [combo[2], combo[3]]], dtype=np.int64)
+        for fx, fy in pts:
+            got = ig.unit_rise_px(cr, 0, 0, fx, fy, nwse)
+            assert got == _reference_rise(cr, 0, 0, fx, fy, nwse), (combo, fx, fy, nwse)
+
+
+def test_unit_rise_px_equals_the_reference_on_a_seeded_fuzz():
+    rng = random.Random(31103)
+    decimals = (0.1, 0.3, 0.7, 0.9, 0.05, 0.15, 0.35)
+    for i in range(20000):
+        cr = np.array([[rng.randrange(-64, 401) for _ in range(2)] for _ in range(2)], dtype=np.int64)
+        fx, fy = rng.random(), rng.random()
+        kind = i % 10
+        if kind == 0:
+            fy = 1.0 - fx
+        elif kind == 1:
+            fy = fx
+        elif kind == 2:
+            fx, fy = rng.choice(decimals), rng.choice(decimals)
+        nwse = bool(i & 1) if kind != 1 else bool(rng.getrandbits(1))
+        got = ig.unit_rise_px(cr, 0, 0, fx, fy, nwse)
+        assert got == _reference_rise(cr, 0, 0, fx, fy, nwse), (cr.tolist(), fx, fy, nwse)
+
+
+@pytest.mark.parametrize("nwse", [False, True])
+def test_unit_rise_px_takes_any_exact_ratio_input(nwse):
+    # Fraction and Decimal have non-power-of-two denominators, which the
+    # common-denominator scaling must handle as exactly as floats.
+    cr = np.array([[3, 29], [17, 40]], dtype=np.int64)
+    cases = [
+        (0, 1),
+        (1, 0),
+        (np.float64(0.375), np.float64(0.8)),
+        (Fraction(1, 3), 0.5),
+        (0.25, Fraction(2, 3)),
+        (Decimal("0.3"), 0.6),
+        (Decimal("0.3"), Fraction(5, 7)),
+    ]
+    for fx, fy in cases:
+        got = ig.unit_rise_px(cr, 0, 0, fx, fy, nwse)
+        assert type(got) is int
+        assert got == _reference_rise(cr, 0, 0, fx, fy, nwse), (fx, fy)
+
+
+@pytest.mark.corpus
+def test_unit_rise_px_equals_the_reference_for_every_unit_on_real_files(scenario_path) -> None:
+    scenario = load_map_and_units(scenario_path)
+    mm = scenario.map_manager
+    # Level 0's own inputs, as the Sloped cache's sprite walk reads them.
+    elevations, corner_rise, _proj = render_sloped.sloped_elevations_and_proj(scenario)
+    fold = ig.tile_folds(elevations)
+    checked = 0
+    for units in scenario.unit_manager.units:
+        for u in units:
+            ux, uy = int(u.x), int(u.y)
+            if not (0 <= ux < mm.map_width and 0 <= uy < mm.map_height):
+                continue
+            nwse = ig.tile_nwse(fold, ux, uy)
+            args = (corner_rise, ux, uy, u.x - ux, u.y - uy, nwse)
+            assert ig.unit_rise_px(*args) == _reference_rise(*args), (u.x, u.y)
+            checked += 1
+    assert checked or not any(scenario.unit_manager.units)

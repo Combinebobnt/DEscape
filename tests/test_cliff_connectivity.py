@@ -251,8 +251,10 @@ def test_resolve_shape_returns_the_measured_table(arms, suffix, frames) -> None:
 
 def test_leg_and_edge_types() -> None:
     """A leg is tall when the piece is 3 tiles across that arm; an edge is
-    tall when travelled east or south with the face on side 1."""
-    assert cliff_connectivity.DRAG_FACE_SIDE == 1
+    tall when travelled east or south with the face on side 1. A free drag's
+    side makes its first step tall, whichever way it goes."""
+    assert [cliff_connectivity.front_side(d) for d in (E, S, W, N)] == [1, 1, -1, -1]
+    assert all(cliff_connectivity.edge_tall(d, cliff_connectivity.front_side(d)) for d in (E, S, W, N))
     assert [cliff_connectivity.edge_tall(d, 1) for d in (E, S, W, N)] == [T, T, t, t]
     assert [cliff_connectivity.edge_tall(d, -1) for d in (E, S, W, N)] == [t, t, T, T]
     # s2 is 1x3: thin along its run, tall only nominally on its broadside.
@@ -435,12 +437,6 @@ def test_offset_reads_the_full_key_then_the_span_backoff() -> None:
     assert cliff_connectivity.offset(RUN_NS, (3, 3), W, CAP_N, (3, 1), tables=t) is None
     # A document with no offsets at all (the generator's own fit pass) still builds.
     assert cliff_connectivity.ShapeTables(_shape_doc()).offsets == {}
-
-
-def test_the_retired_resolver_is_gone() -> None:
-    """The statistical walk the facing lookup replaced: nothing may still reach for it."""
-    for name in ("resolve_chain", "ChainTables", "chain_tables", "DOMINANCE_FLOOR"):
-        assert not hasattr(cliff_connectivity, name), name
 
 
 @pytest.mark.corpus

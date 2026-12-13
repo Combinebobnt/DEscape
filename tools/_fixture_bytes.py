@@ -46,6 +46,9 @@ def _game_style_bytes(section) -> bytes:
     of the Triggers-section drift measured for the trigger fixture, and the
     exact mechanism behind the Units-section caption_string drift measured for
     the units fixture (both write paths' plans record the corpus figures).
+    A non-empty caption keeps the library's NUL-trailed N+1 form, which is
+    also a measured game form: a game resave keeps a loaded caption's NUL
+    (descape/unit_caption.py).
 
     Without this, a fixture built through the library round-trips through the
     library perfectly -- it came out of the library, so it is already in the

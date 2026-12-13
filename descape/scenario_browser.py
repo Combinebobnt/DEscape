@@ -31,7 +31,7 @@ from descape.autosave_dialog import size_text
 COL_NAME, COL_SOURCE, COL_MODIFIED, COL_SIZE = range(4)
 SORT_ROLE = Qt.UserRole + 1
 SOURCE_MAX_SHARE = 0.3
-NO_PROFILE_TEXT = "No AoE2:DE profile folder found. Set one in Settings > Mods."
+NO_PROFILE_TEXT = "No AoE2:DE profile folder found. Set one in Settings > Game."
 NO_FILES_TEXT = "No scenarios in the profile or mod folders."
 
 

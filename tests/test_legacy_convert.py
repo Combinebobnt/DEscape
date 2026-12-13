@@ -6,6 +6,7 @@ here once small AoK/AoC fixtures exist.
 
 from __future__ import annotations
 
+import math
 import random
 from pathlib import Path
 from types import SimpleNamespace
@@ -171,6 +172,30 @@ def test_plan_units_keeps_a_zero_link_to_a_live_unit_zero() -> None:
     for game in (scenario_format.AOK, scenario_format.AOC):
         lists, _counter, report = _planned(_legacy_units({0: [_unit(0)], 1: [_unit(1, host=0), _unit(2, host=1)]}, game=game))
         assert [s["garrisoned_in_id"] for s in lists[1]] == [0, 1] and report.links_cut == 0, game
+
+
+def test_a_cliff_on_a_blank_1999_frame_is_kept_as_stored_and_reported() -> None:
+    """The report must say the cliff the 1999 game hid now shows; its frame stays as DE's import keeps it."""
+
+    def cliff(rid, rotation):
+        return SimpleNamespace(**{**vars(_unit(rid, const=264)), "rotation": rotation, "initial_animation_frame": int(rotation)})
+
+    for game in (scenario_format.AOC, scenario_format.AOK):
+        lists, _counter, report = _planned(_legacy_units({0: [cliff(1, 0.0), cliff(2, 1.0), cliff(3, 20.0)]}, game=game))
+        assert report.invisible_cliffs == 2, game  # frames 0 and 20 are blank in slp_226; 1 is a real piece
+        assert [(s["rotation"], s["initial_animation_frame"]) for s in lists[0]] == [(0.0, 0), (1.0, 1), (20.0, 20)]
+        assert not report.rewritten and not report.left_out
+        assert any("2 cliffs stored on a blank frame" in line for line in report.lines())
+    assert not legacy_convert.ConversionReport().lines()
+    hd, aoe2 = games.get("hd"), games.default()
+    assert legacy_convert.blank_frame_cliff(hd, 264, 0.0) and not legacy_convert.blank_frame_cliff(hd, 264, 24.0)
+    assert not legacy_convert.blank_frame_cliff(aoe2, 264, 0.0), "DE's cliff files draw every frame"
+    assert not legacy_convert.blank_frame_cliff(hd, 4, 0.0), "not a cliff"
+    # Resolved as the draw resolves it: radians, a wrapped index, slp_235's single frame.
+    assert legacy_convert.blank_frame_cliff(hd, 264, 6 * 2 * math.pi / 25)  # frame 6, blank
+    assert not legacy_convert.blank_frame_cliff(hd, 264, 0.5)  # radians: frame 2
+    assert not legacy_convert.blank_frame_cliff(hd, 264, 26.0) and not legacy_convert.blank_frame_cliff(hd, 264, -1.0)
+    assert not legacy_convert.blank_frame_cliff(hd, 273, 3.0)
 
 
 @pytest.mark.test_map

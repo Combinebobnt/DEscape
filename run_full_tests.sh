@@ -3,6 +3,7 @@
 # COMPLETE examples/ corpus, in one parallel run. The run before a release or
 # after touching rendering or write-path internals; see tests/README.md for
 # its time and tests/conftest.py for the corpus.
+# Set AOE2DE_INSTALL_PATH to the game's folder to run the install-backed items too.
 #
 # Parallel like run_quick_tests.sh, capped at 8 workers. Arguments come last,
 # so `-n 0` runs serially, `--maxprocesses 4` suits a machine with less RAM,

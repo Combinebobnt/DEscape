@@ -16,6 +16,8 @@ from PyQt5.QtWidgets import QApplication
 from descape import (
     clipboard_history,
     debug_log,
+    gc_hold,
+    id_map,
     macro_provenance,
     perf_trace,
     placement_rules,
@@ -92,6 +94,16 @@ def _units_text(count: int, carried: int) -> str:
     """"1 unit" or "N units", plus how many more ride inside them as garrisons."""
     text = "1 unit" if count == 1 else f"{count} units"
     return f"{text} ({carried} garrisoned)" if carried else text
+
+
+def _match_text(view, units) -> str:
+    """A copy's note on the id map's matches for `units` (TASK-766): "" with no view or nothing to say."""
+    if view is None:
+        return ""
+    left_out, nearest = view.counts(units)
+    notes = [f"{left_out} with no Return of Rome match left out"] if left_out else []
+    notes += [f"{nearest} copied as the nearest kind"] if nearest else []
+    return "; " + ", ".join(notes) if notes else ""
 
 
 # The D4 reflections: a lift whose composed element is one of these is a flip, else a turn (TASK-256).
@@ -229,16 +241,22 @@ class _ViewerRegionMixin:
         if self.scenario is None or self._region is None or self._refuse_compat_copy():
             return
         tx0, ty0, tx1, ty1 = self._region
+        view = self._copy_view()
         with perf_trace.phase("region_copy"):
             block = region_clipboard.copy_region(
-                self.scenario.map_manager, self.scenario.unit_manager, tx0, ty0, tx1, ty1
+                self.scenario.map_manager, self.scenario.unit_manager, tx0, ty0, tx1, ty1, view=view
             )
         self._push_clipboard(block)
         w, h = tx1 - tx0, ty1 - ty0
+        matched = _match_text(view, region_clipboard.units_in_rect(self.scenario.unit_manager, tx0, ty0, tx1, ty1))
         self._log_status(
             f"Copied {w}x{h} region ({len(block.units)} units) "
-            f"(entry {len(self._clipboard_history.entries)} of {clipboard_history.MAX_ENTRIES})"
+            f"(entry {len(self._clipboard_history.entries)} of {clipboard_history.MAX_ENTRIES}){matched}"
         )
+
+    def _copy_view(self):
+        """The open document's id map copy view (TASK-766), None when no map shows it."""
+        return id_map.copy_view(self.scenario) if getattr(self.scenario, "id_map", None) is not None else None
 
     def _refuse_compat_copy(self) -> bool:
         """TASK-057: nothing copies out of a compatibility-mode document. True (and says why) when refused."""
@@ -274,19 +292,23 @@ class _ViewerRegionMixin:
             return False
         if entries is None:
             entries = self._selected_unit_entries()
+        view = self._copy_view()
+        matched = _match_text(view, [e.unit for e in entries])
         with perf_trace.op("copy"):
             with perf_trace.phase("region_copy"):
                 block = region_clipboard.copy_units(
-                    self.scenario.unit_manager, [e.unit for e in entries], cut_doc_id=self._doc_id if cut else ""
+                    self.scenario.unit_manager, [e.unit for e in entries], cut_doc_id=self._doc_id if cut else "", view=view
                 )
             if block is None:
+                if matched and not quiet:
+                    self._log_status(f"Nothing copied{matched}", level=debug_log.WARNING)
                 return False
             self._push_clipboard(block)
         if not quiet:
             carried = sum(1 for u in block.units if u.garrison_slot != -1)
             self._log_status(
                 f"Copied {_units_text(len(block.units) - carried, carried)} "
-                f"(entry {len(self._clipboard_history.entries)} of {clipboard_history.MAX_ENTRIES})"
+                f"(entry {len(self._clipboard_history.entries)} of {clipboard_history.MAX_ENTRIES}){matched}"
             )
         return True
 
@@ -354,6 +376,7 @@ class _ViewerRegionMixin:
             "A macro is running" if self._replaying else "",
         )
 
+    @gc_hold.editing()
     def _on_history_jump(self, target: int) -> None:
         with perf_trace.op("history"):
             self._history_jump(target)
@@ -405,7 +428,7 @@ class _ViewerRegionMixin:
             self.trigger_panel.follow_collapse(collapse)
         # As a noted undo or redo: a jump landing on a paste step re-arms it (TASK-748).
         self._last_history_move = span[-1]
-        self._refresh_after_history_move(kinds, dirty)
+        self._refresh_after_history_move(kinds, dirty, elevation_only=self._flat_elevation_only(span))
         steps = abs(target - start)
         direction = "back" if target < start else "forward"
         label = self.edit_history.records[target - 1].label if target > 0 else "Opened file"
@@ -445,6 +468,7 @@ class _ViewerRegionMixin:
         self._refresh_clipboard_dialog()
         self._log_status(f"Renamed clipboard entry to {label}")
 
+    @gc_hold.editing()
     def paste_region(self) -> None:
         """Paste Region: writes the clipboard's checked categories anchored
         on the hovered tile (falling back to the current region's own
@@ -558,6 +582,7 @@ class _ViewerRegionMixin:
 
     # -- Flip and Rotate Group in place (TASK-256) ---------------------------
 
+    @gc_hold.editing()
     def on_selection_transform(self, step: str) -> None:
         """Edit > Flip Selection's pair and Rotate Selection's Rotate Group
         pair. `step` is a region_transform direction, applied to the first of
@@ -887,6 +912,7 @@ class _ViewerRegionMixin:
     def _walls_radian(self) -> bool:
         return walls_are_radian([unit for units in self.scenario.unit_manager.units for unit in units])
 
+    @gc_hold.editing()
     def _lift_step(self, state, step: str | None, verb: str, move: tuple[int, int] = (0, 0)) -> None:
         """One flip, turn (`step`) or whole-tile `move` (`step` None, a region
         only, TASK-448) of a lift (a live one, or a new one not stored yet).
@@ -1040,7 +1066,7 @@ class _ViewerRegionMixin:
         this order: a gate's or object's orientation sibling (set_unit_const()), the
         position, then a facing (set_rotation()), a wall's shape index
         (set_wall_variant()) or a DE bridge piece's frame (set_variant(), on
-        the new const). Everything else about the unit stays."""
+        the new const; a square piece keeps its own). Everything else about the unit stays."""
         for image in plan.images:
             _player_id, unit = state.members[image.key]
             if image.unit_const != unit.unit_const:
@@ -1086,13 +1112,13 @@ class _ViewerRegionMixin:
         )
 
     def _paste_block_at(
-        self, block, tx0: int, ty0: int, do_terrain: bool, do_elevation: bool, do_units: bool
+        self, block, tx0: int, ty0: int, do_terrain: bool, do_elevation: bool, do_units: bool, pending=None
     ):
-        with perf_trace.op("paste"):
-            return self._paste_block_at_traced(block, tx0, ty0, do_terrain, do_elevation, do_units)
+        with gc_hold.editing(), perf_trace.op("paste"):
+            return self._paste_block_at_traced(block, tx0, ty0, do_terrain, do_elevation, do_units, pending)
 
     def _paste_block_at_traced(
-        self, block, tx0: int, ty0: int, do_terrain: bool, do_elevation: bool, do_units: bool
+        self, block, tx0: int, ty0: int, do_terrain: bool, do_elevation: bool, do_units: bool, pending=None
     ):
         """The write half of Paste Region, with the anchor and the three
         category flags passed in rather than read from _hover_tile and the
@@ -1117,7 +1143,13 @@ class _ViewerRegionMixin:
 
         A block without tiles (GH #192's copied units) has only its unit
         half, whatever the caller's flags say, and its record is labelled
-        Paste Units."""
+        Paste Units.
+
+        `pending` is a paste step's deferred rewind (_move_history(defer=True),
+        TASK-031.30): its refresh merges with this paste's into one
+        (_refresh_merged()), or runs first, unmerged, when the merge would
+        cross a cap or nothing changed. A raise in the unit half folds it into
+        the rollback's refresh; a raise anywhere else leaves it to the caller."""
         mm = self.scenario.map_manager
         children: list = []
         parts: list[str] = []
@@ -1145,7 +1177,9 @@ class _ViewerRegionMixin:
                 targets = region_clipboard.unit_paste_targets(block, tx0, ty0, mm.map_width, mm.map_height)
                 if targets:
                     # TASK-585: before the edit opens, so every rewritten wall's owner is snapshotted.
-                    wall_plan = wall_run.scenario_paste_plan(self.scenario, mm.map_width, mm.map_height, targets)
+                    wall_plan = wall_run.scenario_paste_plan(
+                        self.scenario, mm.map_width, mm.map_height, targets, rederive_all=block.mapped
+                    )
                     rewrites = wall_plan.rewrites if wall_plan else []
                     owners = {int(t.unit.player) for t in targets} | {int(p) for p, _u, _v in rewrites}
                     # A same-document Unit Cut's ids, each while still free: add()'s guard, checked up front.
@@ -1187,9 +1221,11 @@ class _ViewerRegionMixin:
                             wall_run.apply_rewrites(unit_edits, rewrites)
                             for slot, index in wall_plan.shapes.items():
                                 unit_edits.set_wall_variant(by_slot[slot], index)
+                            # The reshaped walls as same-tile splices (TASK-031.44); a shaped pasted wall is an add.
+                            unit_splices = self._membership_splices(unit_splices, [], [u for _p, u, _v in rewrites])
                     except Exception:
                         # The tiles written above go back with the units (TASK-503).
-                        self._roll_back_tool_edit(unit_edits, tile_record)
+                        self._roll_back_tool_edit(unit_edits, tile_record, pending=pending)
                         raise
                     with perf_trace.phase("unit_commit"):
                         unit_record = unit_edits.commit_unit_edit(unit_label, self.edit_history, push=False)
@@ -1210,41 +1246,59 @@ class _ViewerRegionMixin:
             self.edit_history.push_composite_record(pushed)
             dirty = pushed.touched_indices()
 
-        if children:
-            if unit_splices is None:
-                self._apply_dirty(dirty)
-            elif self._render_style == "flat":
-                # Flat keeps its wholesale refresh: no row splice, no cost-gate bypass.
-                self._cancel_warms()
-                if self._cache is not None:
-                    with perf_trace.phase("unit_sources"):
-                        self._cache.invalidate_units()
-                self._apply_dirty(dirty)
-                self._after_unit_mutation(sources_refreshed=True)
-            elif tile_record is not None:
-                # Sources before the tile patch, which then reads units_by_tile that agrees with the
-                # units (_flush_pending), so any gen bump lands before its one level build, not after.
-                self._cancel_warms()
-                if self._cache is not None:
-                    with perf_trace.phase("elev_predict"):
-                        bumps = self._elevation_bumps_anyway(self._elevation_changed_tiles(tile_record))
-                    with perf_trace.phase("unit_sources"):
-                        self._cache.invalidate_units(
-                            unit_splices + self._flag_flip_splices(unit_splices), splice_levels=not bumps
-                        )
-                self._apply_dirty(dirty)
-                self._after_unit_mutation(sources_refreshed=True)
-            else:
-                # Units only: Draw release's shape. The index is rebuilt, or the pasted units can't be picked.
-                # Reshaped walls carry no splice and can flip the radian verdict: wholesale (TASK-585).
-                self._after_unit_mutation(
-                    None if rewrites else self._if_spliceable(unit_splices),
-                    batch=True,
-                    rebuild_index=self.mode == "units",
-                )
+        if not children:
+            # Nothing changed: the deferred undo's own refresh is the whole catch-up.
+            self._flush_pending_refresh(pending)
+        elif pending is None or not self._refresh_merged(
+            pending, pushed, self._paste_merge_splices(unit_splices, tile_record)
+        ):
+            self._flush_pending_refresh(pending)
+            self._paste_refresh(dirty, unit_splices, tile_record)
         self._update_edit_actions()
         self._update_title()
         return _PasteOutcome(pushed, parts, units_skipped, added_units, len(rewrites))
+
+    def _paste_merge_splices(self, unit_splices, tile_record) -> list | None:
+        """The splices _paste_refresh() would hand invalidate_units() for this
+        paste, for _refresh_merged(): None where it goes wholesale, [] when it
+        added no units."""
+        if not unit_splices:
+            return []
+        if self._render_style == "flat":
+            return None
+        if tile_record is not None:
+            return unit_splices
+        return self._if_spliceable(unit_splices)
+
+    def _paste_refresh(self, dirty: list[int], unit_splices, tile_record) -> None:
+        """A paste's own window refresh, once its record is pushed."""
+        if unit_splices is None:
+            self._apply_dirty(dirty)
+        elif self._render_style == "flat":
+            # Flat keeps its wholesale refresh: no row splice, no cost-gate bypass.
+            self._cancel_warms()
+            if self._cache is not None:
+                with perf_trace.phase("unit_sources"):
+                    self._cache.invalidate_units()
+            self._apply_dirty(dirty)
+            self._after_unit_mutation(sources_refreshed=True)
+        elif tile_record is not None:
+            # Sources before the tile patch, which then reads units_by_tile that agrees with the
+            # units (_flush_pending), so any gen bump lands before its one level build, not after.
+            self._cancel_warms()
+            bumps = False
+            if self._cache is not None:
+                with perf_trace.phase("elev_predict"):
+                    bumps = self._elevation_bumps_anyway(self._elevation_changed_tiles(tile_record))
+            self._sources_first_refresh(unit_splices, dirty, bumps)
+        else:
+            # Units only: Draw release's shape. The index is rebuilt, or the pasted units can't be picked.
+            # Reshaped walls ride as splices; a radian verdict flip is the cache's to catch (TASK-583).
+            self._after_unit_mutation(
+                self._if_spliceable(unit_splices),
+                batch=True,
+                rebuild_index=self.mode == "units",
+            )
 
     def _write_block_tiles(
         self, block, tx0: int, ty0: int, do_terrain: bool, do_elevation: bool, label: str = "Paste Region"
@@ -1313,7 +1367,8 @@ class _ViewerRegionMixin:
         same_base = clicked.terrain_id == terrain_id
         # Exactly the tiles this click changes. Empty is a no-op, logged (a
         # silent one reads as a broken keybind) before any snapshot or dialog.
-        region = fill_indices(mm, x, y, target, terrain_id)
+        with gc_hold.editing():
+            region = fill_indices(mm, x, y, target, terrain_id)
         if not region:
             if on_base:
                 reason = f"already {name}"
@@ -1358,39 +1413,40 @@ class _ViewerRegionMixin:
                 return
 
         # A Layer fill of the region's own base only clears, so History says so.
-        label_target = terrain_target.CLEAR if clears_layers and not on_base else target
-        label = terrain_target.stroke_label("fill", label_target, _STROKE_LABELS["fill"])
-        self._busy = True
-        self.setEnabled(False)
-        QApplication.setOverrideCursor(Qt.WaitCursor)
-        QApplication.processEvents()
-        try:
-            t0 = time.perf_counter()
-            self.edit_history.begin_stroke(mm.terrain)
-            terrain = mm.terrain
-            with self._close_stroke_on_error(label):
-                for i in region:
-                    terrain_target.write_tile(terrain[i], target, terrain_id)
-            tile_record = self.edit_history.build_stroke_record(label, mm.terrain)
-            if paints_units:
-                record, _splices = self._apply_terrain_unit_plan(tile_record, mm)
-            else:
-                record = tile_record
-            self._push_terrain_unit_record(record)
-            dirty = record.touched_indices() if record is not None else []
-            if isinstance(record, TileDiffRecord):
-                # No CompositeDiffRecord (no tree/doodad change) -- the
-                # terrain repaint _push_terrain_unit_record() skips still
-                # has to happen once, here, since Paint Can (unlike Draw)
-                # never repaints incrementally during the fill itself.
-                self._apply_dirty(dirty)
-            elapsed = time.perf_counter() - t0
-        finally:
-            QApplication.restoreOverrideCursor()
-            self.setEnabled(True)
-            self._busy = False
-        self._update_edit_actions()
-        self._update_title()
+        with gc_hold.editing():
+            label_target = terrain_target.CLEAR if clears_layers and not on_base else target
+            label = terrain_target.stroke_label("fill", label_target, _STROKE_LABELS["fill"])
+            self._busy = True
+            self.setEnabled(False)
+            QApplication.setOverrideCursor(Qt.WaitCursor)
+            QApplication.processEvents()
+            try:
+                t0 = time.perf_counter()
+                self.edit_history.begin_stroke(mm.terrain)
+                terrain = mm.terrain
+                with self._close_stroke_on_error(label):
+                    for i in region:
+                        terrain_target.write_tile(terrain[i], target, terrain_id)
+                tile_record = self.edit_history.build_stroke_record(label, mm.terrain)
+                if paints_units:
+                    record, _splices = self._apply_terrain_unit_plan(tile_record, mm)
+                else:
+                    record = tile_record
+                self._push_terrain_unit_record(record)
+                dirty = record.touched_indices() if record is not None else []
+                if isinstance(record, TileDiffRecord):
+                    # No CompositeDiffRecord (no tree/doodad change) -- the
+                    # terrain repaint _push_terrain_unit_record() skips still
+                    # has to happen once, here, since Paint Can (unlike Draw)
+                    # never repaints incrementally during the fill itself.
+                    self._apply_dirty(dirty)
+                elapsed = time.perf_counter() - t0
+            finally:
+                QApplication.restoreOverrideCursor()
+                self.setEnabled(True)
+                self._busy = False
+            self._update_edit_actions()
+            self._update_title()
         if clears_layers:
             line = f"Cleared layered terrain on {len(dirty)} tiles from ({x}, {y})"
         elif on_base:
@@ -1434,7 +1490,9 @@ class _ViewerRegionMixin:
         tile = mm.terrain[y * mm.map_width + x]
         # On the Layer target a layered tile gives its layered terrain, the one a Layer stroke writes.
         picks_layer = self._terrain_target() == terrain_target.LAYER and tile.layer != -1
-        terrain_id = tile.layer if picks_layer else tile.terrain_id
+        # An id-mapped file's pick takes the terrain it draws (TASK-769).
+        drawn = id_map.drawn_terrain_ids(self.scenario)
+        terrain_id = id_map.drawn_terrain_id(drawn, tile.layer if picks_layer else tile.terrain_id)
         elevation = tile.elevation
 
         terrain_took = self.terrain_panel.set_terrain(terrain_id)
@@ -1443,7 +1501,7 @@ class _ViewerRegionMixin:
         else:
             terrain_part = f"{name_for_terrain_id(terrain_id)} (not in the terrain picker, unchanged)"
         if picks_layer:
-            terrain_part = f"layer {terrain_part} (over {name_for_terrain_id(tile.terrain_id)})"
+            terrain_part = f"layer {terrain_part} (over {name_for_terrain_id(id_map.drawn_terrain_id(drawn, tile.terrain_id))})"
 
         elevation_took = 0 <= elevation <= ELEVATION_LEVEL_MAX
         if elevation_took:

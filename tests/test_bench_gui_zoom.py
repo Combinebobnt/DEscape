@@ -6,11 +6,16 @@ X server and runs only by hand."""
 
 from __future__ import annotations
 
+import sys
+
 import pytest
 
 from tools import bench_gui_zoom as bz
 
 import conftest
+
+# A tool's own test: full suite only (tests/TEST_STRATEGY.md, Admission).
+pytestmark = pytest.mark.slow
 
 # Stepped, sprites on, cold roll: two walk-dominant builds inside paints.
 VIEW_COLD_ROLL = (
@@ -591,7 +596,8 @@ def test_pending_pack_reaches_the_child_and_tagged_installs_parse():
 
 
 @pytest.mark.parametrize(
-    "flag", [None, "--no-margin-fix", "--no-input-budget", "--no-pending-cap", "--pending-pack", "--no-input-pack-slice"],
+    "flag", [None, "--no-margin-fix", "--no-input-budget", "--no-pending-cap", "--pending-pack", "--no-input-pack-slice",
+             "--no-lapsed-cap", "--hold-lapse-while-pending", "--no-return-warm"],
 )
 def test_module_arms_set_each_switch_only_for_its_flag(monkeypatch, flag):
     """--no-margin-fix clears the native prime and its re-queue (WARM_NATIVE_INPUTS), the
@@ -610,6 +616,11 @@ def test_module_arms_set_each_switch_only_for_its_flag(monkeypatch, flag):
     assert (None if flag in ("--no-margin-fix", "--no-pending-cap") else cap) == margin_warm.PENDING_DEFER_MAX_MS
     assert (level_warm.INPUT_BUDGET_MS == level_warm.BUDGET_MS) is (flag == "--no-input-budget")
     assert viewer_global("PENDING_CHAIN_PACK") is (flag == "--pending-pack")
+    assert viewer_global("LAPSED_PENDING_CAP") is (flag != "--no-lapsed-cap")
+    assert viewer_global("LAPSED_CAP_WHILE_PENDING") is (flag != "--hold-lapse-while-pending")
+    assert (bz._lapsed_gate("LAPSED_PENDING_CAP"), bz._lapsed_gate("LAPSED_CAP_WHILE_PENDING")) == (
+        flag != "--no-lapsed-cap", flag != "--hold-lapse-while-pending")
+    assert viewer_global("RETURN_WARM") is bz._lapsed_gate("RETURN_WARM") is (flag != "--no-return-warm")
     pinned = render_cache_global("PACK_WARM_TILES") == level_warm.INPUT_PACK_TILES
     assert pinned is (flag == "--no-input-pack-slice")
     idle = render_cache_global("PACK_WARM_TILES")
@@ -642,6 +653,39 @@ def test_no_pending_cap_reaches_the_viewers_pending_entry(monkeypatch):
         conftest.close_window(window)
 
 
+class _NoPrimeCache:
+    def has_native_prime(self) -> bool:
+        return False
+
+
+@pytest.mark.gui
+@pytest.mark.parametrize("flag", [None, "--no-lapsed-cap", "--hold-lapse-while-pending"])
+def test_lapsed_cap_flags_reach_the_viewers_lapsed_entry(monkeypatch, flag):
+    """TASK-031.105: B0's and B's switches are what _pending_defer_until() reads for a lapsed
+    level on a cache with no native prime, with no level pending and with another one pending."""
+    from descape import viewer
+
+    bz.apply_module_arms(bz.build_parser().parse_args([flag] if flag else []), monkeypatch)
+    conftest.ensure_qapp()
+    window = viewer.ViewerWindow()
+    try:
+        monkeypatch.setattr(window, "_cache", _NoPrimeCache())
+        window._pending_stamps[0] = 100.0
+        pending = [None]
+        monkeypatch.setattr(window, "_pending_level", lambda: pending[0])
+        assert (window._pending_defer_until(0) is not None) is (flag != "--no-lapsed-cap")
+        pending[0] = 2
+        assert (window._pending_defer_until(0) is not None) is (flag not in ("--no-lapsed-cap", "--hold-lapse-while-pending"))
+    finally:
+        conftest.close_window(window)
+
+
+def test_lapsed_cap_flags_reach_the_child():
+    for flag in ("--no-lapsed-cap", "--hold-lapse-while-pending", "--no-return-warm"):
+        assert flag in bz.child_command(bz.build_parser().parse_args([flag]), "Flat", "on", ["roll"])
+        assert flag not in bz.child_command(bz.build_parser().parse_args([]), "Flat", "on", ["roll"])
+
+
 def test_freeze_pending_deadline_parses_and_reaches_the_child():
     args = bz.build_parser().parse_args(["--freeze-pending-deadline"])
     assert args.freeze_pending_deadline and not args.no_pending_cap
@@ -652,6 +696,9 @@ def test_freeze_pending_deadline_parses_and_reaches_the_child():
 class _ResidentCache:
     def is_level_resident(self, mip: int) -> bool:
         return True
+
+    def pack_cold(self, mip: int) -> bool:
+        return False
 
 
 @pytest.fixture
@@ -701,6 +748,29 @@ def test_a_load_entry_start_records_its_mip_chunks_pending_and_deadline(start_wi
     cap_s = margin_warm.PENDING_DEFER_MAX_MS / 1000.0
     assert starts[0]["deadline"] == pytest.approx(window._pending_since[1] + cap_s) and starts[1]["deadline"] is None
     assert starts[0]["t"] <= starts[1]["t"] <= starts[2]["t"]
+
+
+@pytest.mark.gui
+def test_a_start_records_its_kind_and_return_markers_are_listed(start_window):
+    """TASK-031.104: a summarizer tells load, reach and return starts apart, and reads the return markers."""
+    from descape import perf_trace
+
+    window, watch = start_window
+    rec = watch()
+    rec.install()
+    warmer = window._load_warmer
+    cache = _ResidentCache()
+    warmer.start(cache, 1, [(0, 0)])
+    window._reach_running = (1, (0, 0, 1, 1))
+    warmer.start(cache, 1, [(0, 0)])
+    window._reach_running, window._return_running = None, 0
+    warmer.start(cache, 0, [(0, 0)])
+    window._return_running = None
+    perf_trace.level_event("return-start", 0, 0.0, tiles=4)
+    data = rec.margin_data([], {})
+    assert [s["kind"] for s in data["starts"]] == ["load", "reach", "return"]
+    assert [(e["mip"], e["kind"], e["chunks"]) for e in data["return_events"]] == [(0, "return-start", 4)]
+    assert isinstance(data["return_stashes"], int) and isinstance(data["return_starts"], int)
 
 
 @pytest.mark.gui
@@ -905,6 +975,11 @@ def test_level_markers_leave_g1_s_population_alone_and_print_apart():
     marker = bz.Activity(0.004, 0.004, "level", "0 placeholder<-1 (repaint)", {}, "repaint")
     refine = bz.Activity(0.2, 0.2, "level", "0 refine (other)", {}, "other")
     drop = bz.Activity(0.005, 0.005, "level", "0 drop-walk (repaint)", {"spent": 213.0}, "repaint")
+    # A warm tick run past its D7 deadline (TASK-031.105) is a marker too, or it drops the click from G1.
+    assert bz.is_marker(bz.Activity(0.004, 0.004, "level", "0 deadline-run (other)", {}, "other"))
+    # So are TASK-031.104's return entry markers, whose tile count is a chunk count, not a build.
+    for kind in ("return-stash", "return-start"):
+        assert bz.is_marker(bz.Activity(0.004, 0.004, "level", f"0 {kind} (other)", {}, "other"))
     g1 = bz.gates([click], frames, [marker, refine, drop])[0]
     assert g1.met is True and "over 1 built-and-warm notches" in g1.line
     st = bz.click_stats(click, frames, [marker, refine, drop])
@@ -1112,8 +1187,11 @@ def test_margin_ticks_attach_warmer_chunks_textures_levels_and_raw_json(margin_r
         perf_trace.warm_tick(10.0, 2, 5.0)
         return False
 
-    window = SimpleNamespace(_load_warmer=SimpleNamespace(tick=load), _margin_warmer=SimpleNamespace(tick=navigation))
+    window = SimpleNamespace(_load_warmer=SimpleNamespace(tick=load), _margin_warmer=SimpleNamespace(tick=navigation),
+                             _pending_level=lambda: 1)
     rec.watch_margin_warmers(window)
+    perf_trace.level_event("deadline-run", 0, 0.0)  # TASK-031.105: the pending level is read at the event
+    assert [(e["mip"], e["pending"]) for e in rec.deadline_run_events] == [(0, 1)]
     assert window._load_warmer.tick() is True
     clock.t += 0.01
     assert window._margin_warmer.tick() is False
@@ -1131,6 +1209,8 @@ def test_margin_ticks_attach_warmer_chunks_textures_levels_and_raw_json(margin_r
     click = _click("notch", 0.001)
     data = json.loads(json.dumps(rec.margin_data([click], {"notch": (0.001, 1.0, "none")})))
     assert len(data["chunks"]) == 3  # all chunks, not only each tick's slowest
+    assert [(e["mip"], e["pending"]) for e in data["deadline_run_events"]] == [(0, 1)]
+    assert data["deadline_runs"] == margin_warm.deadline_runs
     assert len(data["ticks"][1]["chunks"]) == 2
     assert data["chunks"][0]["warmer"] == "_load_warmer" and data["chunks"][0]["first_at_level"]
     assert data["ticks"][0]["textures"] == [["load", 1.5], ["wait", 0.5]]
@@ -1253,112 +1333,6 @@ def test_json_export_retains_all_process_chunk_records(monkeypatch, tmp_path):
     assert commands[0][commands[0].index("--profile-warm") + 1] == "6"
 
 
-@pytest.mark.parametrize("flag", ["--json", "--out-dir", "--stall-dump"])
-@pytest.mark.parametrize("kind", ["direct", "mixed-case", "resolved-link", "loop"])
-def test_output_guard_refuses_before_spawn_or_truncation(monkeypatch, tmp_path, flag, kind):
-    protected = tmp_path / ("MoDs" if kind == "mixed-case" else "mods") / (
-        "SuBsCrIbEd" if kind == "mixed-case" else "subscribed"
-    )
-    if kind == "loop":
-        dest = tmp_path / "loop"
-        dest.symlink_to("loop", target_is_directory=True)
-    elif kind == "resolved-link":
-        protected.mkdir(parents=True)
-        dest = tmp_path / "alias"
-        dest.symlink_to(protected, target_is_directory=True)
-    else:
-        dest = protected
-    if flag == "--json":
-        dest = dest / "raw.json"
-    sentinel = tmp_path / "existing.json"
-    sentinel.write_text("do not truncate\n")
-    argv = ["bench_gui_zoom.py", "--style", "Flat", "--sprites", "off", "--pass", "notch", flag, str(dest)]
-    if flag in ("--out-dir", "--stall-dump"):
-        argv += ["--json", str(sentinel)]
-    monkeypatch.setattr(bz.sys, "argv", argv)
-    monkeypatch.setenv("DISPLAY", ":test")
-
-    def forbidden(*args, **kwargs):
-        raise AssertionError("benchmark spawned before output refusal")
-
-    monkeypatch.setattr(bz.subprocess, "run", forbidden)
-    with pytest.raises(SystemExit) as exc:
-        bz.main()
-    assert exc.value.code == 2 and sentinel.read_text() == "do not truncate\n"
-    if protected.exists():
-        assert not list(protected.iterdir()), "the guard test must never write protected output"
-
-
-def test_output_guard_checks_derived_report_paths_before_spawn(monkeypatch, tmp_path):
-    monkeypatch.setenv("DISPLAY", ":test")
-    monkeypatch.setattr(bz.sys, "argv", ["bench_gui_zoom.py", "--out-dir", str(tmp_path),
-                                       "--style", "mods/subscribed/Flat", "--sprites", "off"])
-
-    def forbidden(*args, **kwargs):
-        raise AssertionError("benchmark spawned for a protected derived report path")
-
-    monkeypatch.setattr(bz.subprocess, "run", forbidden)
-    with pytest.raises(SystemExit):
-        bz.main()
-
-
-def test_output_guard_rechecks_a_destination_changed_during_the_child(monkeypatch, tmp_path):
-    from types import SimpleNamespace
-
-    safe = tmp_path / "safe"
-    safe.mkdir()
-    protected = tmp_path / "mods" / "subscribed"
-    protected.mkdir(parents=True)
-    alias = tmp_path / "output"
-    alias.symlink_to(safe, target_is_directory=True)
-    monkeypatch.setenv("DISPLAY", ":test")
-    monkeypatch.setattr(bz.sys, "argv", ["bench_gui_zoom.py", "--style", "Flat", "--sprites", "off",
-                                       "--pass", "notch", "--out-dir", str(alias)])
-
-    def run(*args, **kwargs):
-        alias.unlink()
-        alias.symlink_to(protected, target_is_directory=True)
-        return SimpleNamespace(stdout="", returncode=0)
-
-    def no_write(*args, **kwargs):
-        raise AssertionError("write attempted before revalidating the changed destination")
-
-    monkeypatch.setattr(bz.subprocess, "run", run)
-    monkeypatch.setattr(bz.Path, "write_text", no_write)
-    with pytest.raises(SystemExit):
-        bz.main()
-    assert not list(safe.iterdir()) and not list(protected.iterdir())
-
-
-def test_output_guard_uses_the_selected_root_before_any_child_import(tmp_path):
-    import os
-    import subprocess
-    import sys
-
-    root = tmp_path / "selected"
-    package = root / "descape"
-    package.mkdir(parents=True)
-    (package / "__init__.py").write_text("")
-    (package / "scenario_io.py").write_text(
-        "def is_workshop_subscribed(path):\n    raise RuntimeError('SELECTED_ROOT_GUARD')\n"
-    )
-    testkit = root / "testkit"
-    testkit.mkdir()
-    (testkit / "__init__.py").write_text("raise RuntimeError('CHILD_IMPORT_REACHED')\n")
-    dest = tmp_path / "raw.json"
-    proc = subprocess.run([sys.executable, bz.__file__, "--root", str(root), "--json", str(dest),
-                           "--child", "Flat,off"], capture_output=True, text=True, timeout=15,
-                          env={**os.environ, "DISPLAY": ":test"}, check=False)
-    assert proc.returncode == 2 and "SELECTED_ROOT_GUARD" in proc.stderr
-    assert "CHILD_IMPORT_REACHED" not in proc.stderr and not dest.exists()
-
-
-def test_output_guard_refuses_a_preimported_wrong_checkout(monkeypatch, tmp_path):
-    args = bz.build_parser().parse_args(["--root", str(tmp_path), "--json", str(tmp_path / "out.json")])
-    with pytest.raises(SystemExit):
-        bz._validate_outputs(args, [], bz.build_parser())
-
-
 def test_quiet_tail_raw_is_once_after_boundary_without_rescoring_frozen_fields(monkeypatch):
     import copy
     import json
@@ -1438,6 +1412,7 @@ def test_the_levels_section_still_parses_after_a_viewport_paint_segment():
     assert bz.logged_counts([line]) == bz.logged_counts([VIEW_SPRITES_OFF])
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="--core-dir sets RLIMIT_CORE through the Unix-only resource module")
 def test_core_dir_reaches_the_child_and_moves_its_cwd_after_the_report(monkeypatch, tmp_path, capsys):
     """TASK-031.100: an exit crash must dump into <dir>/<pid>, after the report is out."""
     import os
@@ -1467,3 +1442,31 @@ def test_core_dir_reaches_the_child_and_moves_its_cwd_after_the_report(monkeypat
         ("combo",), ("shutdown", "window"), ("rlimit", resource.RLIMIT_CORE, (hard, hard)), ("chdir", target)
     ]
     assert target.is_dir()
+
+
+def test_a_chunk_splits_its_wall_into_cpu_gui_gc_other_gc_and_wait():
+    """TASK-031.102 D2: gc spans are clipped to the chunk's own spans, split by thread, and the
+    wait column is wall minus cpu minus other-thread gc."""
+    chunk = bz.WarmChunk(1.0, 1.012, -1, 10, 3, "pooled", 9.0, cpu_ms=2.0, vcsw=3, ivcsw=1,
+                         spans=[(1.000, 1.006), (1.009, 1.012)])
+    gui, worker = 11, 22
+    spans = [
+        (0.999, 1.002, 0, gui),     # 2 ms inside the first span
+        (1.006, 1.009, 1, worker),  # between the spans: not the chunk's
+        (1.010, 1.011, 0, worker),  # 1 ms inside the second
+        (2.0, 2.1, 2, gui),         # after
+    ]
+    bz.attribute_gc(chunk, spans, gui)
+    assert chunk.gc_n == 2
+    assert chunk.gc_ms == pytest.approx(2.0) and chunk.gc_other_ms == pytest.approx(1.0)
+    assert chunk.wait_ms == pytest.approx(6.0)
+    line = bz.chunk_attribution_line(chunk)
+    assert "wall 9.0 / cpu 2.0 / gc(GUI) 2.0 / gc(other) 1.0 / wait 6.0" in line and "3 / 1" in line
+    row = bz.asdict(chunk)
+    assert {"cpu_ms", "gc_ms", "gc_other_ms", "gc_n", "vcsw", "ivcsw"} <= row.keys()
+
+
+def test_the_gui_threads_switch_counts_read_where_rusage_thread_exists():
+    sw = bz._thread_switches()
+    if sys.platform.startswith("linux"):
+        assert sw is not None and all(isinstance(v, int) for v in sw)

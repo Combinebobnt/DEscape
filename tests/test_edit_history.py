@@ -30,6 +30,7 @@ from descape.edit_history import (
     TileDiffRecord,
     TriggerDiffRecord,
     UnitDiffRecord,
+    elevation_only_indices,
 )
 
 
@@ -1271,3 +1272,28 @@ def test_position_of_names_applied_undone_and_gone_states() -> None:
     assert hist.position_of(second) is None  # truncated
     _paint_n(hist, tiles, 1, start=8)
     assert hist.position_of(first) is None  # evicted by the cap
+
+
+def test_elevation_only_indices_keeps_tiles_whose_terrain_and_layer_stand() -> None:
+    """(terrain_id, elevation, layer): only an elevation change is elevation-only."""
+    record = TileDiffRecord("mixed", [
+        (1, (0, 0, -1), (0, 2, -1)),  # elevation only
+        (2, (0, 0, -1), (5, 0, -1)),  # terrain only
+        (3, (0, 0, -1), (0, 0, 4)),  # layer only
+        (4, (0, 0, -1), (5, 1, -1)),  # terrain and elevation
+    ])
+    assert elevation_only_indices([record]) == {1}
+
+
+def test_elevation_only_indices_reads_a_composites_tile_leaves_only() -> None:
+    tile = TileDiffRecord("t", [(7, (0, 0, -1), (0, 1, -1))])
+    unit = UnitDiffRecord("u", before="u:before", after="u:after")
+    assert elevation_only_indices([CompositeDiffRecord("paste", [unit, tile])]) == {7}
+    assert elevation_only_indices([unit]) == set()
+
+
+def test_elevation_only_indices_drops_a_tile_any_record_of_a_span_paints() -> None:
+    paint = TileDiffRecord("paint", [(3, (0, 0, -1), (5, 0, -1))])
+    raise_ = TileDiffRecord("raise", [(3, (5, 0, -1), (5, 1, -1)), (9, (0, 0, -1), (0, 1, -1))])
+    assert elevation_only_indices([paint, raise_]) == {9}
+    assert elevation_only_indices([raise_, paint]) == {9}

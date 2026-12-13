@@ -77,6 +77,11 @@ every later row starts from the same document. Every row is preceded by a
 `resident` line, taken once the warms are idle: the levels holding an icon
 layer (top-down Flat) and each level's chunk count.
 
+--tool set_level runs the Draw strokes' cases (A, B, then both undone) with
+the Set Elevation tool instead, A setting the first of --levels (default
+2,4) and B the second; Trees/Eye candy play no part. Every undo row, of
+any tool's strokes, ends with record_tiles: the undone record's tile count.
+
 --blend on|off sets View > Layers > Terrain Blending (on needs the game
 install's blendomatic and fails without it).
 
@@ -116,8 +121,11 @@ Columns:
              (invalidate_units() spliced, or rebuilt its sources: a
              _refresh_source_caches() call from inside it) with the bbox
              patched eagerly. An evict or rects row's invalidate_units() may have
-             spliced or rebuilt. Suffix for a unit edit: :T the tight split
-             ran; :R-<why> the reach bbox did (wall, visible: no resident
+             spliced or rebuilt; none: nothing was repainted or evicted
+             (no patch, rects, evict, lazy, wholesale refresh or re-render).
+             Suffix for a unit edit: :T the tight split
+             ran; :R-<why> the reach bbox did (wall: an added or removed
+             connector with a cold own-tile index, visible: no resident
              chunks at the visible mip, unbuilt, off: sprites off, flat:
              Flat 2D, forced: --bbox reach, base: a build without the split)
   units      unit count before -> after
@@ -197,6 +205,10 @@ _WINDOW_TIMERS = (
     ("rect_bbox", "_unit_edit_chunk_rects"),
     # The membership undo/redo diff walk (TASK-739).
     ("diff", "_membership_diff"),
+    # The whole-canvas terrain refresh past STEPPED_FULL_RERENDER_THRESHOLD dirty tiles.
+    ("refresh_wholesale", "_refresh_wholesale"),
+    # Stepped/Sloped's whole re-render when an edit leaves the cached elevation range.
+    ("render_current", "_render_current"),
 )
 _CACHE_TIMERS = (
     ("invalidate_units", "invalidate_units"), ("patch", "patch"), ("patch_rects", "patch_rects"),
@@ -240,11 +252,18 @@ _IN_PAINT = [False]
 
 def _fallback_kind(cache, changed, mip) -> str:
     """Why sprite_extent_before()/after() answered REACH_FALLBACK, mirroring
-    _ChunkCacheBase._extent_fallback()'s checks in order."""
-    from descape.render_cache_splice import _const_splice_eligible
+    _ChunkCacheBase._extent_fallback()'s checks in order. `wall`: an added or
+    removed connector with no live own-tile index (TASK-031.43 to TASK-031.109),
+    or on a build before TASK-031.43, any wall or connector const."""
+    cold = getattr(cache, "_index_cold_for_widening", None)
+    if cold is not None:
+        if cold(changed):
+            return "wall"
+    elif not hasattr(cache, "_with_reshaped_neighbours"):
+        from descape.render_cache_splice import _const_splice_eligible
 
-    if any(not _const_splice_eligible(s.unit) for s in changed):
-        return "wall"
+        if any(not _const_splice_eligible(s.unit) for s in changed):
+            return "wall"
     if mip is None or mip not in cache.resident_levels():
         return "visible"
     return "unbuilt"
@@ -678,9 +697,10 @@ def _timed(window, timers: _Timers, paints: list, action) -> tuple[float, float,
     handler_ms = (time.perf_counter() - t0) * 1000 - timers.probe_ms
     timers.armed = False
     _pump_until_quiet(paints)
+    repainted = any(k in timers.ms for k in ("patch", "patch_rects", "rect_patch", "refresh_wholesale", "render_current"))
     path = (
         "lazy" if timers.lazy else "evict" if timers.evict else "rects" if timers.rects
-        else "scoped" if timers.wholesale else "splice" if timers.unit_edits else "patch"
+        else "scoped" if timers.wholesale else "splice" if timers.unit_edits else "patch" if repainted else "none"
     )
     path += timers.bbox_kind(window._cache)
     ms = dict(timers.ms)
@@ -701,7 +721,7 @@ def _timed(window, timers: _Timers, paints: list, action) -> tuple[float, float,
     return handler_ms, sum(paints), len(paints), ms, path, list(timers.bbox_lines)
 
 
-def _row(label: str, result, before: int, after: int) -> str:
+def _row(label: str, result, before: int, after: int, extra: str = "") -> str:
     handler_ms, paint_ms, n_paints, ms, path, bbox_lines = result
     subs = " ".join(
         f"{k} {v:.2f}" if k in ("area", "rect_area") else f"{k} {v}" if k in ("evict_others", "rects", "splice_visible", "own_tile_live")
@@ -711,15 +731,17 @@ def _row(label: str, result, before: int, after: int) -> str:
     line = (
         f"      {label:8s} {path:14s} units {before}->{after} "
         f"handler {handler_ms:7.1f}ms  paint {paint_ms:7.1f}ms ({n_paints})  "
-        f"total {handler_ms + paint_ms:7.1f}ms | {subs}"
+        f"total {handler_ms + paint_ms:7.1f}ms | {subs}{extra}"
     )
     return "\n".join([line, *(f"        bbox {b}" for b in bbox_lines)])
 
 
 def _run_case(
     window, timers: _Timers, paints: list, kind: str, brush: int, seed: int, rows: int = 4,
-    terrains: tuple[int, int] = (FOREST_A, FOREST_B), step_idle_ms: float = 0.0,
+    terrains: tuple[int, int] = (FOREST_A, FOREST_B), step_idle_ms: float = 0.0, levels: tuple[int, int] | None = None,
 ) -> list[str]:
+    """Strokes A and B, then their undos. With `levels` the strokes are Set
+    Elevation at those levels instead of terrain paints."""
     from PyQt5.QtCore import Qt
 
     from descape import perf_trace, terrain_units
@@ -731,8 +753,12 @@ def _run_case(
     real_plan = terrain_units.plan_terrain_units
     # Strokes that pushed a record, newest last: a stroke that changed nothing has no undo.
     pushed = []
-    for stroke_label, terrain_id, stroke_seed in (("A", terrains[0], seed), ("B", terrains[1], seed + 1)):
-        window.terrain_panel.set_terrain(terrain_id)
+    values = levels or terrains
+    for stroke_label, value, stroke_seed in (("A", values[0], seed), ("B", values[1], seed + 1)):
+        if levels:
+            window.elevation_level_spin.setValue(value)
+        else:
+            window.terrain_panel.set_terrain(value)
         cursor = window.edit_history.cursor
         del paints[:]
         probe = _StepProbe(window._cache)
@@ -762,9 +788,12 @@ def _run_case(
         if window.edit_history.cursor != cursor:
             pushed.append(stroke_label)
     for stroke_label in reversed(pushed):
+        history = window.edit_history
+        record = history.records[history.cursor - 1]
+        n_tiles = len(record.touched_indices())
         before = _unit_count(window)
         result = _timed(window, timers, paints, window.undo)
-        lines.append(_row(f"undo {stroke_label}", result, before, _unit_count(window)))
+        lines.append(_row(f"undo {stroke_label}", result, before, _unit_count(window), f" record_tiles {n_tiles}"))
     return lines
 
 
@@ -961,6 +990,7 @@ def _run_units_case(window, timers: _Timers, paints: list) -> list[str]:
         player, unit = run
         lines.append(f"      wall-run P{player} const {unit.unit_const} at {unit.x:.1f},{unit.y:.1f}")
         edit_and_undo("wr-delete", player, unit, lambda: window.on_unit_delete(Qt.NoModifier))
+    _wall_add_rows(window, units, centre, free, place_spot, edit_and_undo, lines)
     # TASK-739: a player's unit, whose undo and redo take the ordered membership diff. Run even when
     # `plain` is already a player's: a duplicate row is harmless.
     owned = [us if 1 <= p <= 8 else [] for p, us in enumerate(units)]
@@ -972,6 +1002,64 @@ def _run_units_case(window, timers: _Timers, paints: list) -> list[str]:
     lines.append(f"      player unit P{player} const {unit.unit_const} at {unit.x:.1f},{unit.y:.1f}")
     place_and_delete("p-", player, unit, nudge=False)
     return lines
+
+
+def _wall_add_rows(window, units, centre, free, place_spot, edit_and_undo, lines: list[str]) -> None:
+    """TASK-031.44's wall and connector adds: `g-place` a gate on free ground,
+    `w-place` one wall beside the nearest wall (the UI's single click, a
+    one-tile run), `w-run` six in a line away from it, `w-outline` a 60-wall
+    16x16 square outline on free ground (Free placement, so no terrain gap)."""
+    from descape import gate_orientation, unit_sprites
+
+    walls = unit_sprites.wall_connector_consts()
+    free_set = set(free)
+    gate = next((c for c in sorted(walls) if gate_orientation.is_gate(c)), None)
+    found = _nearest(units, centre, lambda u: u.unit_const in walls and not gate_orientation.is_gate(u.unit_const))
+    if found is None:
+        lines.append("      no wall: wall add rows skipped")
+        return
+    player, wall = found
+    if gate is not None and (spot := place_spot(player, type("U", (), {"unit_const": gate})())) is not None:
+        lines.append(f"      gate P{player} const {gate}")
+        edit_and_undo("g-place", player, None, lambda: window.on_unit_place(spot, 0))
+    else:
+        lines.append("      no gate const or free gate spot: g-place skipped")
+    const = wall.unit_const
+    candidates = sorted(
+        (u for u in units[player] if u.unit_const == const),
+        key=lambda u: (u.x - centre[0]) ** 2 + (u.y - centre[1]) ** 2,
+    )
+    line = None
+    for u in candidates[:200]:
+        wx, wy = int(u.x), int(u.y)
+        for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+            tiles = [(wx + dx * k, wy + dy * k) for k in range(1, 7)]
+            if all(t in free_set for t in tiles):
+                line = tiles
+                break
+        if line:
+            break
+    if line is None:
+        lines.append("      no wall with six free tiles beside it: w-place, w-run skipped")
+    else:
+        lines.append(f"      wall-add P{player} const {const} from {line[0]}")
+        edit_and_undo("w-place", player, None, lambda: window._commit_wall_run(line[:1], const, owner=player))
+        edit_and_undo("w-run", player, None, lambda: window._commit_wall_run(line, const, owner=player))
+    side = 16
+    outline = None
+    for x0, y0 in free:
+        ring = (
+            [(x0 + i, y0) for i in range(side)] + [(x0 + side - 1, y0 + i) for i in range(1, side)]
+            + [(x0 + side - 1 - i, y0 + side - 1) for i in range(1, side)] + [(x0, y0 + side - 1 - i) for i in range(1, side - 1)]
+        )
+        if all(t in free_set for t in ring):
+            outline = ring
+            break
+    if outline is None:
+        lines.append("      no free 16x16 outline: w-outline skipped")
+    else:
+        lines.append(f"      outline {len(outline)} walls from {outline[0]}")
+        edit_and_undo("w-outline", player, None, lambda: window._commit_wall_run(outline, const, owner=player, rules=False))
 
 
 def _lone_reshaping_delete(window, units_by_player, unit) -> bool:
@@ -1014,7 +1102,7 @@ def _bench_file(
     path: Path, styles, brushes, kinds, sprite_modes, resident: str, force_wholesale: bool, tool: str = "draw",
     force_reach: bool = False, zoom_cycle: bool = False, fit: bool = False, rows: int = 4,
     terrains: tuple[int, int] = (FOREST_A, FOREST_B), fill_sides: list[int] | None = None, units: bool = True,
-    step_idle_ms: float = 0.0,
+    step_idle_ms: float = 0.0, levels: tuple[int, int] | None = None,
 ) -> list[str]:
     from PyQt5.QtCore import Qt
     from PyQt5.QtGui import QTransform
@@ -1046,7 +1134,7 @@ def _bench_file(
     window = qt_window.stepped_window(path, show=False)
     try:
         window.mode_combo.setCurrentText("Terrain")
-        window._on_tool_selected("draw")
+        window._on_tool_selected("set_level" if tool == "set_level" else "draw")
         window.paint_trees_check.setChecked(units)
         window.paint_eye_candy_check.setChecked(units)
         if force_wholesale:
@@ -1115,12 +1203,13 @@ def _bench_file(
                         emit("     units")
                         for line in _run_units_case(window, timers, paints):
                             emit(line)
-                    for kind in kinds if tool == "draw" else ():
+                    for kind in kinds if tool in ("draw", "set_level") else ():
                         for brush in brushes:
                             emit(f"     {kind} brush={brush}" + (f" rows={rows}" if kind == "rows" else ""))
                             for line in _run_case(
                                 window, timers, paints, kind, brush, seed=1000 * brush + len(kind), rows=rows,
                                 terrains=terrains, step_idle_ms=step_idle_ms,
+                                levels=levels if tool == "set_level" else None,
                             ):
                                 emit(line)
                 finally:
@@ -1146,7 +1235,11 @@ def main() -> None:
     )
     parser.add_argument("--sprites", default="on,off", help="Comma-separated: on,off")
     parser.add_argument("--resident", choices=("viewport", "canvas"), default="viewport")
-    parser.add_argument("--tool", choices=("draw", "fill", "units"), default="draw")
+    parser.add_argument(
+        "--tool", choices=("draw", "fill", "units", "set_level"), default="draw",
+        help="set_level: the Draw strokes as Set Elevation strokes at --levels",
+    )
+    parser.add_argument("--levels", default="2,4", help="--tool set_level: the levels strokes A and B set")
     parser.add_argument("--force-wholesale", action="store_true")
     parser.add_argument("--cap", type=int, help="Override render_cache_splice.UNIT_SPLICE_MAX_UNITS")
     parser.add_argument(
@@ -1244,7 +1337,7 @@ def main() -> None:
                 path, styles, brushes, kinds, sprite_modes, args.resident, args.force_wholesale, args.tool,
                 force_reach=args.bbox == "reach", zoom_cycle=args.zoom_cycle, fit=args.fit, rows=args.rows,
                 terrains=(terrain_a, terrain_b), fill_sides=fill_sides, units=args.trees == "on",
-                step_idle_ms=args.step_idle_ms,
+                step_idle_ms=args.step_idle_ms, levels=tuple(int(v) for v in args.levels.split(",")),
             )
 
 

@@ -24,6 +24,9 @@ from descape.scenario_io import BLANK_TEMPLATE_PATH, load_map_and_units
 
 import conftest
 
+# A tool's own test: full suite only (tests/TEST_STRATEGY.md, Admission).
+pytestmark = pytest.mark.slow
+
 
 @pytest.mark.parametrize("module_name", ["verify_iso_incremental", "verify_iso_chunks"])
 def test_op_raise_changes_a_tile_already_at_the_ceiling(module_name: str) -> None:

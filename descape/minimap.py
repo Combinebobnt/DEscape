@@ -12,7 +12,9 @@ until then, so the viewer rebuilds while textures load and the two converge.
 color_for_terrain_id() would decode on the GUI thread instead.
 
 Units go GAIA first, then P1 to P8, each player's single-tile units before
-its larger footprints, so a building covers what stands on it. A Python loop
+its larger footprints, so a building covers what stands on it. GAIA's
+decoration objects (unit_kind.decoration_consts(): plants, kelp, rocks) get no
+mark, so the terrain under them shows, as in the game's own minimap. A Python loop
 costs about 2.3 us per unit, so single-tile units are written with one
 fancy-indexed assignment per player, and the filter and colour rules run once
 per (player, const) rather than once per unit.
@@ -25,11 +27,11 @@ from operator import attrgetter
 
 import numpy as np
 
-from descape import asset_source, unit_state
+from descape import asset_source, unit_kind, unit_state
 from descape.render_paint import tile_field_mirror
 from descape.render_units import NON_BUILDING_SPAN, kind_mark_color, unit_mark_color, unit_tile_bounds
 from descape.terrain_palette import palette_color_for_terrain_id, tile_span
-from descape.unit_filter import UnitFilter
+from descape.unit_filter import GAIA_PLAYER_ID, UnitFilter
 
 _get_x = attrgetter("x")
 _get_y = attrgetter("y")
@@ -75,6 +77,10 @@ def _paint_player(rgb: np.ndarray, units, player_id: int, player_color, unit_fil
     # Every gate but the garrison and Unit State ones is per (player, const): one verdict per const.
     per_const = replace(unit_filter, show_garrisoned=True, show_inactive=True)
     keep = np.array([per_const.matches(player_id, u) for u in samples], dtype=bool)[inverse]
+    if player_id == GAIA_PLAYER_ID:
+        # GAIA's plants, kelp and rocks leave their terrain showing, as in the game's minimap.
+        decoration = unit_kind.decoration_consts()
+        keep &= ~np.array([c in decoration for c in unique.tolist()], dtype=bool)[inverse]
     colors = np.array([kind_mark_color(c, player_color) for c in unique.tolist()], dtype=np.uint8)[inverse]
     ghosted = np.fromiter(map(unit_state.is_ghosted, units), dtype=bool, count=n)
     for i in np.flatnonzero(ghosted).tolist():

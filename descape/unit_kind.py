@@ -290,7 +290,7 @@ import json
 from pathlib import Path
 
 from descape import game_dataset, games, gate_orientation
-from descape.terrain_palette import BUILDING_TILE_SPANS, TREE_UNIT_IDS
+from descape.terrain_palette import BUILDING_TILE_SPANS, RESOURCE_COLORS, TREE_UNIT_IDS
 
 _CATALOG_PATH = Path(__file__).resolve().parent / "object_catalog.json"
 _GRAPHIC_MAP_PATH = Path(__file__).resolve().parent / "unit_graphic_map.json"
@@ -298,6 +298,7 @@ _GRAPHIC_MAP_PATH = Path(__file__).resolve().parent / "unit_graphic_map.json"
 # object_catalog.json's `objects[<const>]["class"]` -- the .dat's unit.class_.
 _WALL_CLASS = 27
 _CLIFF_CLASS = 34
+_DECORATION_CLASS = 14
 # Gate class; after wall_consts() only 1192 GTAC2 is left in it (building_consts()).
 _GATE_CLASS = 39
 # Packed/unpacked mobile siege (trebuchets, packed TC): .dat buildings that stay units here.
@@ -441,6 +442,18 @@ def eye_candy_consts() -> frozenset[int]:
         and entry.get("class") not in _RESOURCE_CLASSES
         and entry.get("class") != _CLIFF_CLASS
         and const not in invisible
+    )
+
+
+@game_dataset.cache(maxsize=1)
+def decoration_consts() -> frozenset[int]:
+    """The .dat's class-14 flora and doodads (plants, kelp, rocks, ruins,
+    mountains) the minimap leaves off GAIA's marks (TASK-771), minus the trees
+    and the resources that keep their own colours."""
+    return frozenset(
+        const
+        for const, entry in _objects().items()
+        if entry.get("class") == _DECORATION_CLASS and const not in TREE_UNIT_IDS and const not in RESOURCE_COLORS
     )
 
 

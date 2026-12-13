@@ -72,6 +72,7 @@ class ResizeDialog(QDialog):
         form = QFormLayout()
         self.size_picker = MapSizePicker(width, current=width if width == height else None, enter_applies=True)
         form.addRow("Size:", self.size_picker)
+        form.addRow(self.size_picker.warning_label)
 
         # A long title clips in Fusion with some fonts, its label area being the ink width + 2 (TASK-661).
         self.anchor_box = anchor_box = QGroupBox("Anchor")
@@ -121,6 +122,7 @@ class ResizeDialog(QDialog):
 
         self.size_picker.changed.connect(lambda _tiles: self._refresh())
         self.size_picker.validity_changed.connect(lambda _ok: self._refresh())
+        self.size_picker.warning_changed.connect(lambda _text: self._grow_to_fit())
         self.anchor_group.buttonToggled.connect(lambda _button, checked: checked and self._refresh())
         self._refresh()
 
@@ -153,7 +155,10 @@ class ResizeDialog(QDialog):
                     self.preview.set_plan(self.plan)
             self.summary_label.setText(self.plan.summary())
             ok_button.setEnabled(self.plan.refusal is None)
-        # A longer summary wraps to more rows: grow to fit it, never shrink under the user.
+        self._grow_to_fit()
+
+    def _grow_to_fit(self) -> None:
+        # A longer summary or a size warning wraps to more rows: grow to fit it, never shrink under the user.
         needed = self.heightForWidth(self.width())
         if self.isVisible() and needed > self.height():
             self.resize(self.width(), needed)

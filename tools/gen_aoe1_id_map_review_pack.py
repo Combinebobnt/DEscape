@@ -30,7 +30,11 @@ campaign), whose ids past AoE1's have rows of their own:
 - copse: an olive cluster (AoE:DE id 426, drawn unmapped as RoR's 426).
 - scrub: dry grass clumps and AoE:DE shrubs (178, 409).
 - open: a unit-free patch of land.
-Its one-id inject leaves only the olive (426) unmapped.
+- ground (TASK-769): dry land over AoE:DE's own terrain ids 23, 24, 25, 30 and
+  31 (grass and dirt), drawn as water, road and farm construction unmapped.
+Its one-id inject leaves only the olive (426) unmapped, and its
+terrain-unmapped inject maps the objects but draws every tile by its stored
+id (id_map.drawn_terrain_ids() off).
 
 Run:
     tools/gen_aoe1_id_map_review_pack.py [--source aoescn] --out-dir <neutral dir>
@@ -86,9 +90,17 @@ _AOESCN = {
         "copse": ((138.5, 16.5), (250, 160)),
         "scrub": ((41.5, 44.5), (320, 200)),
         "open": ((71.5, 141.3), (80, 50)),
+        "ground": ((10.5, 48.5), (320, 200)),
     },
     "ONE_ID": 426,  # AoE:DE's olive, RoR's HHAHA
-    "INJECT_REACH": INJECT_REACH,
+    "INJECTS": (*INJECTS, "terrain-unmapped"),
+    # Measured: the ground frame holds an olive and spread trees, and the other frames' ground is AoE:DE's too.
+    "INJECT_REACH": {
+        "unmapped": {"grove", "copse", "scrub", "ground"},
+        "one-id": {"copse", "ground"},
+        "uniform": {"grove", "copse", "scrub", "ground"},
+        "terrain-unmapped": {"grove", "copse", "ground"},
+    },
 }
 _STATE: dict = {}
 
@@ -138,7 +150,7 @@ def _scenario(inject: str | None):
     from descape.scenario_io import load_map_and_units
 
     loaded = load_map_and_units(str(_STATE["source"]))
-    if inject in (None, "uniform"):
+    if inject in (None, "uniform", "terrain-unmapped"):
         id_map.sync(loaded, games.ROR)
     elif inject == "one-id":
         doctored = copy.copy(id_map.table(games.ROR.id_map(scenario_format.IDS_AOE1)))
@@ -154,13 +166,15 @@ def _frame_images(inject: str | None) -> dict[str, np.ndarray]:
 
     _setup()
     loaded = _scenario(inject)
-    spread = id_map.drawn_variant_overrides
+    spread, terrain = id_map.drawn_variant_overrides, id_map.drawn_terrain_ids
     if inject == "uniform":
         id_map.drawn_variant_overrides = lambda _loaded: {}
+    if inject == "terrain-unmapped":
+        id_map.drawn_terrain_ids = lambda _loaded: None
     try:
         img, proj = art._render(loaded)
     finally:
-        id_map.drawn_variant_overrides = spread
+        id_map.drawn_variant_overrides, id_map.drawn_terrain_ids = spread, terrain
     out = {}
     for fid, (point, (w, h)) in FRAMES.items():
         sx, sy = art._screen(loaded, proj, point)
@@ -222,6 +236,20 @@ def _spec() -> rp.PackSpec:
             answers=("IRREGULAR", "REPEATED", "CANNOT-TELL"),
         ),
     )
+    if "ground" in FRAMES:
+        checks += (
+            rp.Check(
+                id="q5",
+                question=(
+                    "Look only at the ground itself, not at anything standing or lying on it. First describe the "
+                    "ground: its colours, its textures and any patterns, lines or markings on it. Then: OPEN if "
+                    "all of the ground is grass, earth, dirt or sand, in any mix; WORKED if any part of it is "
+                    "water, a road or paved path, a ploughed field, furrows or rows, a building plot, ice or snow."
+                ),
+                frames=("ground",),
+                answers=("OPEN", "WORKED", "CANNOT-TELL"),
+            ),
+        )
     return rp.PackSpec(
         id=PACK_ID,
         title="Map scenery review",
@@ -299,12 +327,14 @@ def check() -> None:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--out-dir", type=Path, default=OUT_DIR)
-    parser.add_argument("--inject", choices=sorted(INJECTS))
+    parser.add_argument("--inject", choices=sorted(_AOESCN["INJECTS"]))
     parser.add_argument("--replica", type=int, default=0, help="a second or third opaque directory of one run")
     parser.add_argument("--check", action="store_true")
     parser.add_argument("--source", choices=("somin", "aoescn"), default="somin", help="the scenario the pack renders")
     args = parser.parse_args()
     _use(args.source)
+    if args.inject is not None and args.inject not in INJECTS:
+        parser.error(f"--inject {args.inject} needs --source aoescn")
     if args.check:
         check()
         return

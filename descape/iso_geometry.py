@@ -34,7 +34,6 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass, fields
-from fractions import Fraction
 from functools import lru_cache
 
 import numpy as np
@@ -1420,11 +1419,14 @@ def unit_rise_px(corner_rise: np.ndarray, x: int, y: int, fx: float, fy: float, 
 
     Rounding contract: this and `_round_div` are the only two places this
     module rounds a rise, and both round half-up, exactly once, from an
-    EXACT rational -- `fx`/`fy` arrive as Python floats with an exact
-    binary value, converted via `fractions.Fraction` rather than scaled and
-    truncated, so the same float bit pattern always produces the same
-    pixel. That matters here even though no neighbour independently
-    recomputes this value (unlike `_sloped_column_runs`' shared-edge
+    EXACT rational -- `fx`/`fy` are read as their exact value through
+    `as_integer_ratio()` (a float's exact binary value, never scaled and
+    truncated) and the rise is computed over integers on a common
+    denominator, so the same float bit pattern always produces the same
+    pixel. `fx`/`fy` may be any value with an exact `as_integer_ratio()`
+    (float, int, np.float64, np.float32, Fraction, Decimal); a numpy
+    integer scalar has none and raises. That matters here even though no
+    neighbour independently recomputes this value (unlike `_sloped_column_runs`' shared-edge
     agreement): the SAME unit and corners must still yield the SAME pixel
     in every render and in every pick, or paint and hit-test drift apart
     silently. Callers must call this function rather than re-deriving the
@@ -1433,18 +1435,20 @@ def unit_rise_px(corner_rise: np.ndarray, x: int, y: int, fx: float, fy: float, 
     ne = int(corner_rise[y, x + 1])
     sw = int(corner_rise[y + 1, x])
     se = int(corner_rise[y + 1, x + 1])
-    p = Fraction(fx)
-    q = Fraction(fy)
+    a, da = fx.as_integer_ratio()
+    b, db = fy.as_integer_ratio()
+    a, b, d = a * db, b * da, da * db
+    # fx = a/d and fy = b/d share d > 0, so fx >= fy is a >= b and fx + fy <= 1 is a + b <= d.
     if nwse:
-        if p >= q:
-            rise = nw + p * (ne - nw) + q * (se - ne)
+        if a >= b:
+            num = nw * d + a * (ne - nw) + b * (se - ne)
         else:
-            rise = nw + q * (sw - nw) + p * (se - sw)
-    elif p + q <= 1:
-        rise = nw + p * (ne - nw) + q * (sw - nw)
+            num = nw * d + b * (sw - nw) + a * (se - sw)
+    elif a + b <= d:
+        num = nw * d + a * (ne - nw) + b * (sw - nw)
     else:
-        rise = se - (1 - p) * (se - sw) - (1 - q) * (se - ne)
-    return int(_round_div(rise.numerator, rise.denominator))
+        num = se * d - (d - a) * (se - sw) - (d - b) * (se - ne)
+    return _round_div(num, d)
 
 
 def map_point_to_screen(

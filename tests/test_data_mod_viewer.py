@@ -524,7 +524,7 @@ def test_deleting_the_window_with_a_replaced_parse_running_does_not_abort(mods):
 
 def test_an_unreadable_mod_keeps_the_data_and_is_disabled(window, mods, tmp_path, monkeypatch):
     window.load_scenario(_scenario(tmp_path, "a.aoe2scenario"))
-    message = "genieutils-py cannot read this .dat (VER 7.2, AssertionError)"
+    message = "genieutils-py cannot read this .dat (VER 7.1, AssertionError)"
     mods.child = f"import sys; print('noise', file=sys.stderr); print({message!r}, file=sys.stderr); sys.exit(1)"
     lines = _logged(window, monkeypatch)
     _menu(window)["Alpha"].trigger()

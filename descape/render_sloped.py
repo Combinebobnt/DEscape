@@ -9,6 +9,7 @@ import numpy as np
 
 from descape import (
     composite_backend,
+    id_map,
     iso_geometry,
     render_paint,
     terrain_blend,
@@ -180,6 +181,7 @@ def _render_tile_sloped(
     textures: bool = True,
     blend=None,
     fold: np.ndarray | None = None,
+    drawn: np.ndarray | None = None,
 ) -> None:
     """Sloped mode's counterpart to _render_tile_iso -- same texture-crop
     and offset/clip contract, but no skirt loop and no contact-shadow loop
@@ -234,7 +236,7 @@ def _render_tile_sloped(
         if base_y + y_hi < 0 or base_y + y_lo >= h or base_x + x_hi < 0 or base_x + x_lo >= w:
             return
 
-    top_block = _top_block(tile, tile_px, textures, blend, terrain_override, angled=True)
+    top_block = _top_block(tile, tile_px, textures, blend, terrain_override, angled=True, drawn=drawn)
 
     shade = _slope_shade(tile_px, d_nw - d_min, d_ne - d_min, d_sw - d_min, d_se - d_min, proj.elev_step)
     native = composite_backend.native
@@ -487,6 +489,7 @@ def _paint_tile_and_units_sloped(
     grid: GridBake = DEFAULT_GRID,
     blend=None,
     fold: np.ndarray | None = None,
+    drawn: np.ndarray | None = None,
 ) -> None:
     """Sloped's counterpart to _paint_tile_and_units_iso -- same
     "terrain then this tile's own units, interleaved in depth_order" step,
@@ -559,7 +562,7 @@ def _paint_tile_and_units_sloped(
     (this function's own `d_min` trap, a second time)."""
     _paint_terrain_sloped(
         img, tile, tile_px, proj, corner_rise, map_w, map_h, offset=offset, sprites=sprites,
-        textures=textures, grid=grid, blend=blend, fold=fold,
+        textures=textures, grid=grid, blend=blend, fold=fold, drawn=drawn,
     )
     _paint_objects_sloped(
         img, tile, units_by_tile, tile_px, proj, corner_rise, offset=offset, sprites=sprites, fold=fold
@@ -580,6 +583,7 @@ def _paint_terrain_sloped(
     grid: GridBake = DEFAULT_GRID,
     blend=None,
     fold: np.ndarray | None = None,
+    drawn: np.ndarray | None = None,
 ) -> None:
     """A tile's terrain half: its terrain (a farm's override included), the
     farm outline, the grid. `sprites` is read for its farm tiles only; `fold`
@@ -592,7 +596,7 @@ def _paint_terrain_sloped(
     terrain_override = farm[0] if farm is not None else None
     _render_tile_sloped(
         img, tile, tile_px, proj, corner_rise, offset=offset,
-        terrain_override=terrain_override, textures=textures, blend=blend, fold=fold,
+        terrain_override=terrain_override, textures=textures, blend=blend, fold=fold, drawn=drawn,
     )
     if farm is not None:
         _, outline_color, edge_mask = farm
@@ -706,19 +710,20 @@ def _paint_candidates_sloped(
     textures: bool = True,
     grid: GridBake = DEFAULT_GRID,
     fold: np.ndarray | None = None,
+    drawn: np.ndarray | None = None,
 ) -> None:
     """Sloped's _paint_candidates_iso, same two passes and same pre-scan."""
     if sprites is None:
         for i, tile in enumerate(tiles):
             _paint_tile_and_units_sloped(
                 img, tile, units_by_tile, tile_px, proj, corner_rise, map_w, map_h, offset=offset,
-                textures=textures, grid=grid, blend=None if keys is None else keys[i], fold=fold,
+                textures=textures, grid=grid, blend=None if keys is None else keys[i], fold=fold, drawn=drawn,
             )
         return
     for i, tile in enumerate(tiles):
         _paint_terrain_sloped(
             img, tile, tile_px, proj, corner_rise, map_w, map_h, offset=offset, sprites=sprites,
-            textures=textures, grid=grid, blend=None if keys is None else keys[i], fold=fold,
+            textures=textures, grid=grid, blend=None if keys is None else keys[i], fold=fold, drawn=drawn,
         )
 
     def mark_rise(unit, tile) -> int:
@@ -848,6 +853,7 @@ def render_terrain_sloped_with_proj(
     _paint_candidates_sloped(
         img, [tile_grid[y][x] for x, y in order], None if keys is None else [keys[y * w + x] for x, y in order],
         units_by_tile, tile_px, proj, corner_rise, w, h, sprites=sprites, grid=grid, fold=fold,
+        drawn=id_map.drawn_terrain_ids(scenario),
     )
     return img, elevations, corner_rise, proj
 
@@ -946,7 +952,7 @@ def composite_rect_sloped(
     _paint_candidates_sloped(
         scratch, [mm.terrain[cy * w + cx] for cx, cy in candidates.tolist()], keys, units_by_tile, tile_px, proj,
         corner_rise, w, h, offset=(x0, y0), sprites=sprite_layer, textures=layers.terrain_textures, grid=grid,
-        fold=fold,
+        fold=fold, drawn=id_map.drawn_terrain_ids(scenario),
     )
     return scratch
 

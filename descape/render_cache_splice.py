@@ -152,16 +152,18 @@ def _splice_eligible(units_by_tile: dict, splice: UnitSplice) -> bool:
     reasons neither of which this module can safely work around:
 
     - A wall/connector const's override is a function of its NEIGHBOURS
-      (render_units.wall_variant_rotation_overrides' own docstring): moving one
-      reshapes up to eight other units this splice never touches, and the
-      override dict's own key shifts on any removal. A moved one is refused
-      here and spliced by _membership_component_splices(), which re-derives
-      those neighbours too (_batch_splice_refusal()'s `const:move`).
+      (render_units.wall_variant_rotation_overrides' own docstring): moving,
+      adding or removing one reshapes up to eight other units this splice
+      never touches. It is refused here and spliced by
+      _membership_component_splices(), which re-derives those neighbours too
+      (_batch_splice_refusal()'s `const:move`, `const:add`, `const:remove`).
+      The override dict is rebuilt per unit_gen, so a removal's index shift
+      only means each re-resolved unit must carry its post-edit index.
       A pure reassign (UnitSplice.is_reassign) skips it: the neighbour mask
       is built over every player's connectors, and stored_rotation() is
       owner-free for every rotation-variant const, so no wall's shape or the
       file's radian/integer verdict can change. Only the edited unit's own
-      override key moves, and the splice passes the real, freshly memoized
+      override key moves, and the splice passes the real, freshly spliced
       dict (_splice_overrides()).
     - Any tile this edit touches (old or new footprint -- own-tile
       included, since a non-wall/-gate unit's own tile is always a member
@@ -203,23 +205,27 @@ def _batch_splice_eligible(units_by_tile: dict, changed: list[UnitSplice]) -> bo
 def _const_refusal(changed: list[UnitSplice]) -> str | None:
     """_batch_splice_refusal()'s const clause over the whole batch. For a
     wall/connector/rotation-variant unit that is not a pure reassign:
-    `const:add` or `const:remove` (either shifts override keys, so wholesale
-    sources; either can also flip the file's radian verdict, which the caller's
-    repaint learns from wall_verdict_flipped()), `const:other` (an owner change
-    that also moved), else `const:move` if one moved, else None."""
-    moved = False
+    `const:other` (an owner change that also moved) if any splice is one,
+    which is final; else the first `const:add` or `const:remove`, else
+    `const:move` if one moved, else None. Add, remove and move all go on to
+    the membership component splice (TASK-031.44). An add or remove can flip
+    the file's radian verdict, which the caller learns from
+    wall_verdict_flipped() before any plan is made."""
+    first = None
     for s in changed:
         if s.is_reassign or _const_splice_eligible(s.unit):
             continue
-        if s.is_move:
-            moved = True
-        elif s.old_own_tile is None:
-            return "const:add"
-        elif s.new_own_tile is None:
-            return "const:remove"
-        else:
+        if _is_const_other(s):
             return "const:other"
-    return "const:move" if moved else None
+        if first is None or first == "const:move":
+            first = "const:move" if s.is_move else "const:add" if s.old_own_tile is None else "const:remove"
+    return first
+
+
+def _is_const_other(s: UnitSplice) -> bool:
+    """A splice present before and after that is neither a pure reassign nor
+    a move: an owner change that also moved."""
+    return s.old_own_tile is not None and s.new_own_tile is not None and not s.is_reassign and not s.is_move
 
 
 def _batch_splice_refusal(units_by_tile: dict, changed: list[UnitSplice], cap: int | None = None) -> str | None:
@@ -229,9 +235,9 @@ def _batch_splice_refusal(units_by_tile: dict, changed: list[UnitSplice], cap: i
     the batch), `occupant:batch` (a batch unit that stays, e.g. one a group
     Move carries off the tile another lands on) and `claimed` (two batch
     units landing on one tile). So an occupant or claimed answer means the
-    batch holds no wall/connector const but a reassigned one. `const:move`
-    and those three go on to a component splice (_splice_plan_or_refusal());
-    `cap` and the other const answers are final. `cap` None reads
+    batch holds no wall/connector const but a reassigned one. `const:move`,
+    `const:add`, `const:remove` and those three go on to a component splice
+    (_splice_plan_or_refusal()); `cap` and `const:other` are final. `cap` None reads
     UNIT_SPLICE_MAX_UNITS at call time."""
     if len(changed) > (UNIT_SPLICE_MAX_UNITS if cap is None else cap):
         return "cap"
@@ -394,7 +400,7 @@ def _connector_neighbours(
     scenario: LoadedScenario, unit_filter: UnitFilter, own_index: OwnTileIndex | dict, changed: list[UnitSplice], known: set[int]
 ) -> list[tuple]:
     """Every rotation-variant unit outside `known` whose shape a batch
-    connector's move can change (Flat: its add or removal too, whose tiles
+    connector's move, add or removal can change (an add's or removal's tiles
     are one side's empty tuple), as (player_id, i, unit, own tile, occupied
     tiles); Stepped/Sloped re-anchor them, Flat re-resolves their icons.
     render_units._wall_variant_rotation_overrides_uncached() reads a
@@ -438,11 +444,12 @@ def _membership_component_splices(
 ) -> tuple[list[UnitSplice] | None, str | None]:
     """A unit-edit batch that is not a pure Convert (Draw's stroke end, its
     undo/redo, a group Move) and that _batch_splice_eligible() refused for a
-    shared tile or a moved wall/connector (`const:move`), widened to every
+    shared tile or a moved, added or removed wall/connector (`const:move`,
+    `const:add`, `const:remove`), widened to every
     unit sharing a footprint or own tile with it, transitively. Or None and
-    why: `cap`, `none` (a unit that can't be located) or `const` (an added
-    or removed wall/connector, which _batch_splice_refusal() already sends
-    wholesale).
+    why: `cap`, `none` (a unit that can't be located) or `const` (a
+    wall/connector whose owner changed as it moved, `const:other`, which
+    _batch_splice_refusal() already sends wholesale).
 
     Batch splices are kept as they are and never re-located: a removed unit
     is not in the post-edit own_index. The walk (_walk_component()) starts
@@ -458,16 +465,16 @@ def _membership_component_splices(
     _reanchor_units()' clear-then-re-add then leave every bucket and shared
     key on the component's tiles in fresh-build order.
 
-    A moved wall/connector reshapes walls beside it that share no tile with
-    it: _connector_neighbours() adds them, stationary, as re-anchor splices,
+    A moved, added or removed wall/connector reshapes walls beside it that
+    share no tile with it (TASK-031.44): _connector_neighbours() adds them, stationary, as re-anchor splices,
     and their tiles seed the walk too, so their co-occupants join. Every
     rotation-variant unit in the plan then resolves with the real overrides
-    (_splice_overrides()), memoized on the edit's own unit_gen bump. None
+    (_splice_overrides()), kept current by the edit's own wall delta. None
     past `cap` units in total, neighbours included (None:
     _COMPONENT_SPLICE_MAX_UNITS, read at call time)."""
     if cap is None:
         cap = _COMPONENT_SPLICE_MAX_UNITS
-    if any(not s.is_reassign and not s.is_move and not _const_splice_eligible(s.unit) for s in changed):
+    if any(_is_const_other(s) and not _const_splice_eligible(s.unit) for s in changed):
         return None, "const"
     if len(changed) > cap:
         return None, "cap"
@@ -513,15 +520,15 @@ def _splice_plan_or_refusal(
     """_splice_plan()'s answer paired with why it is None: the refusing
     _batch_splice_refusal() clause, plus `/component:<why>` when the component
     fallback was tried and failed too. Perf Trace's `splice_refused=<reason>`
-    token (_trace_splice_refusal()): `cap`, `const:add`, `const:remove`,
-    `const:other`, or `<clause>/component:<why>` where the clause is
-    `const:move`, `occupant:*` or `claimed`. `cap` and `component_cap` are
+    token (_trace_splice_refusal()): `cap`, `const:other`, or
+    `<clause>/component:<why>` where the clause is `const:add`,
+    `const:remove`, `const:move`, `occupant:*` or `claimed`. `cap` and `component_cap` are
     the two caps' overrides (None: the module constants), which only
     invalidate_units()' visible-only splice passes."""
     reason = _batch_splice_refusal(units_by_tile, changed, cap)
     if reason is None:
         return changed, None
-    if reason == "cap" or (reason.startswith("const:") and reason != "const:move"):
+    if reason in ("cap", "const:other"):
         return None, reason
     component = _reassign_component_splices if all(s.is_reassign for s in changed) else _membership_component_splices
     plan, why = component(scenario, units_by_tile, unit_filter, changed, component_cap)
@@ -533,8 +540,8 @@ def _splice_overrides(scenario: LoadedScenario, changed: list[UnitSplice]) -> di
     id-mapped file's spread variants) a unit-edit splice must resolve with:
     the real dict when any spliced unit reads it (a reassigned or moved wall,
     one a moved connector reshapes, a legacy tree, or any unit of an id-mapped
-    document), else {} to skip the lookup. Memoized on scenario.unit_gen,
-    which reassign() and set_position() bump."""
+    document), else {} to skip the lookup. Kept current by the wall deltas
+    reassign() and set_position() pass (descape/wall_override_state.py)."""
     trees = legacy_import.TREE_CONSTS if legacy_import.remaps_trees(scenario) else frozenset()
     if getattr(scenario, "id_map", None) is not None or any(
         unit_sprites.rotation_variant_eligible(s.unit.unit_const) or s.unit.unit_const in trees for s in changed

@@ -1,7 +1,8 @@
-"""render_units.anchor_tiles()/wall_variant_rotation_overrides()'s unit_gen memo
-(Batch D's D1b) -- both are pure functions of scenario.unit_manager.units,
-memoized against scenario.unit_gen so a splice batch's own per-edit cost
-doesn't pay for a full re-derivation on every call.
+"""render_units.anchor_tiles()'s unit_gen memo (Batch D's D1b), and
+wall_variant_rotation_overrides()' spliced state that replaced its memo: both
+pure functions of scenario.unit_manager.units, kept so a splice batch's own
+per-edit cost doesn't pay for a full re-derivation on every call
+(tests/test_wall_override_state.py has the state's own contract).
 
 A real LoadedScenario (via UnitEditModel, which is what actually bumps
 unit_gen) proves the memo hits and invalidates; a duck-typed scenario with
@@ -58,12 +59,16 @@ def test_wall_overrides_memo_hit_returns_the_identical_object() -> None:
     assert first is second
 
 
-def test_wall_overrides_memo_drops_on_any_mutator() -> None:
+def test_wall_overrides_survive_a_non_wall_nudge_and_drop_on_a_wall_edit() -> None:
+    """Spliced by the edit model's deltas (descape/wall_override_state.py), not memoized per unit_gen."""
     loaded, model = _open()
     first = render_units.wall_variant_rotation_overrides(loaded)
     model.set_position(_unit(loaded, _REF_VILLAGER_P1), 5.5, 5.5, 0.0)
+    assert render_units.wall_variant_rotation_overrides(loaded) is first
+    model.add(1, 117, 7.5, 7.5)  # a lone stone wall, drawn as the tower
     second = render_units.wall_variant_rotation_overrides(loaded)
     assert second is not first
+    assert len(second) == len(first) + 1
 
 
 # -- duck-typed scenario: never touches the dict -------------------------------

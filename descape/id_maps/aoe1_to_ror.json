@@ -1,5 +1,5 @@
 {
- "_comment": "AoE1 (and AoE:DE) object id -> the Return of Rome id that shows it, and the key that matched (tools/gen_aoe1_ror_id_map.py). Factual id correspondence, no game text.",
+ "_comment": "AoE1 (and AoE:DE) object id -> the Return of Rome id that shows it, and the key that matched (tools/gen_aoe1_ror_id_map.py); terrains likewise, drawn and written by a mapped copy. Factual id correspondence, no game text.",
  "_source": {
   "aoe1_catalog": "a0ed18db42b30ce2a5ffe0571c302d51c8b78b3dd688e22a6c9bd6138e11f450",
   "aoe1_scatter": "db5c3e70bda5d9d3e3e49ca5e3a68c648a678c6c2edccd2db56040276ae162ed",
@@ -9,7 +9,163 @@
   "language.dll": "3fca20f2f48dc029c0793f32a906a82c5e0fd99292a9f9843c4266d3aba5d0f5",
   "languagex.dll": "4d574896a6b94a451fc5c20497e1d34c440f3b7d8a93219d4c82470516155a39",
   "ror_catalog": "8dbb7589f5b66accaa1794fd3f5ddd5884206ad0139f128428a45bf685dce5ca",
-  "ror_scatter": "b4e843565d308efd6b42d10bebe0cc6ba32d10887e7fe9a860ea10edd7ad1e1f"
+  "ror_scatter": "b4e843565d308efd6b42d10bebe0cc6ba32d10887e7fe9a860ea10edd7ad1e1f",
+  "ror_terrain_classes": "35f4564b5f395a4b7df03c6a5d482410c60f8605e6e5a6fe2516344c7377bcc6",
+  "ror_textures": "18f9706e224f9da6b06a48ca38958685ec9a26ff3da69fd589c54fde0fe30f95"
+ },
+ "terrains": {
+  "0": {
+   "how": "same",
+   "ror": 0
+  },
+  "1": {
+   "how": "same",
+   "ror": 1
+  },
+  "10": {
+   "how": "same",
+   "ror": 10
+  },
+  "11": {
+   "how": "same",
+   "ror": 11
+  },
+  "12": {
+   "how": "same",
+   "ror": 12
+  },
+  "13": {
+   "how": "same",
+   "ror": 13
+  },
+  "14": {
+   "how": "same",
+   "ror": 14
+  },
+  "15": {
+   "how": "same",
+   "ror": 15
+  },
+  "16": {
+   "how": "same",
+   "ror": 16
+  },
+  "17": {
+   "how": "same",
+   "ror": 17
+  },
+  "18": {
+   "how": "same",
+   "ror": 18
+  },
+  "19": {
+   "how": "same",
+   "ror": 19
+  },
+  "2": {
+   "how": "same",
+   "ror": 2
+  },
+  "20": {
+   "how": "same",
+   "ror": 20
+  },
+  "21": {
+   "how": "hand",
+   "ror": 19
+  },
+  "22": {
+   "how": "same",
+   "ror": 22
+  },
+  "23": {
+   "how": "name",
+   "ror": 100
+  },
+  "24": {
+   "how": "hand",
+   "ror": 41
+  },
+  "25": {
+   "how": "hand",
+   "ror": 41
+  },
+  "26": {
+   "how": "hand",
+   "ror": 102
+  },
+  "27": {
+   "how": "hand",
+   "ror": 6
+  },
+  "28": {
+   "how": "hand",
+   "ror": 12
+  },
+  "29": {
+   "how": "hand",
+   "ror": 70
+  },
+  "3": {
+   "how": "same",
+   "ror": 3
+  },
+  "30": {
+   "how": "hand",
+   "ror": 76
+  },
+  "31": {
+   "how": "name",
+   "ror": 11
+  },
+  "32": {
+   "how": "hand",
+   "ror": 24
+  },
+  "33": {
+   "how": "hand",
+   "ror": 78
+  },
+  "34": {
+   "how": "hand",
+   "ror": 6
+  },
+  "35": {
+   "how": "name",
+   "ror": 88
+  },
+  "36": {
+   "how": "hand",
+   "ror": 88
+  },
+  "37": {
+   "how": "hand",
+   "ror": 13
+  },
+  "4": {
+   "how": "same",
+   "ror": 4
+  },
+  "5": {
+   "how": "same",
+   "ror": 5
+  },
+  "6": {
+   "how": "same",
+   "ror": 6
+  },
+  "7": {
+   "how": "same",
+   "ror": 7
+  },
+  "8": {
+   "how": "same",
+   "ror": 8
+  },
+  "9": {
+   "how": "same",
+   "ror": 9
+  }
  },
  "units": {
   "0": {

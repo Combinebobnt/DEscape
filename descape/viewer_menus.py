@@ -25,6 +25,8 @@ from descape import (
     grid_overlay,
     help_guide,
     help_window,
+    install_notice,
+    key_tips,
     macro_menu,
     perf_trace,
     place_rotation,
@@ -1229,6 +1231,7 @@ class _ViewerMenusMixin:
             self._keybind_actions[f"filter_player_{pid}"] = action
         for action_id in self._keybind_actions:
             self.apply_keybind(action_id)
+        key_tips.wire_window(self)
         macro_menu.sync_keybinds(self)
         script_menu.sync_keybinds(self)
         addon_menu.sync_keybinds(self)  # rows come once addons load (addon_menu.load_startup())
@@ -1256,7 +1259,7 @@ class _ViewerMenusMixin:
             base = self._tool_base_tips.setdefault(tool_id, action.toolTip())
             key = QKeySequence(key_text).toString(QKeySequence.NativeText) if key_text else ""
             label = _TOOL_LABELS[tool_id]
-            action.setToolTip(f"{label} ({key}): {base}" if key else f"{label}: {base}")
+            action.setToolTip(key_tips.compose(label, key, base) if key else f"{label}: {base}")
 
     def _apply_mode_shortcuts(self) -> None:
         """Re-applies every mode-scoped keybind for the current self.mode, so each
@@ -1322,13 +1325,17 @@ class _ViewerMenusMixin:
         self._help_window.raise_()
         self._help_window.activateWindow()
 
-    def _show_settings(self) -> None:
+    def _show_settings(self, *_checked, tab: str | None = None) -> None:
+        """Edit > Settings…; `tab` opens it on that tab (the install notice's link)."""
         self._pick_up_mod_changes()  # TASK-438: its mod lists start current
         macro_menu.sync_keybinds(self)  # a macro file added outside the app gets its row
         script_menu.sync_keybinds(self)  # likewise a script
         dialog = SettingsDialog(self)
+        if tab is not None:
+            dialog.select_tab(tab)
         dialog.exec_()
         dialog.deleteLater()  # parented to the window, so each open would otherwise keep one
+        install_notice.refresh(self.install_notice)
 
     def _show_debug_log(self) -> None:
         # Before the dialog snapshots the log: a just-finished op isn't written until idle.

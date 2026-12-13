@@ -135,7 +135,8 @@ class _ViewerViewMixin:
 
         self.show_inactive_action = QAction("Show Inactive Units", self, checkable=True, checked=True)
         self.show_inactive_action.setToolTip(
-            "Units whose Unit State is not Alive (Remove, Dead, Foundation and the rest), drawn faded. "
+            "Units whose Unit State is not Alive or Almost Alive (Remove, Dead, Foundation and the rest), "
+            "drawn faded. "
             "Untick to hide them"
         )
         self.show_inactive_action.toggled.connect(self._on_filter_changed)

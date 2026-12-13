@@ -115,6 +115,8 @@ CASES = ["move_off_run", "move_onto_end", "place_beside", "remove_middle", "gate
 @pytest.mark.parametrize("sprites", [False, True])
 @pytest.mark.parametrize("rotation", [RUN_WALL_RADIAN, INTEGER], ids=["radian", "integer"])
 @pytest.mark.parametrize("name", CASES)
+@pytest.mark.quick_keep(name="move_off_run", rotation=RUN_WALL_RADIAN, sprites=False)
+@pytest.mark.quick_keep(name="filtered", rotation=INTEGER, sprites=True)
 def test_a_flat_wall_or_gate_edit_splices_and_reshapes_its_neighbours(name, rotation, sprites, run_wall_install, monkeypatch):  # noqa: F811
     scenario = _scenario()
     edit, unit_filter = _case(name, scenario, rotation)
@@ -213,6 +215,8 @@ def _insertion_case(name: str, scenario, const: int):
 
 @pytest.mark.parametrize("sprites", [False, True])
 @pytest.mark.parametrize("name", ["index_0", "two_apart", "same_next_row_reversed", "filtered_between", "two_players"])
+@pytest.mark.quick_keep(name="index_0", sprites=False)
+@pytest.mark.quick_keep(name="two_players", sprites=True)
 def test_a_flat_mid_list_restore_splices(name, sprites, request, monkeypatch):
     if sprites:
         request.getfixturevalue("sprite_install")

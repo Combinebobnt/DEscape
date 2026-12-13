@@ -76,9 +76,9 @@ class UnitFilter:
     to keep hiding nothing, for the byte-identity gate below); it is the
     viewer's Filters menu that ships this one unchecked.
 
-    show_inactive is the second per-unit gate: a unit whose Unit State is not
-    Alive (unit_state.is_ghosted()) is not there as a live unit at map start,
-    and the render draws it faded. Owner-blind and kind-blind like
+    show_inactive is the second per-unit gate: a unit whose Unit State is
+    ghosted (unit_state.is_ghosted()) is not drawn live at map start, and the
+    render draws it faded. Owner-blind and kind-blind like
     show_garrisoned; it ships checked.
     """
 
@@ -113,7 +113,7 @@ class UnitFilter:
           or kind, and -1 (no host) and a self-reference (legal on disk, and
           its own unit's deletion guard already excludes it) both read as
           "not garrisoned".
-        - A unit in any Unit State but Alive is gated by show_inactive the
+        - A ghosted unit (unit_state.is_ghosted()) is gated by show_inactive the
           same way, regardless of owner or kind.
         - GAIA is gated by show_gaia alone.
         - players gates only the non-GAIA slots. Folding GAIA into players

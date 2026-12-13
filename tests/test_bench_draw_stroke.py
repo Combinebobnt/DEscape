@@ -12,6 +12,9 @@ from descape import iso_geometry, render_bbox
 from testkit.render_family import set_render_global
 from tools import bench_draw_stroke
 
+# A tool's own test: full suite only (tests/TEST_STRATEGY.md, Admission).
+pytestmark = pytest.mark.slow
+
 
 def test_sloped_phased_patch_reads_the_resident_levels_own_proj_and_bboxes(monkeypatch) -> None:
     """Only level -1 is resident, so the bystander scan must use its proj and

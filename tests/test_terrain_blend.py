@@ -427,7 +427,7 @@ def test_only_the_lower_priority_side_of_a_boundary_gets_a_key(synthetic):
     low, high = influences(tids, layers, [4, 5], [2, 2])
     assert high is None
     mode = terrain_blend.MODE_TABLE[0][3]
-    assert low == (LOW, -1, ((HIGH, mode, 4 + (2 & 3)),))
+    assert low == (LOW, -1, ((HIGH, -1, mode, 4 + (2 & 3)),))
 
 
 def test_influences_apply_in_ascending_priority_and_skip_unknown_and_off_map(synthetic):
@@ -442,9 +442,80 @@ def test_influences_apply_in_ascending_priority_and_skip_unknown_and_off_map(syn
 
 def test_a_layer_gives_a_key_unless_it_is_the_tiles_own_terrain(synthetic):
     tids, layers = _grid()
-    layers[2, 2] = LAYER
-    layers[3, 3] = LOW
-    assert influences(tids, layers, [2, 3], [2, 3]) == [(LOW, LAYER, ()), None]
+    layers[2, 2] = HIGHER
+    layers[5, 5] = LOW
+    assert influences(tids, layers, [2, 5], [2, 5]) == [(LOW, HIGHER, ()), None]
+
+
+def test_a_layered_tile_with_ids_outside_the_table_keys_its_layer_and_takes_no_bleed(synthetic):
+    """An unknown base and layer leave the tile ranked -1, so it is keyed by
+    its layer only, and reading its blend type must not index past the table."""
+    tids, layers = _grid()
+    tids[3, 3], layers[3, 3] = 109, 98
+    tids[3, 4] = HIGH
+    assert influences(tids, layers, [3], [3]) == [(109, 98, ())]
+
+
+def test_a_layered_neighbour_bleeds_its_composed_colour(synthetic):
+    """The model (TASK-605): LOW layered with HIGH outranks a plain LOW tile and
+    bleeds lerp(LOW, HIGH, mask) into it, and layered_texture_at() cropped at
+    the tile's offset is that same colour; with no mask it is the base."""
+    synthetic.masks[terrain_blend.LAYER_MASK_FALLBACK] = (np.arange(TEXTURE_SIZE)[None, :] * 7 % 256).repeat(
+        TEXTURE_SIZE, axis=0
+    ).astype(np.uint8)
+    tids, layers = _grid()
+    layers[2, 5] = HIGH
+    (key,) = influences(tids, layers, [4], [2])
+    assert key[:2] == (LOW, -1) and [e[:2] for e in key[2]] == [(LOW, HIGH)], key
+    tile_px = 32
+    ox, oy = _offsets(4, 2, tile_px)
+    whole = terrain_blend.layered_texture_at(LOW, HIGH, TEXTURE_SIZE)
+    m = synthetic.masks[terrain_blend.LAYER_MASK_FALLBACK].astype(np.int64)[:, :, None]
+    lerp = (synthetic.textures[LOW] * (256 - m) + synthetic.textures[HIGH] * m + 128) >> 8
+    assert np.array_equal(whole, lerp)
+    block = terrain_blend.blended_block(key, ox, oy, tile_px)
+    zero = asset_source.get_blend_mask(*key[2][0][2:], tile_px) == 0
+    assert zero.any() and np.array_equal(block[zero], whole[oy : oy + tile_px, ox : ox + tile_px][zero])
+    synthetic.masks.clear()
+    asset_source.clear_install_caches()
+    assert terrain_blend.layered_texture_at(LOW, HIGH, TEXTURE_SIZE) is synthetic.textures[LOW]
+
+
+def test_a_layered_texture_is_cached_until_clear_install_caches_and_within_its_budget(synthetic, monkeypatch):
+    synthetic.masks[terrain_blend.LAYER_MASK_FALLBACK] = np.full((TEXTURE_SIZE, TEXTURE_SIZE), 128, dtype=np.uint8)
+    before = terrain_blend.layered_texture_at(LOW, HIGH, TEXTURE_SIZE)
+    synthetic.textures[HIGH] = 255 - synthetic.textures[HIGH]
+    assert terrain_blend.layered_texture_at(LOW, HIGH, TEXTURE_SIZE) is before, "expected the cached texture"
+    asset_source.clear_install_caches()
+    assert not np.array_equal(terrain_blend.layered_texture_at(LOW, HIGH, TEXTURE_SIZE), before)
+    monkeypatch.setattr(terrain_blend, "LAYERED_CACHE_BYTES", before.nbytes)
+    terrain_blend.layered_texture_at(LOW, HIGHER, TEXTURE_SIZE)
+    assert len(terrain_blend._layered_textures) == 1 and terrain_blend._layered_bytes == before.nbytes
+
+
+def test_an_outranked_layered_tile_is_bled_into_by_its_own_base(synthetic):
+    """LOW layered with LAYER (priority 5) ranks below its plain LOW neighbours,
+    which bleed their plain colour into it; it bleeds nothing out."""
+    tids, layers = _grid()
+    layers[3, 3] = LAYER
+    keys = influences(tids, layers, [3, 4], [3, 3])
+    assert keys[0][:2] == (LOW, LAYER) and keys[0][2] and all(e[:2] == (LOW, -1) for e in keys[0][2]), keys
+    assert keys[1] is None
+
+
+def test_bleeds_of_one_effective_terrain_group_by_colour(synthetic):
+    """Neighbours that blend as HIGH split by the colour they bleed (TASK-605):
+    the two LOW-layered-HIGH ones (W, SE) share one group and one tile, the
+    plain HIGH one (NE) gets its own, ordered by (priority, effective id,
+    n_tid, n_layer). The plain HIGH and a LOW-layered-HIGH tile beside it
+    blend as one terrain, so neither bleeds into the other."""
+    tids, layers = _grid()
+    tids[2, 5] = HIGH  # NE of (4, 2)
+    layers[3, 4] = layers[2, 3] = HIGH  # SE and W of (4, 2), LOW bases
+    mode = terrain_blend.MODE_TABLE[0][3]
+    want = (LOW, -1, ((LOW, HIGH, mode, terrain_blend._EDGE_TILE[0b00101000]), (HIGH, -1, mode, 4 + (2 & 3))))
+    assert influences(tids, layers, [4], [2]) == [want]
+    assert influences(tids, layers, [5, 4], [2, 3]) == [None, (LOW, HIGH, ())]
 
 
 # --- blended_block ---
@@ -469,7 +540,7 @@ def test_a_bleed_changes_only_the_lower_tiles_neighbour_side(synthetic, tile_px)
     assert ((cols + 0.5) / tile_px).mean() > 0.6
     # Cropped at THIS tile's offsets, so the bleed continues the neighbour's own tiles.
     expected = synthetic.textures[HIGH][oy : oy + tile_px, ox : ox + tile_px]
-    zero = asset_source.get_blend_mask(*key[2][0][1:], tile_px) == 0
+    zero = asset_source.get_blend_mask(*key[2][0][2:], tile_px) == 0
     assert zero.any() and np.array_equal(block[zero], expected[zero]), "alpha 0 must give the neighbour's own crop"
 
 
@@ -484,8 +555,9 @@ def test_a_constant_128_layer_mask_gives_the_exact_integer_midpoint(synthetic):
     assert np.array_equal(block, ((base + layer + 1) >> 1).astype(np.uint8))
 
 
-def test_an_empty_overlay_name_falls_back_to_the_neutral_mask(synthetic):
-    assert terrain_blend.layer_mask_name(HIGH) == terrain_blend.LAYER_MASK_FALLBACK
+def test_an_empty_overlay_name_falls_back_to_the_default_mask(synthetic):
+    # Measured: the game's empty-mask layer matches blend_mask_01.png, not neutral_50.png (TASK-605).
+    assert terrain_blend.layer_mask_name(HIGH) == terrain_blend.LAYER_MASK_FALLBACK == "blend_mask_01.png"
     assert terrain_blend.layer_mask_name(HIGHER) == "higher.png"
 
 
@@ -503,7 +575,7 @@ def test_swapping_a_texture_reaches_the_block_through_clear_install_caches(synth
 
 def test_the_block_cache_stays_within_its_byte_budget_and_evicts_the_least_recent(synthetic, monkeypatch):
     monkeypatch.setattr(terrain_blend, "BLOCK_CACHE_BYTES", 3 * 32 * 32 * 3)
-    key = (LOW, -1, ((HIGH, 2, 16),))
+    key = (LOW, -1, ((HIGH, -1, 2, 16),))
     first = terrain_blend.blended_block(key, *_offsets(0, 0, 32), 32)
     for x in range(1, 6):
         assert terrain_blend.blended_block(key, *_offsets(0, 0, 32), 32) is first, "a hit must refresh recency"
@@ -552,7 +624,7 @@ def test_clear_install_caches_drops_the_blend_loaders(tmp_path, monkeypatch):
 
 
 def test_blocks_are_read_only(synthetic):
-    block = terrain_blend.blended_block((LOW, -1, ((HIGH, 2, 0),)), 0, 0, 16)
+    block = terrain_blend.blended_block((LOW, -1, ((HIGH, -1, 2, 0),)), 0, 0, 16)
     assert not block.flags.writeable
 
 
@@ -759,10 +831,9 @@ def test_a_painted_block_restored_derives_nothing_and_gets_its_old_ids_back(synt
 )
 def test_a_near_miss_neighbourhood_is_derived_and_its_exact_return_is_a_hit(synthetic, x, y):
     """T3: from a stashed map, one change to (x, y)'s neighbourhood (an in-map
-    neighbour's tid, its own layer alone, its own tid) is a state the stash
-    never held, so (x, y) is derived; putting it back is a hit. A neighbour's
-    layer is not an influences() input, so changing it alone is a hit too.
-    Edge and corner tiles have off-map neighbours (-1)."""
+    neighbour's tid, its own layer alone, its own tid, a neighbour's layer
+    alone) is a state the stash never held, so (x, y) is derived; putting it
+    back is a hit. Edge and corner tiles have off-map neighbours (-1)."""
     w, h = 9, 7
     me = y * w + x
     near = [(x + dx, y + dy, "tid") for dx, dy in NEIGHBOURS if 0 <= x + dx < w and 0 <= y + dy < h]
@@ -774,10 +845,7 @@ def test_a_near_miss_neighbourhood_is_derived_and_its_exact_return_is_a_hit(synt
         grid[cy, cx] = HIGHER if old != HIGHER else HIGH
         key_map.invalidate([cy * w + cx])
         derived = _lookup_all(key_map, tids, layers)
-        if (cx, cy, field) == (*near[0][:2], "layer"):
-            assert me not in derived, f"a neighbour's layer at ({cx}, {cy}) changed, so ({x}, {y}) was derived"
-        else:
-            assert me in derived, f"{field} at ({cx}, {cy}) changed, so ({x}, {y}) came from the stash"
+        assert me in derived, f"{field} at ({cx}, {cy}) changed, so ({x}, {y}) came from the stash"
         grid[cy, cx] = old
         key_map.invalidate([cy * w + cx])
         assert me not in _lookup_all(key_map, tids, layers), f"{field} at ({cx}, {cy}) put back, ({x}, {y}) derived"

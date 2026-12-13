@@ -1007,8 +1007,10 @@ def test_task569_file_order_bounds_tooltips_and_section_buttons() -> None:
         up, down = panel.trigger_move_up_button, panel.trigger_move_down_button
         panel.select_trigger(0)
         assert not up.isEnabled() and down.isEnabled(), "bounds are IDs, not display slots (trigger 0 sits at slot 1)"
-        assert up.toolTip() == panel._ID_MOVE_UP_TIP + " (already first)"
-        assert down.toolTip() == panel._ID_MOVE_DOWN_TIP
+        from descape import key_tips
+
+        assert key_tips.base(up) == panel._ID_MOVE_UP_TIP + " (already first)"
+        assert key_tips.base(down) == panel._ID_MOVE_DOWN_TIP
         panel.select_trigger(3)
         assert up.isEnabled() and not down.isEnabled()
         panel.select_trigger(2)
@@ -1024,7 +1026,7 @@ def test_task569_file_order_bounds_tooltips_and_section_buttons() -> None:
         panel.select_trigger(0)
         assert not _action(panel.trigger_context_menu(panel._item_for_index[0]), "Move to Top").isEnabled()
         panel.sort_combo.setCurrentIndex(0)
-        assert up.toolTip().startswith(panel._MOVE_UP_TIP), "the sort switch swaps the tips back"
+        assert key_tips.base(up).startswith(panel._MOVE_UP_TIP), "the sort switch swaps the tips back"
     finally:
         window.edit_history.mark_saved()
         window.close()

@@ -43,8 +43,8 @@ class plus 31 mixins, one module per area:
 - viewer_prefabs.py: Save as Prefab and the Prefabs tab's operations.
 - viewer_macros.py: macro recording hooks, replay and its session restore.
 - viewer_macro_turn.py: a macro run turned or flipped (Tools > Macro Orientation).
-- viewer_render.py: _apply_dirty, warms, placeholders, reach, the viewport,
-  _render_current and refresh_map.
+- viewer_render.py: _apply_dirty, warms, placeholders, the viewport, _render_current and refresh_map;
+  its base viewer_load_warm.py the load warm and reach queues.
 - viewer_triggers.py: trigger editing, from _ensure_trigger_edits to
   variable_structural_edit.
 - viewer_legacy_convert.py: File > Convert to .aoe2scenario.
@@ -620,8 +620,8 @@ class ViewerWindow(
         # was still draining -- see _pump_load_warm().
         self._load_warmer = margin_warm.MarginWarmer()
         self._load_warm_queue: list[tuple[int, list[tuple[int, int]]]] = []
-        # The neighbour levels of the last level warm's anchor, pending level or not (TASK-031.25).
-        self._warm_set: list[int] = []
+        # The last level warm's neighbours (TASK-031.25); return warm (TASK-031.104): mip -> owed chunks, the running mip, its footprint.
+        self._warm_set, self._return_warm, self._return_running, self._return_spent = [], {}, None, 0
         # The terrain ids the last render's texture prefetch named; a level warm prefetches its levels' sizes (GH #326).
         self._texture_ids: list[int] = []
         self._layer_mask_names: tuple[str, ...] = ()  # and the layer masks those blend through (TASK-031.94)
@@ -637,8 +637,8 @@ class ViewerWindow(
         self._marker_primer = None  # App and zoom benchmark opt in; test windows do not.
         # The canvas item that last reported a new pending level; both timers no-op for any other.
         self._placeholder_item = None
-        # (mip, margin_warm._now()) when that level became pending: its deferral's clock (TASK-031.82 D7).
-        self._pending_since: tuple[int, float] | None = None
+        # (mip, D7 clock start) for the pending level; per mip, kept past it without a native prime (031.105).
+        self._pending_since, self._pending_stamps = None, {}
         # Re-anchors the warm out of paint, on the next event-loop turn.
         self._placeholder_pending_timer = QTimer(self)
         self._placeholder_pending_timer.setSingleShot(True)

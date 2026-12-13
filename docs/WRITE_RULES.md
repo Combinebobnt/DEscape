@@ -325,7 +325,10 @@ verbatim (`AGENTS.md`'s GAIA rule). The exceptions, in `AGENTS.md`'s order:
   longhouse's or blocker's through `reorient_object_const()`, a DE bridge
   piece's frame through `reorient_piece_frame()` (TASK-705, the *Map
   mirroring* bullet), and every other rotation,
-  VARIANT and INERT alike, copied verbatim. `add()` is unvalidated, so the
+  VARIANT and INERT alike, copied verbatim. A gate's corner piece paired
+  with its gate in the block (`placement_rules.corner_pairs()`, same player,
+  TASK-589) takes `gate_orientation.corner_piece()` of the gate's image at
+  its own exact image point. `add()` is unvalidated, so the
   guard is `transform_block()`, pinned by `tests/test_region_transform.py`.
   After the re-paste each pasted wall takes its neighbour-derived shape
   (the *Wall shapes re-derived from neighbours* bullet's paste clause), so
@@ -357,7 +360,8 @@ verbatim (`AGENTS.md`'s GAIA rule). The exceptions, in `AGENTS.md`'s order:
   image const (`unit_images()`' `gate` index), written by
   `set_unit_const()`; a DE bridge piece's frame through
   `reorient_piece_frame()` (TASK-705), only when it changes, written by
-  `set_variant()` after the piece's `set_unit_const()`; and every other
+  `set_variant()` after the piece's `set_unit_const()` (a square piece's
+  const never changes, so `set_variant()` alone, TASK-722); and every other
   rotation (cliffs, VARIANT, INERT) left verbatim, with no write at all.
   Guards: the four setters' own, plus `plan_in_place()` pinned by
   `tests/test_region_transform.py`. Allowed for its own reason, not the
@@ -383,9 +387,16 @@ verbatim (`AGENTS.md`'s GAIA rule). The exceptions, in `AGENTS.md`'s order:
   calls ANGLE (the predicate Rotate uses, never the player id), maps through
   `mirror_tools.facing_image()`, whose 2x2 matrix is `TRANSFORMS`' own
   linear part, so the facing cannot drift from the positions. A gate's
-  image takes its orientation sibling through `reorient_gate_const()`, and
-  a bridge's (the 1x1 wooden pieces included, TASK-706), chain's,
-  longhouse's or blocker's through
+  image takes its orientation sibling through `reorient_gate_const()`; a
+  corner piece paired with it (`placement_rules.corner_pairs()` over its
+  owner list, TASK-589) takes its gate's class rather than its own anchor
+  tile's, gets an image exactly where its gate gets one, as
+  `gate_orientation.corner_piece()` of the gate image's const, and is never
+  judged by the straddle or landing checks on its own (its exact D4 image
+  lands on the gate image's end tile only while the gate sits on its span
+  grid, as every corpus gate does). A
+  bridge's image (the 1x1 wooden pieces included, TASK-706), chain's,
+  longhouse's or blocker's takes its sibling through
   `reorient_object_const()` (`descape/object_orientation.py`, TASK-329): the
   other axis's sibling under an axis-swapping element, and for a classic,
   Asian, European or 1x1 wooden bridge's top or bottom piece the end the element's
@@ -400,7 +411,13 @@ verbatim (`AGENTS.md`'s GAIA rule). The exceptions, in `AGENTS.md`'s order:
   table in `descape/bridge_piece_frames.py`, only while the dataset's art
   matches that table (`covers()`); a broken frame's damage side does not
   turn. It is written as a literal integer, and the stored value stays
-  verbatim when neither frame nor const changes.
+  verbatim when neither frame nor const changes. The square DE pieces
+  (TASK-722: the 1x1 ends, rails, middles, the cd broken 1x1 and the 2x2
+  cracked pieces) keep their const and turn only their frame, by the same
+  table: an end by its inward vector, a rail by its edge's outward vector
+  (nearest image, as an end), a middle or cracked frame by its kind on the
+  other axis iff `swaps_axes()`, the cd middle's two plain decks verbatim.
+  The ab broken 1x1 and the cd rails have no row and keep their frame.
   The mole and the 2x2 wooden bridges (no `b` art) keep their const and
   are reported as kept. Every other
   rotation, VARIANT and INERT alike, is copied verbatim; a longhouse's
@@ -422,7 +439,9 @@ verbatim (`AGENTS.md`'s GAIA rule). The exceptions, in `AGENTS.md`'s order:
   direction is nearer its rotated one (never a tie, since the axis choice
   rules out a perpendicular image), still via `reorient_object_const()`,
   and a DE piece's end frame the end whose inward vector is nearest the
-  rotated one (never a tie, likewise).
+  rotated one (never a tie, likewise). A paired gate corner piece lands
+  on the gate image's end tile nearer its own rotated point, at its own
+  sub-tile offset.
   A wall's axis-run index (0 or 1) swaps when the
   element carries the x axis nearer the y axis (60 and 120 degrees and `a`
   do, 180 degrees and the other two reflections do not), under the same
@@ -637,6 +656,20 @@ verbatim (`AGENTS.md`'s GAIA rule). The exceptions, in `AGENTS.md`'s order:
   graphic, gates keeping their rotation. Every other const passes through
   verbatim. `tests/test_legacy_convert.py`,
   `tests/test_legacy_convert_oracle.py`.
+- *Copy from an id-mapped document* (TASK-766): a region or units copied
+  from an Age of Empires 1.15 or `.aoescn` document while an id map shows it
+  (`id_map.copy_view()`, passed to `region_clipboard.copy_region()` and
+  `copy_units()`). A unit the map spreads (`drawn_variant_overrides()`, its
+  stored rotation 0) copies its drawn variant as `rotation`, and as
+  `initial_animation_frame` too where the const's frame follows its variant
+  (`unit_variant.frame_follows_variant()`; no corpus const does). Every
+  other rotation copies verbatim, a variant past the const's count included.
+  `copy_view()` raises outside a view-only legacy document in another game's
+  id space and is None with no map applied. Beside it, and not a `rotation`
+  write: the block's tiles take the table's `terrains` rows, a unit whose
+  stored id has no row is left out, a stored status 7 copies as 2 (AoE2:DE's
+  own files store 7 on no tree or decor), and every wall the block pastes
+  re-derives (Walls, below). `tests/test_mapped_paste.py`.
 
 ## Gates
 
@@ -702,7 +735,18 @@ one-frame stored id onto a cyclable tree or eye-candy const, while it stores
 rotation 0, with a variant picked by a fixed hash of its `reference_id`
 (`id_map.drawn_variant_overrides()`, merged into the same dict), so a forest
 shows the spread of looks AoE1 gave it by const; draw-only too, and no write
-path reads it.
+path reads it, except the *Copy from an id-mapped document* exception above. Such a file's tiles (base and layer) draw, and the hover line,
+Terrain histogram and Eyedropper read, through the table's terrain rows
+(`id_map.drawn_terrain_ids()`), since AoE:DE's own terrain ids 23-37 and AoE1's
+21 name other terrains in Return of Rome; draw-only as well (the Eyedropper's
+pick of a drawn terrain is the user's chosen input, not a write of the mapped
+file, which stays locked). Live tiles keep
+their stored ids, because `scenario_write.patch_tiles()` packs
+`tile.terrain_id` and a mapped tile would make an unedited save a terrain edit.
+A block copied from such a file (TASK-766) is the exception: its tiles take the
+terrain rows at copy, and every wall it pastes takes its neighbours' shape
+(`wall_run.plan_paste(rederive_all=True)`), whatever it stored, since an AoE:DE
+wall's 0, 2.0944 and 4.1888 are neither encoding `variant_index()` reads.
 
 ## The three exceptions to "a placed unit's `unit_const` never changes"
 
@@ -743,7 +787,7 @@ path reads it.
   raises for a const outside the piece's own siblings
   (`tests/test_placement_rules.py`).
   `mirror_tools.reorient_gate_const()`'s verbatim corner rule applies only
-  to a piece turned without its gate. It
+  to a piece turned or mirrored without its gate. It
   must re-anchor `x`/`y` by preserving the footprint's low corner
   (`span_low_corner()` forward, `render_units.span_anchor()` back), because the
   four orientations have four different spans and every corpus placement
@@ -776,7 +820,10 @@ path reads it.
   a copy of the table lacking one row. It
   touches only `unit_const`, keeps the list slots, and bumps `unit_gen` only
   when a const changed. A block copied from a mapped document is marked
-  `mapped` and refused as a prefab, and pastes nowhere (legacy).
+  `mapped` and refused as a prefab. It carries the shown consts and is
+  stamped with the shown game, not legacy (TASK-766,
+  `region_clipboard.stamp_fields()`), so it pastes into that game's documents
+  through `add()`, never into a legacy one.
   `tests/test_id_map.py`.
 - Map mirroring is not an exception to this rule: it never changes a placed
   gate's or object's const, it `add()`s a *new* one whose const comes from

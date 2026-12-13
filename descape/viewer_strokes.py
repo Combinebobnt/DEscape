@@ -669,12 +669,11 @@ class _ViewerStrokesMixin:
             if with_splices and (
                 uncapped or len(plan.removes) + len(plan.adds) <= render_cache_splice.UNIT_SPLICE_MAX_UNITS
             ):
-                # Footprints before remove_many(); the index is never read for a removal.
-                position = {id(u): i for i, u in enumerate(gaia)} if plan.removes else {}
+                # Footprints before remove_many(); a removal's index is never read, so -1 as the Eraser's.
                 splices = []
                 for unit in plan.removes:
                     own, tiles = self._unit_footprint(unit)
-                    splices.append(UnitSplice(GAIA_PLAYER_ID, position[id(unit)], unit, own, None, tiles, ()))
+                    splices.append(UnitSplice(GAIA_PLAYER_ID, -1, unit, own, None, tiles, ()))
         with perf_trace.sub_phase("unit_plan", "begin"):
             model.begin_unit_edit([GAIA_PLAYER_ID])
         try:
@@ -922,7 +921,9 @@ class _ViewerStrokesMixin:
     #
     # TASK-318's stale-level mark is not needed here: it guards a removal,
     # whose before-extent is read from a level's layer. An add's splice has no
-    # old tiles, so sprite_extent_before() reads nothing for it, and a level
+    # old tiles, so sprite_extent_before() reads nothing for it (true only while the brush
+    # refuses connectors, pinned in tests/test_unit_brush.py: an added wall reads its
+    # neighbours' old shapes, TASK-031.43), and a level
     # rebuilt from the live scenario inside the window only widens the after-extent.
     # Such a level already draws the add, so the add splice clears its new tiles
     # before drawing it (render_cache_splice._reanchor_units()), and it is drawn once.
@@ -1352,12 +1353,12 @@ class _ViewerStrokesMixin:
         # Unknown how far a raise got: repaint wholesale.
         return bool(stroke.reshaped) or note is not None
 
-    def _rewrite_wall_ends(self, stroke: eraser.EraseStroke) -> bool:
+    def _rewrite_wall_ends(self, stroke: eraser.EraseStroke, rewritten: list) -> bool:
         """The walls left beside the walls and gates this stroke erased take
         the shape their neighbours now give them (GH #340), inside its
-        still-open unit edit, read off the map as it is at release. Returns
-        whether any was attempted, i.e. whether the repaint has to be
-        wholesale."""
+        still-open unit edit, read off the map as it is at release, each
+        appended to `rewritten`. Returns whether it raised, i.e. whether the
+        repaint has to be wholesale (TASK-031.44)."""
         rewrites = []
         # All of it, plan included: a raise must still reach commit_unit_edit(), the removals are live.
         try:
@@ -1366,13 +1367,14 @@ class _ViewerStrokesMixin:
             rewrites = wall_run.plan_removal_rewrites(stroke.wall_vacated, existing_tiles=tiles, existing_walls=walls)
             for _player_id, unit, variant in rewrites:
                 stroke.model.set_wall_variant(unit, variant)
+                rewritten.append(unit)
                 stroke.walls_reshaped += 1
         except Exception as e:  # noqa: BLE001
             note = f"reshaping the walls beside the erased ones stopped: {type(e).__name__}: {e}"
             # Appended: a cliff note from the same release must survive it.
             stroke.ends_note = f"{stroke.ends_note}; {note}" if stroke.ends_note else note
             return True
-        return bool(rewrites)
+        return False
 
     def _commit_erase_stroke(self, stroke: eraser.EraseStroke) -> None:
         pending, stroke.pending_splices = stroke.pending_splices, []
@@ -1393,12 +1395,13 @@ class _ViewerStrokesMixin:
             tile_record = self.edit_history.build_stroke_record(label, self.scenario.map_manager.terrain)
         unit_record = None
         wholesale = False
+        rewritten: list = []
         if stroke.model is not None:
             if count:
                 if stroke.cliffs is not None:
                     wholesale = self._rewrite_cliff_ends(stroke)
                 if stroke.wall_vacated:
-                    wholesale = self._rewrite_wall_ends(stroke) or wholesale
+                    wholesale = self._rewrite_wall_ends(stroke, rewritten) or wholesale
                 unit_record = stroke.model.commit_unit_edit(label, self.edit_history, push=tile_record is None)
             else:
                 stroke.model.abort_unit_edit()
@@ -1412,9 +1415,9 @@ class _ViewerStrokesMixin:
         # Units first, as _flush_erase_refresh(): the tile patch can rebuild a stale visible level.
         if unit_record is not None:
             # rebuild_index is load-bearing: map_view's index was left stale all stroke.
-            # A rewritten frame has no removal splice: wholesale, as undo takes it.
+            # A rewritten cliff frame has no splice: wholesale. A reshaped wall rides as a same-tile one.
             self._after_unit_mutation(
-                None if wholesale else self._if_spliceable(pending),
+                None if wholesale else self._if_spliceable(self._membership_splices(pending, [], rewritten)),
                 rebuild_index=True, batch=True, pre_stale_levels=stale,
             )
         if tile_record is not None:

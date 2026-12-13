@@ -9,9 +9,10 @@ its own script like tools/gen_blocker_review_pack.py. The runs come from
 off-engine through the app's Stepped chunk cache with sprites on, on flat
 grass. Needs a configured AoE2:DE install for the cliff art and terrain.
 
-Six scenes: a straight drawn east (front-facing) and one drawn west
-(back-facing), one L drawn south then east and the same L drawn back (west
-then north), a run anchored on the end of an existing run, and a lone piece
+Six scenes: a straight drawn east (front-facing) and one drawn west with the
+back-facing side forced (a free straight drag is front-facing either way, GH
+#44), one L drawn south then east and the same L drawn back (west then north)
+on that side too, a run anchored on the end of an existing run, and a lone piece
 as the frame where no join exists to judge.
 
 Two injects. `wrong-side-leg` dresses every edge after a run's first turn for
@@ -70,18 +71,20 @@ _CARDINALS = (N, S, W, E)
 @dataclass(frozen=True)
 class _Scene:
     """One frame's strokes: `before` (press, steps) lays the cliffs already on
-    the map, then `press` and `steps` are the run under review."""
+    the map, then `press` and `steps` are the run under review, on `side`
+    (None: the side a free drag takes, front-facing)."""
 
     press: tuple[int, int]
     steps: tuple
     before: tuple | None = None
+    side: int | None = None
 
 
 _RUNS = {
     "run_a": _Scene((54, 60), (E, E, E, E)),
-    "run_b": _Scene((66, 60), (W, W, W, W)),
+    "run_b": _Scene((66, 60), (W, W, W, W), side=1),
     "run_c": _Scene((58, 56), (S, S, E, E)),
-    "run_d": _Scene((64, 62), (W, W, N, N)),
+    "run_d": _Scene((64, 62), (W, W, N, N), side=1),
     # A press on the south end of a three-piece run, continued in line.
     "run_e": _Scene((61, 61), (S, S), before=((61, 55), (S, S))),
     "run_f": _Scene((62, 60), ()),
@@ -102,9 +105,10 @@ class _Cliff:
     bounds: tuple[int, int, int, int]
 
 
-def _stroke(existing, press, steps) -> cliff_chain.ChainStroke:
+def _stroke(existing, press, steps, side=None) -> cliff_chain.ChainStroke:
     stroke = cliff_chain.ChainStroke(
-        map_width=120, map_height=120, existing=existing, fallback_const=PICKED, fallback_frame=PICKED_FRAME
+        map_width=120, map_height=120, existing=existing, fallback_const=PICKED, fallback_frame=PICKED_FRAME,
+        side=side,
     )
     stroke.set_path(press, list(steps))
     return stroke
@@ -116,7 +120,7 @@ def _cliffs(frame_id: str) -> list[_Cliff]:
     scene = _RUNS[frame_id]
     first = _stroke([], *scene.before).nodes() if scene.before else []
     existing = [cliff_chain.ExistingCliff(n.unit_const, n.bounds, rotation=n.rotation) for n in first]
-    stroke = _stroke(existing, scene.press, scene.steps)
+    stroke = _stroke(existing, scene.press, scene.steps, scene.side)
     reshaped = {r.existing_index: r.rotation for r in stroke.rewrites()}
     out = [_Cliff(n.unit_const, reshaped.get(i, n.rotation), n.x, n.y, n.bounds) for i, n in enumerate(first)]
     return out + [_Cliff(n.unit_const, n.rotation, n.x, n.y, n.bounds) for n in stroke.nodes()]

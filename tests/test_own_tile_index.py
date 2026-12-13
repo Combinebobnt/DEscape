@@ -2,8 +2,8 @@
 UnitEditModel's deltas instead of being rebuilt after every unit edit.
 
 Each wired mutator must leave the SAME index object current (spliced, not
-rebuilt) and equal to a fresh walk (own_tile_index.check()); an unwired gen
-move (whole-list restore(), a hand bump, a dropped model) must give a new one.
+rebuilt) and equal to a fresh walk (own_tile_index.check()), undo and redo
+included; an unwired gen move (a hand bump, a dropped model) must give a new one.
 """
 
 from __future__ import annotations
@@ -121,7 +121,7 @@ def test_remove_many_over_the_by_index_cap_splices():
     assert index.get((1, 1)) == ()
 
 
-def test_a_whole_list_restore_rebuilds_and_matches():
+def test_a_whole_list_undo_and_redo_splice():
     loaded, model, _named = _scene()
     model.begin_unit_edit([1])
     model.add(1, KNIGHT, *SHARED[2])
@@ -129,9 +129,9 @@ def test_a_whole_list_restore_rebuilds_and_matches():
     record = model.commit_unit_edit("edit", EditHistory(), push=False)
     index = _current(loaded)
     model.restore(record.before)
-    rebuilt = render_units.unit_own_tile_index(loaded)
-    assert rebuilt is not index
-    assert own_tile_index.check(loaded) is rebuilt
+    _spliced(loaded, index)
+    model.restore(record.after)
+    _spliced(loaded, index)
 
 
 def test_a_field_delta_undo_and_redo_splice():
@@ -300,6 +300,58 @@ def test_get_returns_the_fresh_walks_order_and_default():
         t: [(p, i, id(u)) for p, i, u in e] for t, e in walk.items()
     }
     assert index.get((0, 0)) == () and fresh.get((0, 0), None) is None
+
+
+def _count_calls(monkeypatch, *names) -> dict[str, int]:
+    """Counts calls of UnitEditModel methods. Patched on the class before any
+    stamp, since stamp() captures `_locate_many`'s function then."""
+    counts = dict.fromkeys(names, 0)
+    for name in names:
+        original = getattr(UnitEditModel, name)
+
+        def counting(self, *args, _name=name, _original=original):
+            counts[_name] += 1
+            return _original(self, *args)
+
+        monkeypatch.setattr(UnitEditModel, name, counting)
+    return counts
+
+
+@pytest.mark.parametrize("stale", ["cleared", "wrong_slot"])
+def test_a_stamped_read_through_a_stale_pos_rebuilds_once_and_answers_the_fresh_walk(monkeypatch, stale):
+    """A `_pos` miss or mismatch falls back to _locate()'s rebuild, and the rest
+    of the bucket reads the rebuilt map rather than missing again unit by unit."""
+    loaded, model, _named = _scene()
+    index = _current(loaded)
+    counts = _count_calls(monkeypatch, "_locate", "_rebuild_pos")
+    model.set_status(_first(loaded, 2), 1)  # stamps the index
+    assert index._positions is None
+    first, other = index._buckets[SHARED[1]][0], _first(loaded, 2)
+    assert len(index._buckets[SHARED[1]]) == 3 and first is not other
+    if stale == "cleared":
+        model._pos.clear()
+    else:
+        model._pos[id(first)] = model._pos[id(other)]
+    counts.update(dict.fromkeys(counts, 0))
+    entries = index.get(SHARED[1])
+    assert counts == {"_locate": 1, "_rebuild_pos": 1}
+    walk = OwnTileIndex.build(loaded, loaded.unit_gen)
+    assert [(p, i, id(u)) for p, i, u in entries] == [(p, i, id(u)) for p, i, u in walk.get(SHARED[1])]
+    assert {t: [(p, i, id(u)) for p, i, u in e] for t, e in index.as_dict().items()} == {
+        t: [(p, i, id(u)) for p, i, u in e] for t, e in walk.as_dict().items()
+    }
+    assert counts == {"_locate": 1, "_rebuild_pos": 1}
+
+
+def test_a_stamped_read_resolves_a_shared_tile_in_one_bulk_call(monkeypatch):
+    loaded, model, _named = _scene()
+    index = _current(loaded)
+    counts = _count_calls(monkeypatch, "_locate", "_locate_many")
+    model.set_status(_first(loaded, 2), 1)  # stamps the index through the counting _locate_many
+    assert index._positions is None
+    counts.update(dict.fromkeys(counts, 0))
+    assert len(index.get(SHARED[1])) == 3
+    assert counts == {"_locate": 0, "_locate_many": 1}
 
 
 def test_a_duck_typed_scenario_builds_fresh_and_is_never_memoized():

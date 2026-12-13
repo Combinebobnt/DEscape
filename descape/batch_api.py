@@ -27,7 +27,8 @@ module docstring documents that there is no parse_units()-style re-depoison
 hook the way parse_triggers() has one, so reading a unit's
 caption_string_id/caption_string on document A after opening document B in
 the same process can still raise UnsupportedAttributeError if B's version
-doesn't support those fields. A script that reads captions back across
+doesn't support those fields (set_caption() depoisons before it writes, so
+only the read is exposed). A script that reads captions back across
 multiple open documents should process each file in its own subprocess, the
 same advice this paragraph used to give for the write side before stage 0
 fixed it.
@@ -68,13 +69,17 @@ from descape.unit_model import UnitEditModel  # re-exported too, see below
 #     units.set_position(unit, new_x, new_y, unit.z)   # or reassign()/add()/remove()
 #     units.set_status(unit, 0)         # Unit State: 0 Foundation, 2 Alive, 7 Remove, ...
 #     units.set_capture_flag(unit, 1)   # Capture Flag: -1 Default, 1 Convert Once, ...
+#     units.set_caption(unit, "Gate guard")   # the unit's caption text (GH #283)
 #     batch_api.save(scenario, out_path, units=units)
 #
 # set_status() and set_capture_flag() (GH #186) take the raw stored value;
 # descape/unit_fields.py lists the labelled ones. A bare `unit.status = 0` or
-# `unit.capture_flag = 1` is not saved, like any other direct mutation, and
+# `unit.capture_flag = 1` on a tracked unit, like any other direct mutation,
+# is not saved: dropped while the model has no edits, else the next save or
+# undo raises (UnitEditModel._check_states()), and
 # set_capture_flag() raises on a scenario saved before version 1.59, which
-# has no such field.
+# has no such field; set_caption() likewise before 1.55, and on a NUL or
+# text over 32767 UTF-8 bytes.
 #
 # UnitEditModel is not memoized per scenario here -- construct one explicitly
 # per script, the same way a TriggerEditModel or OptionsEditModel would be. A

@@ -89,7 +89,7 @@ def unit_sprite_draws_at(
 
     rotation_override is this unit's wall-connectivity-derived rotation, which
     the caller resolves ONCE -- wall_variant_rotation_overrides() is a walk
-    over every unit in the file behind a memo, and calling it per mouse-move
+    over every unit in the file whenever its state rebuilds, and calling it per mouse-move
     is exactly the cost a preview exists to avoid. A drag also passes a moved
     wall's landing shape, or a reshaped neighbour's, planned per tile
     crossing over a scene walked once per drag (TASK-523), never a whole-file
@@ -146,7 +146,7 @@ class SpriteLayer:
     paints that tile's terrain -- so this is keyed by every covered tile,
     not just one. Value is (terrain_id, outline_color, edge_mask):
     terrain_id feeds _render_tile_iso's terrain_override (None for a
-    non-Alive farm: outline only, plain terrain under it), outline_color and
+    ghosted farm: outline only, plain terrain under it), outline_color and
     edge_mask (a bitmask of iso_geometry.tile_edge_indices sides that sit on
     the footprint's OUTER boundary) drive the perimeter stroke that keeps a
     placed farm visually distinct from hand-painted farm terrain. A unit
@@ -196,12 +196,12 @@ def draped_sprite_consts() -> frozenset[int]:
     return _DRAPED_BY_GAME.active()
 
 
-# Revert switch: False drapes a non-Alive farm's terrain at full strength, only its outline greyed.
+# Revert switch: False drapes a ghosted farm's terrain at full strength, only its outline greyed.
 GHOST_FARM_OUTLINE_ONLY = True
 
 
 def _drape_terrain(unit, terrain_id: int) -> int | None:
-    """The farm terrain a draped unit's tiles take: None for a non-Alive one,
+    """The farm terrain a draped unit's tiles take: None for a ghosted one,
     which shows its greyed outline over the real terrain (TASK-704)."""
     return None if GHOST_FARM_OUTLINE_ONLY and unit_state.is_ghosted(unit) else terrain_id
 
@@ -212,7 +212,7 @@ def _farm_footprint_tiles(
     """One draped unit's farm_by_tile entries: every footprint tile maps to
     (terrain_id, outline colour, the EDGE_* bits on the footprint's outer
     boundary). Shared by the iso sprite walk and flat_farm_tiles(). A None
-    terrain_id (a non-Alive farm under GHOST_FARM_OUTLINE_ONLY) keeps the
+    terrain_id (a ghosted farm under GHOST_FARM_OUTLINE_ONLY) keeps the
     tile's own terrain, so only the greyed outline shows."""
     tile_x0, tile_x1, tile_y0, tile_y1 = bounds
     farm_tiles: dict[tuple[int, int], tuple[int | None, tuple[int, int, int], int]] = {}
@@ -592,7 +592,7 @@ def _resolve_unit_sprite(
     `hero_glow` is gated here the same way, to HERO_GLOW_CONSTS (GH #39), and
     `wall_alpha` to unit_kind.wall_consts(), the set
     Filters' Show Walls owns, gates included (GH #35). A unit whose Unit
-    State is not Alive (unit_state.is_ghosted()) multiplies in
+    State is ghosted (unit_state.is_ghosted()) multiplies in
     unit_state.GHOST_ALPHA and draws no garrison flag: a removed host holds
     nothing at map start. Its farm drape keeps its tiles but not its farm
     terrain (_drape_terrain()), so only its greyed outline shows.

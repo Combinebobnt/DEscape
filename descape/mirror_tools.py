@@ -42,6 +42,7 @@ from descape import (
     bridge_piece_frames,
     gate_orientation,
     object_orientation,
+    placement_rules,
     render_units,
     unit_kind,
     unit_rotation,
@@ -819,7 +820,8 @@ def reorient_gate_const(unit_const: int, name: Element) -> int:
     all four of their siblings share one graphic and a 1x1 footprint is
     invariant under every element, so remapping would churn the stored const
     for no visual effect. A corner piece carried with its gate takes
-    corner_piece() of the gate's image instead (region_transform.unit_images()' `gate`, TASK-532).
+    corner_piece() of the gate's image instead (region_transform.unit_images()' `gate`, TASK-532,
+    and plan_mirror_units(), TASK-589).
     """
     siblings = gate_orientation.orientation_siblings(unit_const)
     if siblings is None:
@@ -853,16 +855,24 @@ def reorient_object_const(unit_const: int, name: Element) -> int:
 
 
 def frame_turns(unit_const: int) -> bool:
-    """Whether a turn remaps this const's frame: a measured DE bridge piece
-    that has its sibling (a data mod that changed only its partner's art
-    leaves it alone, kept as a non-square span)."""
-    return bridge_piece_frames.covers(unit_const) and object_orientation.has_siblings(unit_const)
+    """Whether a turn remaps this const's frame: a measured DE bridge piece,
+    square (its const never changes, TASK-722) or with its sibling (a data
+    mod that changed only its partner's art leaves it alone, kept as a
+    non-square span)."""
+    if not bridge_piece_frames.covers(unit_const):
+        return False
+    if bridge_piece_frames.is_square_piece(unit_const):
+        span_x, span_y = tile_span(unit_const, render_units.NON_BUILDING_SPAN)
+        return span_x == span_y  # a data mod that reshaped its footprint leaves it alone
+    return object_orientation.has_siblings(unit_const)
 
 
 def reorient_piece_frame(unit_const: int, rotation, name: Element):
     """A DE bridge piece's rotation frame under element `name`, on the const
-    image_const() gives it (bridge_piece_frames.py, TASK-705): an end by the
-    nearest image of its inward vector, a cosmetic frame by its kind. The
+    image_const() gives it (bridge_piece_frames.py, TASK-705, TASK-722): an
+    end by the nearest image of its inward vector, a rail by its edge's, an
+    axial frame on the other axis iff the element swaps axes, a cosmetic
+    frame by its kind. The
     stored value comes back verbatim when neither the frame nor the const
     changes, else the new frame as a literal integer. Raises for a const with
     no measured row."""
@@ -1150,6 +1160,35 @@ def _rotated_owner(player: int, player_ids: Sequence[int], steps: int) -> int:
     return player_ids[(player_ids.index(player) + steps) % len(player_ids)]
 
 
+def _paired_pieces(units_by_player: Sequence[Sequence], width: int, height: int) -> dict[int, tuple[object, object]]:
+    """{id(piece): (piece, gate)} for each on-map gate corner piece paired
+    with its gate in the same owner list (placement_rules.corner_pairs())."""
+    found: dict[int, tuple[object, object]] = {}
+    for units in units_by_player:
+        if all(gate_orientation.corner_piece(u.unit_const) is None for u in units):
+            continue  # no A/B gate here, so nothing to build rows for
+        on_map = [u for u in units if 0 <= int(u.x) < width and 0 <= int(u.y) < height]
+        pairs = placement_rules.corner_pairs([(u.unit_const, u.x, u.y) for u in on_map])
+        found.update((id(on_map[piece]), (on_map[piece], on_map[gate])) for piece, gate in pairs.items())
+    return found
+
+
+def _piece_image_position(piece, gate_image: UnitImage, n: int) -> tuple[float, float]:
+    """A paired corner piece's image point beside `gate_image`: its own exact
+    image under a D4 element, else the gate image's end tile nearer the
+    piece's rotated point, at the piece's own sub-tile offset (TASK-589).
+    The D4 point stays on the image's end tile only for a gate anchored on
+    its span grid, as every corpus gate is; an off-grid gate's image is
+    snapped, and its pieces can fall outside it, as before TASK-589."""
+    element = gate_image.element
+    if not isinstance(element, AngularElement) or element in _D4_EQUIVALENT:
+        return _image_position(piece.unit_const, piece.x, piece.y, n, element)
+    rx, ry = _rotate_point(piece.x, piece.y, n, element)
+    ends = placement_rules.end_tiles(gate_image.unit_const, gate_image.x, gate_image.y)
+    tx, ty = min(ends, key=lambda t: (t[0] + 0.5 - rx) ** 2 + (t[1] + 0.5 - ry) ** 2)
+    return tx + piece.x % 1, ty + piece.y % 1
+
+
 def plan_mirror_units(
     mm,
     mode_id: int,
@@ -1172,7 +1211,12 @@ def plan_mirror_units(
     matching region_clipboard's convention -- a footprint-based test would let
     one building belong to two slices at once, which makes "one unit, one
     orbit" ill-defined. A building anchored just outside the slice whose
-    footprint spills in is caught by the straddle sweep instead.
+    footprint spills in is caught by the straddle sweep instead. The one
+    exception is a gate's paired corner piece (TASK-589): it takes its gate's
+    class, so a source-slice piece of a removed gate is removed and a
+    destination-slice piece of a source gate is kept, and it gets an image,
+    corner_piece() of the gate image's const, exactly where its gate gets
+    one, never judged by the straddle or landing checks on its own.
 
     Every unit outside the source slice is removed and re-created from the
     source, so the destination slices end up an exact copy rather than a
@@ -1215,16 +1259,22 @@ def plan_mirror_units(
     sources: list[object] = []
     removals: list[object] = []
     kept: list[object] = []
+    paired = _paired_pieces(units_by_player, width, height)
+    class_of: dict[int, list[object]] = {}
     for units in units_by_player:
         for unit in units:
             tx, ty = int(unit.x), int(unit.y)
-            if not (0 <= tx < width and 0 <= ty < height):
-                continue  # already off-map; nothing this operation can place
+            if not (0 <= tx < width and 0 <= ty < height) or id(unit) in paired:
+                continue  # already off-map (nothing to place), or a corner piece classed with its gate below
             index = ty * width + tx
             if index in unreachable:
-                kept.append(unit)
-                continue
-            (sources if index in source_indices else removals).append(unit)
+                target = kept
+            else:
+                target = sources if index in source_indices else removals
+            target.append(unit)
+            class_of[id(unit)] = target
+    for piece, gate in paired.values():
+        class_of[id(gate)].append(piece)
     passable = unit_kind.passable_eye_candy_consts()
     kept_tiles: set[tuple[int, int]] = set()
     for unit in kept:
@@ -1248,7 +1298,7 @@ def plan_mirror_units(
     passable_spots = {spot(u.unit_const, u.player, u.x, u.y) for u in sources if u.unit_const in passable}
     source_owners: dict[tuple[int, int], list[object]] = {}
     for unit in sources:
-        if unit.unit_const not in passable:
+        if unit.unit_const not in passable and id(unit) not in paired:
             for tile in render_units.unit_occupied_tiles(unit, width, height) or ():
                 source_owners.setdefault(tile, []).append(unit)
 
@@ -1291,7 +1341,18 @@ def plan_mirror_units(
     gates: list[object] = []
     reoriented: list[object] = []
     off_map: list[tuple[object, Element]] = []
+    piece_gates = {id(gate) for _piece, gate in paired.values()}
+    gate_images: dict[int, list[tuple[list[UnitImage], int, UnitImage]]] = {}
+
+    def emit(target: list[UnitImage], unit, index: int, element: Element, new_const: int, x: float, y: float) -> None:
+        image = image_of(unit, index, element, new_const, x, y)
+        target.append(image)
+        if id(unit) in piece_gates:
+            gate_images.setdefault(id(unit), []).append((target, index, image))
+
     for unit in sources:
+        if id(unit) in paired:
+            continue  # imaged with its gate, after this loop
         span_x, span_y = tile_span(unit.unit_const, render_units.NON_BUILDING_SPAN)
         is_gate = gate_orientation.is_gate(unit.unit_const)
         has_siblings = is_gate or object_orientation.has_siblings(unit.unit_const)
@@ -1325,7 +1386,7 @@ def plan_mirror_units(
                 off_map.append((unit, element))
                 continue
             changed = reoriented if not is_gate else gates
-            # A DE bridge end reversed in place (r2, mx, my) keeps its const but not its frame.
+            # A DE bridge piece that keeps its const (a reversed end, any square piece) may still turn its frame.
             turned = new_const != unit.unit_const or (
                 frame_turns(unit.unit_const)
                 and _image_rotation(unit, element, file_radian) != float(unit.rotation)
@@ -1347,7 +1408,7 @@ def plan_mirror_units(
                     straddling.append(unit)
                 if tiles:
                     blame(unit, unit, sorted(tiles)[0])
-                overlapping.append(image_of(unit, index, element, new_const, x, y))
+                emit(overlapping, unit, index, element, new_const, x, y)
                 continue
             if hits:
                 # An image overlapping a KEPT source unit means the source's
@@ -1360,9 +1421,14 @@ def plan_mirror_units(
                 for tile in hits:
                     for owner in source_owners[tile]:
                         blame(unit, owner, tile)
-                overlapping.append(image_of(unit, index, element, new_const, x, y))
+                emit(overlapping, unit, index, element, new_const, x, y)
                 continue
-            images.append(image_of(unit, index, element, new_const, x, y))
+            emit(images, unit, index, element, new_const, x, y)
+    for piece, gate in paired.values():
+        for target, index, gate_image in gate_images.get(id(gate), ()):
+            x, y = _piece_image_position(piece, gate_image, n)
+            const = gate_orientation.corner_piece(gate_image.unit_const) or piece.unit_const
+            target.append(image_of(piece, index, gate_image.element, const, x, y))
     if overlaps == OVERLAPS_PLACE:
         # Last, so "place anyway" puts each copy exactly where the mirror sends it.
         images.extend(overlapping)

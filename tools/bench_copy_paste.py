@@ -1,15 +1,17 @@
 #!/usr/bin/env python3
 """Copy Region and Paste Region cost on a real map: one copy of --region,
 then one paste per --anchors entry, each with Terrain, Elevation and Units
-checked (Elevation unchecked under --no-elevation). With --undo, each paste
-is followed by an undo and a redo. Informational only, never pass/fail,
+checked (Elevation unchecked under --no-elevation). With --move DX,DY, each
+paste is then moved by (DX, DY) as Move Region does (on_region_move()), before
+any --undo. With --undo, each paste is followed by an undo and a redo. Informational only, never pass/fail,
 like bench_stroke_end.py.
 
 Drives a real offscreen ViewerWindow (testkit.qt_window.stepped_window) with
 the install pinned and settings isolated to a throwaway dir, Perf Trace on.
 Per action (copy, paste, undo, redo) it prints:
 
-  call       the handler's own wall time (copy_region() / paste_region() / undo() / redo())
+  call       the handler's own wall time (copy_region() / paste_region() / on_region_move() / undo() / redo())
+  refused    for a move: its perf op count and the splice_refused= tokens per op
   first_pe   the first QApplication.processEvents() after it: the repaint
   paint      every MapCanvasItem.paint until the canvas goes quiet
   counts     level builds and installs per mip, in the op line and in the view
@@ -41,12 +43,13 @@ of this script times a baseline worktree and a lane branch alike.
 Usage (from a DEscape checkout root):
   .venv/bin/python tools/bench_copy_paste.py [scenario] [--root DIR] [--style Stepped]
       [--scale 0.25] [--preset small|big] [--region 80,10,148,60]
-      [--anchors 160,10;160,70;...] [--sprites on|off] [--iso on|off] [--undo] [--no-elevation]
+      [--anchors 160,10;160,70;...] [--sprites on|off] [--iso on|off] [--move 3,0] [--undo] [--no-elevation]
 """
 
 from __future__ import annotations
 
 import argparse
+import gc
 import os
 import re
 import subprocess
@@ -116,12 +119,48 @@ def _format_counts(counts: Counter) -> str:
     return " ".join(f"{mip} {kind} {n}" for (mip, kind), n in sorted(counts.items())) or "none"
 
 
-def _timed(label: str, kind: str, paints: list, action, totals: dict) -> None:
+class _GcTrace:
+    """--gc-trace: every gen-2 collection's perf_counter start/end, via gc.callbacks."""
+
+    def __init__(self) -> None:
+        self.full: list[tuple[float, float, int]] = []
+        self._start: float | None = None
+
+    def __call__(self, phase: str, info: dict) -> None:
+        if info.get("generation") != 2:
+            return
+        if phase == "start":
+            self._start = time.perf_counter()
+        elif self._start is not None:
+            self.full.append((self._start, time.perf_counter(), info.get("collected", 0)))
+            self._start = None
+
+    def place(self, marks: list[tuple[str, float]], since: int) -> list[str]:
+        """Each gen-2 collection after index `since`, named by the window it began in."""
+        out = []
+        for start, end, freed in self.full[since:]:
+            where = "before"
+            for name, t in marks:
+                if start >= t:
+                    where = name
+            out.append(f"{where} {(end - start) * 1000:.1f}ms freed {freed}")
+        return out
+
+
+def _rss_mb() -> float:
+    with open("/proc/self/statm") as f:
+        return int(f.read().split()[1]) * os.sysconf("SC_PAGE_SIZE") / 2**20
+
+
+def _timed(
+    label: str, kind: str, paints: list, action, totals: dict, gc_trace=None, gap_s: float = 0.3, burst: bool = False
+) -> None:
     from PyQt5.QtWidgets import QApplication
 
     from descape import debug_log
 
-    _pump(0.3)
+    since = len(gc_trace.full) if gc_trace else 0
+    _pump(gap_s)
     _perf_lines()
     debug_log.clear()
     del paints[:]
@@ -130,10 +169,24 @@ def _timed(label: str, kind: str, paints: list, action, totals: dict) -> None:
     call_ms = (time.perf_counter() - t0) * 1000
     t1 = time.perf_counter()
     QApplication.processEvents()
-    first_pe_ms = (time.perf_counter() - t1) * 1000
+    t2 = time.perf_counter()
+    first_pe_ms = (t2 - t1) * 1000
     _pump_until_quiet(paints)
-    _pump(WARM_PUMP_S)
+    t3 = time.perf_counter()
+    if not burst or gap_s >= WARM_PUMP_S:  # isolated ops keep the default run's warm pump
+        _pump(WARM_PUMP_S)
     print(f"  {label}: call {call_ms:.1f}ms  first_pe {first_pe_ms:.1f}ms  paint {sum(paints):.1f}ms ({len(paints)})")
+    if gc_trace is not None:
+        marks = [("call", t0), ("first_pe", t1), ("paints", t2), ("after", t3)]
+        full = gc_trace.place(marks, since)
+        print(f"    gen2: {'; '.join(full) or 'none'}  rss {_rss_mb():.0f} MB")
+        slot = totals.setdefault("gen2", Counter())
+        for entry in full:
+            where, ms = entry.split()[0], float(entry.split()[1][:-2])
+            slot[(kind, where, ms >= 30)] += 1
+        for line in debug_log.get_log_text().splitlines():
+            if "warm gc:" in line:
+                print(f"    {line}")
     lines = _perf_lines()
     op_counts: Counter = Counter()
     view_counts: Counter = Counter()
@@ -145,6 +198,10 @@ def _timed(label: str, kind: str, paints: list, action, totals: dict) -> None:
     print(f"    counts op: {_format_counts(op_counts)} | view: {_format_counts(view_counts)}")
     for line in lines:
         print(f"    {line}")
+    if kind == "move":
+        ops = [line for line in lines if "perf op " in line]
+        refused = [line.count("splice_refused=") for line in ops]
+        print(f"    move: {len(ops)} perf op line(s), splice_refused per op {refused}")
     slot = totals.setdefault(kind, {"n": 0, "op": Counter(), "view": Counter()})
     slot["n"] += 1
     slot["op"] += op_counts
@@ -167,14 +224,23 @@ def main() -> None:
     parser.add_argument("--anchors", help="x,y;x,y;... paste top-left tiles; overrides the preset's")
     parser.add_argument("--sprites", choices=("on", "off"), default="on")
     parser.add_argument("--iso", choices=("on", "off"), default="on", help="off: top-down Flat (Flat only)")
+    parser.add_argument("--move", help="DX,DY: move each paste by this many tiles right after it")
     parser.add_argument("--undo", action="store_true", help="undo, then redo, after each paste")
     parser.add_argument("--no-elevation", action="store_true", help="paste terrain and units only")
+    parser.add_argument("--gc-trace", action="store_true", help="time every gen-2 collection and say where it began")
+    parser.add_argument(
+        "--burst", type=float, metavar="GAP_S", help="--gc-trace: GAP_S between ops, no warm pump between them"
+    )
+    parser.add_argument("--tail", type=float, default=0.0, help="--gc-trace: seconds of quiet pump after the last op")
     args = parser.parse_args()
+    if (args.burst is not None or args.tail) and not args.gc_trace:
+        parser.error("--burst and --tail need --gc-trace")
     if args.iso == "off" and args.style != "Flat":
         parser.error("--iso off is for --style Flat (top-down Flat)")
     preset_region, preset_anchors = PRESETS[args.preset]
     region = _parse_box(args.region or preset_region)
     anchors = [_parse_box(a) for a in (args.anchors or preset_anchors).split(";") if a.strip()]
+    move = _parse_box(args.move) if args.move else None
 
     root = (args.root or TOOL_ROOT).resolve()
     sys.path.insert(0, str(root))
@@ -207,6 +273,7 @@ def main() -> None:
                 paints.append((time.perf_counter() - t0) * 1000)
 
         viewer_canvas.MapCanvasItem.paint = timed_paint
+        trace = None
         window = qt_window.stepped_window(args.scenario, show=False)
         try:
             # Before the style switch, as the tests do: Flat with Isometric View on renders through Stepped's cache.
@@ -229,7 +296,7 @@ def main() -> None:
             print(
                 f"{args.scenario.name} style={args.style} iso={args.iso} cache={type(window._cache).__name__} "
                 f"scale={args.scale} sprites={args.sprites} "
-                f"preset={args.preset} elevation={'off' if args.no_elevation else 'on'} undo={args.undo} "
+                f"preset={args.preset} elevation={'off' if args.no_elevation else 'on'} move={args.move} undo={args.undo} "
                 f"units {units} visible mip {target and target[0]} region {region}",
                 flush=True,
             )
@@ -238,24 +305,62 @@ def main() -> None:
             window.paste_units_check.setChecked(True)
             perf_trace.enable(True)
             window.on_region_selected(region)
-            _timed("copy", "copy", paints, window.copy_region, totals)
+            trace = _GcTrace() if args.gc_trace else None
+            if trace is not None:
+                gc.callbacks.append(trace)
+                print(f"gc-trace: threshold {gc.get_threshold()} burst {args.burst} tail {args.tail}", flush=True)
+            gap = 0.3 if args.burst is None else args.burst
+            burst = args.burst is not None
+            _timed("copy", "copy", paints, window.copy_region, totals, trace)
             w, h = x1 - x0, y1 - y0
             for ax, ay in anchors:
-                view.center_on_tile(ax + w // 2, ay + h // 2)
-                _pump(2.0)
+                if args.burst is None:
+                    view.center_on_tile(ax + w // 2, ay + h // 2)
+                    _pump(2.0)
                 window._hover_tile = (ax, ay)
-                _timed(f"paste at ({ax}, {ay})", "paste", paints, window.paste_region, totals)
+                _timed(f"paste at ({ax}, {ay})", "paste", paints, window.paste_region, totals, trace, gap, burst)
+                if move is not None:
+                    # Before any undo: a plain undo lapses the armed paste and a plain redo never re-arms it.
+                    assert window._paste_move is not None, "the paste is not armed, so a move would be a no-op"
+                    _timed(
+                        f"move {move} at ({ax}, {ay})",
+                        "move",
+                        paints,
+                        lambda: window.on_region_move(*move),
+                        totals,
+                        trace,
+                        gap,
+                        burst,
+                    )
                 if args.undo:
-                    _timed(f"undo at ({ax}, {ay})", "undo", paints, window.undo, totals)
-                    _timed(f"redo at ({ax}, {ay})", "redo", paints, window.redo, totals)
+                    _timed(f"undo at ({ax}, {ay})", "undo", paints, window.undo, totals, trace, gap, burst)
+                    _timed(f"redo at ({ax}, {ay})", "redo", paints, window.redo, totals, trace, gap, burst)
+            if trace is not None and args.tail:
+                since = len(trace.full)
+                from descape import debug_log
+
+                debug_log.clear()
+                _pump(args.tail)
+                tail = trace.place([("tail", 0.0)], since)
+                print(f"  tail {args.tail:.1f}s: gen2 {'; '.join(tail) or 'none'}  rss {_rss_mb():.0f} MB")
+                for line in debug_log.get_log_text().splitlines():
+                    if "warm gc:" in line:
+                        print(f"    {line}")
         finally:
+            if trace is not None:
+                gc.callbacks.remove(trace)
             viewer_canvas.MapCanvasItem.paint = orig_paint
             perf_trace.enable(False)
             window.edit_history.mark_saved()
             window.close()
     print("summary (level events per action, summed):")
+    gen2 = totals.pop("gen2", None)
     for kind, slot in totals.items():
         print(f"  {kind} x{slot['n']}: op {_format_counts(slot['op'])} | view {_format_counts(slot['view'])}")
+    if gen2 is not None:
+        print("gen-2 collections by op and window (>=30ms marked *):")
+        for (kind, where, big), n in sorted(gen2.items()):
+            print(f"  {kind} {where}{' *' if big else ''}: {n}")
 
 
 if __name__ == "__main__":

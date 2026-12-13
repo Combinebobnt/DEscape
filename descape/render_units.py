@@ -30,6 +30,7 @@ from descape.terrain_palette import (
     tile_span,
 )
 from descape.unit_filter import UnitFilter
+from descape.wall_override_state import WallOverrideState
 
 NON_BUILDING_SPAN = (1, 1)
 
@@ -402,9 +403,12 @@ def stored_rotation(player_id: int, unit) -> float:
 # memoized function below, so neither can be invalidated by the other's
 # writes. `scenario.unit_gen` (see LoadedScenario.unit_gen's own docstring for
 # exactly what bumps it) and game_dataset.generation() are the invalidation key.
-# _OWN_TILE_INDEX_MEMO holds the OwnTileIndex itself, whose own `gen` is its key.
+# _OWN_TILE_INDEX_MEMO holds the OwnTileIndex itself, whose own `gen` is its key;
+# _WALL_STATE_MEMO the WallOverrideState, spliced by UnitEditModel like the index.
+# _WALL_OVERRIDES_MEMO is only for a document whose trees or ids draw overrides too.
 _ANCHOR_TILES_MEMO: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()
 _WALL_OVERRIDES_MEMO: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()
+_WALL_STATE_MEMO: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()
 _OWN_TILE_INDEX_MEMO: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()
 _GARRISON_HOSTS_MEMO: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()
 
@@ -491,20 +495,52 @@ def garrison_host_ids(scenario) -> frozenset[int]:
 
 
 def wall_variant_rotation_overrides(scenario) -> dict[tuple[int, int], float]:
-    """Memoized wrapper (Batch D's D1b) around _wall_variant_rotation_
-    overrides_uncached() below, plus a legacy file's tree variants and an
-    id-mapped file's spread variants (_wall_overrides_and_verdict()) -- signature unchanged, so
-    tests/test_wall_connectivity.py's `"unit_filter" not in inspect.
-    signature(wall_variant_rotation_overrides)` assertion still holds."""
+    """The draw-only overrides of _wall_overrides_and_verdict() below: kept
+    current through UnitEditModel's deltas, so a unit edit costs no walk.
+    Signature unchanged, so tests/test_wall_connectivity.py's `"unit_filter"
+    not in inspect.signature(wall_variant_rotation_overrides)` still holds.
+    The same dict object until an edit changes a shape or moves a key."""
     return _wall_overrides_and_verdict(scenario)[0]
 
 
 def walls_file_is_radian(scenario) -> bool:
     """The file-wide verdict the overrides were drawn under
-    (unit_sprites.file_is_radian() over every eligible wall), a by-product of
-    the same memoized walk. render_cache's wall_verdict_flipped() compares it
+    (unit_sprites.file_is_radian() over every eligible wall), read from the
+    same state as the overrides. render_cache's wall_verdict_flipped() compares it
     with the verdict its unit sources were built against (TASK-583)."""
     return _wall_overrides_and_verdict(scenario)[1]
+
+
+def _wall_state_key(scenario):
+    gen = getattr(scenario, "unit_gen", None)
+    if gen is None:
+        return None
+    mm = scenario.map_manager
+    return gen, mm.map_width, mm.map_height, game_dataset.generation()
+
+
+_OWNER_FREE: list = [None, False]  # [game_dataset.generation(), answer]
+
+
+def _walls_owner_free() -> bool:
+    """Whether every wall const's stored rotation is owner-independent under the
+    tables in effect (a data mod's included), as the spliced state assumes."""
+    gen = game_dataset.generation()
+    if _OWNER_FREE[0] != gen:
+        _OWNER_FREE[:] = [gen, all(unit_sprites.rotation_is_variant(c) for c in unit_sprites.wall_family_consts())]
+    return _OWNER_FREE[1]
+
+
+def live_wall_override_state(scenario) -> WallOverrideState | None:
+    """The memoized wall state only while it is current, never building one:
+    the edit model's accessor, so a stale state never takes a delta."""
+    key = _wall_state_key(scenario)
+    if key is None:
+        return None
+    state = _WALL_STATE_MEMO.get(scenario)
+    if state is not None and state.key == key and state.is_live():
+        return state
+    return None
 
 
 def _wall_overrides_and_verdict(scenario) -> tuple[dict[tuple[int, int], float], bool]:
@@ -512,13 +548,28 @@ def _wall_overrides_and_verdict(scenario) -> tuple[dict[tuple[int, int], float],
     tree variants (legacy_import.drawn_rotation_overrides()), plus an
     id-mapped file's spread variants (id_map.drawn_variant_overrides()). Keys
     cannot collide: no tree or cyclable const is rotation_variant_eligible(),
-    and the legacy trees never apply to an id-mapped file's band."""
-    def compute():
-        overrides, radian = _wall_overrides_and_verdict_uncached(scenario)
-        extra = {**legacy_import.drawn_rotation_overrides(scenario), **id_map.drawn_variant_overrides(scenario)}
-        return ({**overrides, **extra} if extra else overrides), radian
+    and the legacy trees never apply to an id-mapped file's band.
 
-    return _unit_gen_cached(_WALL_OVERRIDES_MEMO, scenario, compute)
+    Wall shapes alone come from the spliced WallOverrideState
+    (descape/wall_override_state.py). A document with tree or id overrides, small
+    and rarely unit-edited, keeps the per-unit_gen memo of the whole walk."""
+    if (
+        getattr(scenario, "unit_gen", None) is None
+        or legacy_import.applies(scenario)
+        or getattr(scenario, "id_map", None) is not None
+        or not _walls_owner_free()
+    ):
+
+        def compute():
+            overrides, radian = _wall_overrides_and_verdict_uncached(scenario)
+            extra = {**legacy_import.drawn_rotation_overrides(scenario), **id_map.drawn_variant_overrides(scenario)}
+            return ({**overrides, **extra} if extra else overrides), radian
+
+        return _unit_gen_cached(_WALL_OVERRIDES_MEMO, scenario, compute)
+    state = live_wall_override_state(scenario)
+    if state is None:
+        state = _WALL_STATE_MEMO[scenario] = WallOverrideState.build(scenario, _wall_state_key(scenario))
+    return state.view(), state.radian
 
 
 def _wall_variant_rotation_overrides_uncached(scenario) -> dict[tuple[int, int], float]:
@@ -619,7 +670,7 @@ def _unit_color(unit, player_color: tuple[int, int, int]) -> tuple[int, int, int
     colored by owning player -- all regardless of owner, matching AoE2's own
     minimap for the first two categories.
 
-    A unit whose Unit State is not Alive takes unit_state.ghost_mark() of
+    A ghosted unit (unit_state.is_ghosted()) takes unit_state.ghost_mark() of
     that colour, opaque, so every mark painter fades it with no lerp of its
     own. An invisible object's box is an editor marker and keeps its colour."""
     color = kind_mark_color(unit.unit_const, player_color)

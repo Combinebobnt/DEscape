@@ -13,7 +13,9 @@ wall_index_image() (integer-encoded files only), a gate through
 reorient_gate_const(), a bridge (1x1 wooden pieces too), chain, longhouse
 or blocker through reorient_object_const() (object_orientation.py's
 siblings, a bridge's ends included), a DE bridge piece's frame through
-reorient_piece_frame(), and every other rotation is copied verbatim.
+reorient_piece_frame(), and every other rotation is copied verbatim. A gate's
+corner piece in the same block and player takes gate_orientation.corner_piece()
+of its gate's image (placement_rules.corner_pairs(), TASK-589).
 
 Only the eight D4 elements, which are exact on the tile lattice. The block sits
 in block-local coordinates on an N x N square, N = max(width, height), the
@@ -32,6 +34,7 @@ from descape import (
     gate_orientation,
     mirror_tools,
     object_orientation,
+    placement_rules,
     render_units,
     unit_rotation,
     unit_sprites,
@@ -129,7 +132,7 @@ def transform_block(block: RegionBlock, element: str, file_radian: bool) -> Bloc
         elevations = tuple(block.elevations[i] for i in order)
         layers = tuple(block.layers[i] for i in order)
 
-    images = unit_images(block.units, element, w, h, file_radian)
+    images = unit_images(_local_units(block.units), element, w, h, file_radian)
     units = [
         replace(unit, unit_const=unit_const, dx=x, dy=y, rotation=rotation)
         for unit, (unit_const, x, y, rotation) in zip(block.units, images, strict=True)
@@ -147,6 +150,22 @@ def transform_block(block: RegionBlock, element: str, file_radian: bool) -> Bloc
         mapped=block.mapped,
     )
     return BlockTransform(result, kept)
+
+
+def _local_units(units) -> list[LocalUnit]:
+    """`units` as LocalUnits, each corner piece paired with its gate in the
+    same player's rows (placement_rules.corner_pairs(), TASK-589)."""
+    by_player: dict[int, list[int]] = {}
+    for index, unit in enumerate(units):
+        by_player.setdefault(unit.player, []).append(index)
+    gate_of: dict[int, int] = {}
+    for indices in by_player.values():
+        pairs = placement_rules.corner_pairs([(units[i].unit_const, units[i].dx, units[i].dy) for i in indices])
+        gate_of.update((indices[piece], indices[gate]) for piece, gate in pairs.items())
+    return [
+        LocalUnit(u.unit_const, u.rotation, u.dx, u.dy, u.garrison_slot, gate_of.get(i, -1))
+        for i, u in enumerate(units)
+    ]
 
 
 def pivot2_of(anchor: tuple[int, int], block: RegionBlock) -> tuple[int, int]:

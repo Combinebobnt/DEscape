@@ -32,6 +32,10 @@ wrong parity for its span on 11/21 (INFO, the game writes those), and units
 off their tile centre on 6/21 (player) and 7/21 (GAIA), both INFO.
 Decorations, trees, fish and cliffs are left out on purpose.
 
+The map-edge check (GH #152) reports what AoE2:DE moved in its own editor
+(map_edge's docstring has the measurement): a unit closer to the edge than
+its collision size fires on 0/21 examples/ files, so it is a WARNING.
+
 A GAIA-only object (unit_kind.gaia_only_consts(), the set Place Unit gives
 to GAIA and no owner change gives to a player: resources, trees, Ruins and
 the Gunpowder Keg, plus what each game's editor lists only for GAIA, GH #32:
@@ -110,6 +114,7 @@ from descape import (
     command_buttons,
     garrison,
     library_compat,
+    map_edge,
     object_catalog,
     placement_rules,
     train_locations,
@@ -158,19 +163,54 @@ _MADE_CONST_ATTRIBUTES = {EffectId.CREATE_OBJECT: "object_list_unit_id", EffectI
 # -- checks -----------------------------------------------------------------
 
 
-def check_off_map_units(loaded: LoadedScenario) -> CheckResult:
+def _off_map(unit, w: int, h: int) -> bool:
+    # unit_tile_bounds() truncates, so it puts x = -0.5 on tile 0; the render relies on that, these checks do not.
+    return unit.x < 0 or unit.y < 0 or unit_tile_bounds(unit, w, h) is None
+
+
+def _pulled_in_clause(unit, w: int, h: int, foreign_data: str) -> str:
+    point = None if foreign_data else map_edge.landing(unit.unit_const, unit.x, unit.y, w, h)
+    return "" if point is None else f"; the game pulls it onto the map at ({point[0]:g}, {point[1]:g})"
+
+
+def check_off_map_units(loaded: LoadedScenario, foreign_data: str = "") -> CheckResult:
+    """Where the game's measured edge rule moves one (map_edge), the message
+    says where it lands; under another game's data it does not."""
     label = "Off-map units"
     mm = loaded.map_manager
+    w, h = mm.map_width, mm.map_height
     findings = [
         Finding(
             f"Player {player_id} unit {unit.unit_const} (id {unit.reference_id}) at "
-            f"({unit.x:g}, {unit.y:g}) is outside the map",
+            f"({unit.x:g}, {unit.y:g}) is outside the map{_pulled_in_clause(unit, w, h, foreign_data)}",
             "warning",
             unit_key=(player_id, unit.reference_id),
         )
         for player_id, unit in _all_units(loaded)
-        if unit_tile_bounds(unit, mm.map_width, mm.map_height) is None
+        if _off_map(unit, w, h)
     ]
+    return _capped(label, findings)
+
+
+def check_edge_units(loaded: LoadedScenario, foreign_data: str = "") -> CheckResult:
+    """An on-map, non-garrisoned object the game moves when it loads the
+    scenario, by map_edge's measured rule. Unavailable for a game with no
+    measured rule and under another game's data."""
+    label = "Units the game moves in from the map edge"
+    if foreign_data:
+        return CheckResult(label, unavailable=foreign_data)
+    if not map_edge.available():
+        return CheckResult(label, unavailable="the game's edge rule is not measured for this game")
+    mm = loaded.map_manager
+    w, h = mm.map_width, mm.map_height
+    findings = []
+    for player_id, unit in _all_units(loaded):
+        if _read(unit, "garrisoned_in_id") not in (None, -1) or _off_map(unit, w, h):
+            continue
+        point = map_edge.landing(unit.unit_const, unit.x, unit.y, w, h)
+        if point is not None:
+            message = f" is too close to the map edge; the game moves it to ({point[0]:g}, {point[1]:g})"
+            findings.append(_placed("unit", player_id, unit, message, "warning"))
     return _capped(label, findings)
 
 
@@ -881,6 +921,7 @@ CHECKS: tuple[tuple[str, Callable[[LoadedScenario], CheckResult]], ...] = (
     ("elevation", check_elevation),
     ("unknown_terrains", check_unknown_terrains),
     ("off_map_units", check_off_map_units),
+    ("edge_units", check_edge_units),
     ("off_grid_buildings", check_off_grid_buildings),
     ("off_grid_player_units", check_off_grid_player_units),
     ("off_grid_gaia_units", check_off_grid_gaia_units),
@@ -924,7 +965,7 @@ def analyze(
     checks["unit_ids"] = partial(check_unit_ids, next_unit_id=next_unit_id)
     checks["undefined_player_units"] = partial(check_undefined_player_units, defined_players=defined_players)
     checks["trigger_players"] = partial(check_trigger_players, defined_players=defined_players)
-    for name in ("unknown_objects", "unknown_terrains", "garrison_fit"):
+    for name in ("unknown_objects", "unknown_terrains", "garrison_fit", "off_map_units", "edge_units"):
         checks[name] = partial(checks[name], foreign_data=foreign_data)
     return _with_trigger_refs(AnalysisReport(tuple(check(loaded) for check in checks.values())), loaded)
 

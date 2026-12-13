@@ -17,6 +17,7 @@ from PyQt5.QtWidgets import (
     QVBoxLayout,
 )
 
+from descape import key_tips
 from descape.scenario_io import (
     parse_triggers,
 )
@@ -94,6 +95,7 @@ class VariablesDialog(QDialog):
 
         for action in self._keybind_actions.values():
             self.addAction(action)
+        key_tips.follow_variable_buttons(self, self._keybind_actions)
         self.set_variables([], editable=False)
 
     def set_variables(self, variables, editable: bool) -> None:

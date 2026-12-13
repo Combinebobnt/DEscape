@@ -430,6 +430,8 @@ _FLAT_1X1_ICON_HASHES = {
 }
 
 
+# A refactor golden: full suite only (tests/TEST_STRATEGY.md, Admission).
+@pytest.mark.slow
 @pytest.mark.parametrize(("category", "w", "h"), list(_FLAT_1X1_ICON_HASHES))
 def test_a_1x1_flat_marker_icon_matches_its_pre_badge_hash(category, w, h):
     const = {"invisible": INVISIBLE_OBJECT_A, "revealer": MAP_REVEALER, "blocker": BLOCKER, "other": EMPTY_TC_ANNEX}[category]

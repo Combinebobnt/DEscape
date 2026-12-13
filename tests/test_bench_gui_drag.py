@@ -10,6 +10,9 @@ import pytest
 
 from tools import bench_gui_drag
 
+# A tool's own test: full suite only (tests/TEST_STRATEGY.md, Admission).
+pytestmark = pytest.mark.slow
+
 # Shaped on a real Sloped run's debug log, timestamps stripped.
 _SECTIONS = {
     "load": [

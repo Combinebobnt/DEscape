@@ -232,6 +232,7 @@ class _MapViewInputMixin:
             self._stroke_gc_paused = False
             gc.enable()
 
+    @gc_hold.editing()  # entered before resume_stroke_gc(), so the release's own work is held too
     def _end_stroke(self) -> None:
         # The release span: the drag line's wall covers it up to the stroke-end flush.
         with perf_trace.span("release"):
@@ -657,13 +658,14 @@ class _MapViewInputMixin:
         # say -- falls through to a no-op rather than committing.
         if self._shape_drag_live():
             if event.button() == Qt.LeftButton and self._shape_anchor is not None:
-                tiles = self._shape_tiles(preview=False)
-                latch = self._shape_latch
-                # A macro step stores the raw directed span and Shift (TASK-261): a snapped end can leave the map.
-                span, shift = (*self._shape_anchor, *self._shape_end), bool(self._shape_modifiers & Qt.ShiftModifier)
-                self._cancel_shape()
-                if tiles:
-                    self._on_shape_commit(tiles, latch=latch, span=span, shift=shift)
+                with gc_hold.editing():
+                    tiles = self._shape_tiles(preview=False)
+                    latch = self._shape_latch
+                    # A macro step stores the raw directed span and Shift (TASK-261): a snapped end can leave the map.
+                    span, shift = (*self._shape_anchor, *self._shape_end), bool(self._shape_modifiers & Qt.ShiftModifier)
+                    self._cancel_shape()
+                    if tiles:
+                        self._on_shape_commit(tiles, latch=latch, span=span, shift=shift)
             return
         # b1.5's move-by-drag: the matching half of the press-time bookkeeping
         # above. Cleared unconditionally either way -- a drag is decided once,

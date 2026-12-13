@@ -176,6 +176,8 @@ def _twins(style: str, pool_):
 
 @pytest.mark.parametrize("form", ["rects", "patch"])
 @pytest.mark.parametrize("style", ["stepped", "sloped"])
+@pytest.mark.quick_keep(style="stepped", form="rects")
+@pytest.mark.quick_keep(style="sloped", form="patch")
 def test_a_pooled_patch_equals_its_serial_twin_and_a_fresh_cache(
     native_kernel, sprite_install, fake_farm, synthetic_textures, blend_install, pool, slice_threads, style, form,  # noqa: F811
 ):
@@ -287,6 +289,8 @@ def test_evicting_levels_evict_the_serial_keys_and_a_stale_visible_level_builds_
 
 @pytest.mark.parametrize("path", ["pool", "worker", "inline"])
 @pytest.mark.parametrize("how", ["prepare-none", "run-false", "run-raises"])
+@pytest.mark.quick_keep(how="prepare-none", path="pool")
+@pytest.mark.quick_keep(how="run-raises", path="inline")
 def test_a_declined_slice_composites_synchronously_exactly_once(
     native_kernel, sprite_install, fake_farm, synthetic_textures, pool, monkeypatch, how, path,  # noqa: F811
 ):

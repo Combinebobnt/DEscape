@@ -41,7 +41,7 @@ from pathlib import Path
 import platformdirs
 import yaml
 
-from descape import debug_log, game_dataset, games, mask_queue, perf_trace
+from descape import blend_atlas, debug_log, game_dataset, games, mask_queue, perf_trace
 
 APP_NAME = "DEscape"
 
@@ -135,8 +135,8 @@ def crop_source(arr, tile_px: int):
         _wrap_padded[key] = (weakref.ref(arr, _drop), padded)
     return padded
 
-# TASK-143 terrain blending. blendomatic_x1.dat holds the neighbour-transition
-# alpha masks; terrain/masks/*.png the layer ("Layering Mode") overlay masks.
+# TASK-143 terrain blending. blendomatic_x1.dat holds the fallback neighbour-transition alpha
+# masks (blend_atlas has DE's own); terrain/masks/*.png the layer ("Layering Mode") overlay masks.
 BLENDOMATIC_SUBPATH = "resources/_common/dat/blendomatic_x1.dat"
 TERRAIN_MASK_SUBPATH = "resources/_common/terrain/masks"
 # Each blendomatic tile is a 97x49 diamond stored row by row, row r holding
@@ -309,6 +309,7 @@ def clear_install_caches(changed: frozenset[str] | None = None) -> None:
     clear_art_caches(changed)
     if not keeps_files:
         get_blendomatic.cache_clear()
+        blend_atlas.clear_caches()
         get_blend_mask.cache_clear()
         get_terrain_mask_array.cache_clear()
         _sized_terrain_mask.cache_clear()
@@ -1234,15 +1235,23 @@ def blendomatic_square_gather(tile_px: int):
     return gather
 
 
-# Covers the whole key space (TASK-031.85 D6): 9 modes x 31 tiles x the 7 tile sizes of every quality's ladders is 1,953.
-@lru_cache(maxsize=2048)
 def get_blend_mask(mode: int, tile_index: int, tile_px: int):
-    """Blendomatic tile (mode, tile_index) resampled onto the square
-    tile_px x tile_px block every terrain style starts from, as a read-only
-    uint8 array of own-weight alpha 0..128, faded to 0 along its bleeding
-    edges (terrain_blend.fade_bleeding_edges()) and with every other edge
-    conformed to its vertex profile (terrain_blend.conform_edges()). None
-    without get_blendomatic()."""
+    """The own-weight alpha 0..128 a neighbour entry (mode, tile_index)
+    blends through, as a read-only (tile_px, tile_px) uint8 array on the
+    square block every terrain style starts from. A tile index at or past
+    blend_atlas.BASE is a terrain/blends atlas mask (blend_atlas.mask(), its
+    own cache), None without that atlas. Below it, blendomatic tile (mode,
+    tile_index) resampled, faded to 0 along its bleeding edges
+    (terrain_blend.fade_bleeding_edges()) and every other edge conformed
+    (terrain_blend.conform_edges()), None without get_blendomatic()."""
+    if tile_index >= blend_atlas.BASE:
+        return blend_atlas.mask(mode, tile_index, tile_px)
+    return _blendomatic_mask(mode, tile_index, tile_px)
+
+
+# Covers blendomatic's whole key space (TASK-031.85 D6) over the 7 tile sizes of every quality's ladders: 9 modes x 31.
+@lru_cache(maxsize=2048)
+def _blendomatic_mask(mode: int, tile_index: int, tile_px: int):
     from descape import terrain_blend
 
     tiles = get_blendomatic()
@@ -1252,6 +1261,11 @@ def get_blend_mask(mode: int, tile_index: int, tile_px: int):
     mask = terrain_blend.conform_edges(mask, tile_index)
     mask.flags.writeable = False
     return mask
+
+
+# Both caches behind get_blend_mask(), under the names its callers and wrappers use.
+get_blend_mask.cache_info = lambda: blend_atlas.cache_info(_blendomatic_mask.cache_info())
+get_blend_mask.cache_clear = lambda: (_blendomatic_mask.cache_clear(), blend_atlas.clear_masks())[0]
 
 
 # (name, size) pairs terrain_mask_at() has returned since the last clear_install_caches().

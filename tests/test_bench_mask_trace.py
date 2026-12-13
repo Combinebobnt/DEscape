@@ -16,6 +16,9 @@ from descape.mask_queue import MaskQueue
 from tools import bench_gui_zoom as bz
 from tools import bench_mask_trace
 
+# A tool's own test: full suite only (tests/TEST_STRATEGY.md, Admission).
+pytestmark = pytest.mark.slow
+
 
 @pytest.fixture
 def rec():

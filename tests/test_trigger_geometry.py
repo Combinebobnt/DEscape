@@ -295,8 +295,9 @@ def test_an_unset_const_or_a_half_set_location_creates_nothing_and_a_task_object
 
 
 # Per file, (areas, half-set coordinate groups), or None where parse_triggers()
-# gives up. The plan measured the 20 files before the 1.59 example joined.
+# gives up. The plan measured the 20 files before the 1.59 examples joined.
 _JOINED_AFTER_THE_PLAN = "8tp3w9j.aoe2scenario"
+_JOINED_LATER = {_JOINED_AFTER_THE_PLAN, "task556_game_saved.aoe2scenario"}
 _GEOMETRY_PER_FILE = {
     "0_June_Event_Scenario.aoe2scenario": (9, 0),
     "2_Joan_coop_1_v0_13.aoe2scenario": None,
@@ -320,12 +321,13 @@ _GEOMETRY_PER_FILE = {
     "blank_map.aoe2scenario": (0, 0),
     "old-allies-final-v2.aoe2scenario": (895, 0),
     "ring75_v0_scx_resaved.aoe2scenario": (0, 0),
+    "task556_game_saved.aoe2scenario": (0, 0),
 }
 
 
 def test_the_per_file_geometry_table_sums_to_the_plan() -> None:
     """The plan's measurements: 16 of 20 files parse triggers, 1428 areas, zero half-set groups."""
-    planned = [row for name, row in _GEOMETRY_PER_FILE.items() if name != _JOINED_AFTER_THE_PLAN]
+    planned = [row for name, row in _GEOMETRY_PER_FILE.items() if name not in _JOINED_LATER]
     parsed = [row for row in planned if row is not None]
     assert (len(planned), len(parsed)) == (20, 16)
     assert (sum(a for a, _p in parsed), sum(p for _a, p in parsed)) == (1428, 0)
@@ -351,11 +353,12 @@ def _measure_geometry(path: Path) -> tuple[int, int] | None:
 
 
 @pytest.mark.corpus
-def test_corpus_counts_match_the_plan(corpus_files) -> None:
-    """Every corpus file against its pinned row; an unpinned file fails with its measured row."""
-    measured = {path.name: _measure_geometry(path) for path in corpus_files}
-    unpinned = {name: row for name, row in measured.items() if name not in _GEOMETRY_PER_FILE}
-    assert not unpinned, f"pin these new files' rows in _GEOMETRY_PER_FILE: {unpinned}"
+def test_corpus_counts_match_the_plan(corpus_files, request) -> None:
+    """Every pinned corpus file against its row. An unpinned file is skipped, so a new corpus file
+    needs no re-pin; pin its row to cover it."""
+    conftest.require_reference_corpus(request.config)
+    measured = {path.name: _measure_geometry(path) for path in corpus_files if path.name in _GEOMETRY_PER_FILE}
+    assert measured, "no corpus file from _GEOMETRY_PER_FILE is present"
     assert measured == {name: _GEOMETRY_PER_FILE[name] for name in measured}
 
 

@@ -24,6 +24,7 @@ from PyQt5.QtWidgets import (
 from descape import (
     brush,
     eraser,
+    install_notice,
     settings,
     terrain_classes,
     terrain_target,
@@ -711,9 +712,9 @@ class _ViewerToolbarMixin:
         self.cliff_action.setToolTip(
             "Click to place the chosen cliff family/piece/frame (Terrain mode), "
             "centred on the clicked tile by its real footprint span. "
-            "Drag to lay a connected run within the picked family: the drag "
-            "direction sets which way the face points (front-facing drawn toward "
-            "screen-right, back-facing toward screen-left). Start the drag on an "
+            "Drag to lay a connected run within the picked family: a straight "
+            "run is front-facing whichever way it is drawn, and keeps that side "
+            "through its turns. Start the drag on an "
             "existing cliff to continue it as one wall. "
             "Right-click or right-drag to erase cliffs; a run left with one neighbour gets its end cap back."
         )
@@ -1431,6 +1432,9 @@ class _ViewerToolbarMixin:
         self.ruler_hint_param_action = param_toolbar.addWidget(self.ruler_hint_label)
 
     def _build_status_bar(self) -> None:
+        # TASK-778: left of the permanent widgets, while no install path is set.
+        self.install_notice = install_notice.build(self)
+        self.statusBar().addWidget(self.install_notice, 1)
         # GH #67: why the document is read-only, while it is (_show_game_data_status()).
         self.game_data_banner = QLabel()
         self.game_data_banner.setVisible(False)

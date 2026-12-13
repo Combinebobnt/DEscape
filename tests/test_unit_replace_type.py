@@ -160,6 +160,7 @@ def test_widened_unit_state_restores_the_frame_on_undo(fields_only) -> None:
     loaded, model, history = _open()
     oak = _unit(loaded, _REF_OAK)
     oak.rotation, oak.initial_animation_frame = 7.0, 7
+    model.resync_states()
     _replace(loaded, model, history, oak, _HOUSE, fields_only=fields_only)
     assert oak.initial_animation_frame == 0
     history.undo([], None, None, model)

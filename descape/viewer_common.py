@@ -651,6 +651,14 @@ def _gaia_only_refused_note(count: int, held: int = 0) -> str:
     return note + (f"; {held} garrisoned object(s) kept with their host" if held else "")
 
 
+def _carried_note(garrisoned: int, pieces: int) -> str:
+    """An owner change's carried units, worded as Delete's: " (1 garrisoned, 2 corner pieces)", or ""."""
+    parts = [f"{garrisoned} garrisoned"] if garrisoned else []
+    if pieces:
+        parts.append(f"{pieces} corner piece{'s' * (pieces != 1)}")
+    return f" ({', '.join(parts)})" if parts else ""
+
+
 # Sourced from iso_geometry, not redefined here, so Set Elevation's spinbox
 # range and Stepped mode's canvas sizing (descape.render_iso.elevations_and_proj)
 # can never drift apart -- see that constant's own comment for why Phase 4

@@ -17,10 +17,11 @@ Why the blob splice, stated honestly (measured, not assumed): on every
 corpus file, reassembling players_units from each unit's own original byte
 slice is byte-identical to the source file. Re-serializing the *whole*
 section through the library drifts by exactly one byte per unit on
-v1.55+ files (an empty/short `caption_string` str32 the game writes as
-length 0 or N+1, and the library always writes as length N+2 -- one NUL more
-than either): 100% of units drift on v1.55+, 0% on v1.54-and-earlier. Because
-that drift disappears after normalizing (see `_serialize_unit` below), a
+v1.55+ files (the library always writes `caption_string` with a NUL trail,
+where the game's editor stores length N and a game resave keeps a loaded
+caption's N+1; unit_caption has the measurement): 100% of units drift on
+v1.55+, 0% on v1.54-and-earlier. Because that drift disappears once each
+unit's caption keeps its own form (see `_serialize_unit` below), a
 whole-section re-serialization and this module's blob splice produce
 *identical* output on the measured corpus -- byte-identity alone cannot
 tell them apart. The blob splice is kept anyway for three reasons the plan
@@ -66,18 +67,17 @@ add(), add_many() and serialize() each call library_compat.depoison() first,
 which is what keeps Unit.__init__'s own unconditional assignment of those two
 fields, and serialize()'s reads of each dirty unit's fields (or the fallback
 commit's readback), from raising regardless of which document loaded last.
+restore() calls it too: a kept state's capture flag is assigned back on undo.
 """
 
 from __future__ import annotations
 
 import struct
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from contextlib import contextmanager
-from dataclasses import dataclass, field
 from typing import Any
 
 from AoE2ScenarioParser.exceptions.asp_exceptions import UnsupportedAttributeError
-from AoE2ScenarioParser.helper import bytes_conversions, string_manipulations
 from AoE2ScenarioParser.objects.data_objects.unit import Unit
 from AoE2ScenarioParser.objects.managers.unit_manager import UnitManager
 
@@ -92,22 +92,31 @@ from descape import (
     render_units,
     scenario_io,
     terrain_palette,
+    unit_caption,
     unit_rotation,
     unit_sprites,
     unit_variant,
     unlinked_fields,
+    wall_override_state,
 )
 from descape.edit_history import EditHistory, UnitDiffRecord
 from descape.edit_history import drop_unchanged_players as _drop_unchanged_players
 from descape.edit_history import same_items as _same_items
 from descape.scenario_io import LoadedScenario
-
-# str32's length prefix is a fixed 4-byte signed int in every DE structure
-# version that defines caption_string (v1.55+; see versions/DE/*/structure.json)
-# -- confirmed directly, not derived from retriever.datatype, since the field
-# simply doesn't exist in entry.retriever_map on older versions.
-_CAPTION_FIELD = "caption_string"
-_CAPTION_PREFIX_SIZE = 4
+from descape.unit_snapshot import (  # noqa: F401 - re-exported for importers
+    UNIT_STATE_FIELDS,
+    PlayerListSnapshot,
+    UnitFieldRecord,
+    UnitFieldSnapshot,
+    UnitSnapshot,
+    UnitState,
+    _capture_flag_or_none,
+    _set_unit_state,
+    changed_outside,
+    merged_field_record,
+    restore_window,
+    unit_state,
+)
 
 _UNIT_COUNT_STRUCT = struct.Struct("<I")  # PlayerUnitsStruct.unit_count, per
 # versions/DE/*/structure.json -- always u32, every version measured.
@@ -131,6 +140,13 @@ _PLAYER_UNITS_LINK_NAME = "_player_units"
 # (each del memmoves three lists' tails); probe_unit_plan_split's remove-only rows check it.
 _REMOVE_BY_INDEX_MAX = 256
 
+# A whole-list restore() splices the own-tile index up to this many deltas
+# (leaving + joining + moved units), else leaves it to rebuild.
+RESTORE_INDEX_SPLICE_MAX = 2000
+
+# UnitState fields whose None means "not read" (a poisoned link), never a value.
+_UNREAD_AS_NONE = frozenset({"capture_flag", "caption_string"})
+
 
 class UnitEditsUnavailableError(Exception):
     """Raised by UnitEditModel() for a file whose units cannot be edited: the
@@ -140,85 +156,53 @@ class UnitEditsUnavailableError(Exception):
     the normalizer cannot reproduce (see _serialize_unit's docstring)."""
 
 
-def _strip_one_trailing_nul(data: bytes) -> bytes:
-    """One trailing NUL removed from a length-prefixed str32 field's raw
-    bytes, with its length prefix decremented to match.
-
-    Uses `assert`, not `if`: a caller reaching this with a library form that
-    doesn't end in a NUL trail means the assumption this normalizer rests on
-    has already broken, and this must fail loudly rather than silently strip
-    the wrong byte.
-    """
-    assert len(data) >= _CAPTION_PREFIX_SIZE, f"caption_string field too short to hold its own length prefix: {data!r}"
-    length = int.from_bytes(data[:_CAPTION_PREFIX_SIZE], "little", signed=True)
-    body = data[_CAPTION_PREFIX_SIZE:]
-    assert body[-1:] == b"\x00", f"library caption_string form does not end in a NUL trail: {data!r}"
-    return (length - 1).to_bytes(_CAPTION_PREFIX_SIZE, "little", signed=True) + body[:-1]
-
-
-def _serialize_unit(entry) -> bytes:
+def _serialize_unit(entry, trail: bool = False) -> bytes:
     """The game-shaped byte form of one committed UnitStruct entry.
 
     Concatenates every retriever's own get_data_as_bytes() in declaration
     order (matching AoE2FileSection's on-disk struct layout, the same
     assumption tools/_fixture_bytes.py's _game_style_bytes() makes), except
-    caption_string, which additionally has one trailing NUL stripped
-    whenever the caption is the *empty* string. Fields this scenario
-    version's UnitStruct doesn't define (caption_string_id/caption_string
-    before 1.54/1.55) are simply absent from entry.retriever_map, so nothing
-    else needs to know about scenario version here.
-
-    Special-cased on emptiness rather than applied unconditionally, despite
-    plan fact 12 finding the library appends a NUL to *every* caption it
-    writes, not just empty ones: measured directly against
-    tests/fixtures/units_120x120.aoe2scenario's own deliberately non-empty
-    caption unit (reference_id 300, plan stage 1.2's "the only coverage
-    anywhere for fact 12's unmeasured branch"), an unconditional strip does
-    NOT reproduce that unit's raw bytes -- its generator
-    (tools/_fixture_bytes.py's _game_style_bytes()) only special-cases the
-    empty string too, leaving a non-empty caption in the library's own form.
-    Plan open question 1 pre-authorized exactly this revision ("if [stage]
-    1.3 falsifies it, revise before stage 2"): the true game encoding for a
-    non-empty caption is still genuinely unmeasured (no real corpus unit has
-    one), so this only ever touches the one case that IS measured (finding
-    2/3, 158,394 real corpus units), and never guesses at the unmeasured
-    one. The per-file construction gate below is still what fails closed if
-    even the empty-caption case turns out wrong for some future file.
+    caption_string, which the library always writes with a NUL trail: it is
+    re-encoded by unit_caption.encode() in the unit's own form, `trail` (the
+    game's editor writes length N with no NUL, and a game resave keeps a
+    loaded caption's N+1 form, GH #283). Fields this scenario version's
+    UnitStruct doesn't define (caption_string_id/caption_string before
+    1.54/1.55) are simply absent from entry.retriever_map, so nothing else
+    needs to know about scenario version here.
     """
     parts = []
     for name, retriever in entry.retriever_map.items():
-        data = retriever.get_data_as_bytes()
-        if name == _CAPTION_FIELD and retriever.data == "":
-            data = _strip_one_trailing_nul(data)
-        parts.append(data)
+        if name == unit_caption.FIELD:
+            parts.append(unit_caption.encode(retriever.data, trail))
+        else:
+            parts.append(retriever.get_data_as_bytes())
     return b"".join(parts)
 
 
-def _encode_str32(value, name: str) -> bytes:
-    """parse_val_to_bytes() for one str32 retriever named `name`: the
-    library's charset fallback and NUL trail, behind a signed s32 length."""
-    data = bytes_conversions.str_to_bytes(value)
-    if name not in bytes_conversions._no_string_trail:
-        data = string_manipulations.add_str_trail(data)
-    return len(data).to_bytes(_CAPTION_PREFIX_SIZE, "little", signed=True) + data
+def _caption_prefix_offset(entry) -> int:
+    """Where a library entry's caption length prefix starts in its bytes."""
+    offset = 0
+    for name, retriever in entry.retriever_map.items():
+        if name == unit_caption.FIELD:
+            return offset
+        offset += len(retriever.get_data_as_bytes())
+    return offset
 
 
-def _encode_unit_values(unit_format, values: tuple) -> bytes:
+def _encode_unit_values(unit_format, values: tuple, trail: bool = False) -> bytes:
     """_serialize_unit()'s bytes for an entry holding `values` (in
     unit_format.names order), with the struct format derived from the file's
     own UnitStruct model (scenario_io.unit_codec()): fixed fields packed as
-    the library packs them, then the same str32 form and empty-caption NUL
-    strip. Both the construction gate and serialize()'s writer for a dirty
-    unit."""
+    the library packs them, then the caption in its `trail` form. Both the
+    construction gate and serialize()'s writer for a dirty unit."""
     count = len(unit_format.fields)
     data = unit_format.fixed.pack(*values[:count])
     if unit_format.caption is None:
         return data
     value = values[count]
-    caption = _encode_str32(value, unit_format.caption)
-    if unit_format.caption == _CAPTION_FIELD and value == "":
-        caption = _strip_one_trailing_nul(caption)
-    return data + caption
+    if unit_format.caption == unit_caption.FIELD:
+        return data + unit_caption.encode(value, trail)
+    return data + unit_caption.library_str32(value, unit_format.caption)
 
 
 def _raw_unit_blobs(loaded: LoadedScenario) -> list[list[bytes]]:
@@ -251,20 +235,27 @@ def _raw_unit_blobs(loaded: LoadedScenario) -> list[list[bytes]]:
     return blobs
 
 
-def _check_all_units_reproduce(blobs_by_player, entries_by_player) -> None:
+def _check_all_units_reproduce(blobs_by_player, entries_by_player) -> list[list[str | None]]:
     """The per-file construction gate (plan stage 2.2): re-derives finding 3
     on this exact file, at this exact load, rather than trusting a one-time
     corpus probe. Finding 4 (field edits don't reach the bytes without a
     commit) is what makes comparing against still-unedited retrievers safe
-    here. Fails closed per unit -- see _serialize_unit's docstring for why
-    there is no file-wide caption "style" to decide in advance.
+    here. Fails closed per unit, each in its own caption form
+    (unit_caption.has_trail()). Returns, per unit, its caption's text where
+    stored with a NUL trail, else None.
 
     Only for a structure scenario_io.unit_codec() refuses (so the load took
     the library walk and entries exist); _check_all_units_encode() is the
     gate otherwise."""
+    trails = []
     for player_blobs, player_entries in zip(blobs_by_player, entries_by_player, strict=True):
+        player_trails = []
+        trails.append(player_trails)
         for raw, entry in zip(player_blobs, player_entries, strict=True):
-            produced = _serialize_unit(entry)
+            caption = entry.retriever_map.get(unit_caption.FIELD)
+            trail = caption is not None and unit_caption.has_trail(raw, _caption_prefix_offset(entry))
+            player_trails.append(caption.data if trail else None)
+            produced = _serialize_unit(entry, trail)
             if produced != raw:
                 ref_id = entry.retriever_map["reference_id"].data
                 raise UnitEditsUnavailableError(
@@ -272,9 +263,10 @@ def _check_all_units_reproduce(blobs_by_player, entries_by_player) -> None:
                     f"({len(produced)} vs {len(raw)} bytes): refusing to construct an "
                     f"edit model for this file"
                 )
+    return trails
 
 
-def _check_all_units_encode(unit_format, blobs_by_player) -> None:
+def _check_all_units_encode(unit_format, blobs_by_player) -> list[list[str | None]]:
     """The per-file construction gate, with no library walk: each raw span
     decoded as the load reads it, re-encoded by _encode_unit_values(), and
     compared with itself. Like _check_all_units_reproduce(), it reads the
@@ -284,12 +276,20 @@ def _check_all_units_encode(unit_format, blobs_by_player) -> None:
     closed like a mismatch. Since the encoder is also what serialize()
     writes a dirty unit with, passing here means an unedited value
     round-trips through a save exactly (a NaN payload `pack` rewrites, say,
-    is refused now rather than drifting later)."""
+    is refused now rather than drifting later). Returns what
+    _check_all_units_reproduce() does."""
+    trails = []
+    has_caption = unit_format.caption == unit_caption.FIELD
+    prefix_offset = unit_format.fixed.size
     for player_blobs in blobs_by_player:
+        player_trails = []
+        trails.append(player_trails)
         for raw in player_blobs:
             values = scenario_io.unit_values(unit_format, raw)
+            trail = has_caption and values is not None and unit_caption.has_trail(raw, prefix_offset)
+            player_trails.append(values[-1] if trail else None)
             try:
-                produced = b"" if values is None else _encode_unit_values(unit_format, values)
+                produced = b"" if values is None else _encode_unit_values(unit_format, values, trail)
             except (struct.error, OverflowError, ValueError, TypeError):
                 produced = b""
             if produced != raw:
@@ -299,6 +299,13 @@ def _check_all_units_encode(unit_format, blobs_by_player) -> None:
                     f"({len(produced)} vs {len(raw)} bytes): refusing to construct an "
                     f"edit model for this file"
                 )
+    return trails
+
+
+def _trail_for(trails: dict, unit: Unit, text) -> bool:
+    """True if `unit` was loaded with a NUL-trailed caption and `text` is still it."""
+    entry = trails.get(id(unit))
+    return entry is not None and entry[0] is unit and entry[1] == text
 
 
 # struct codes the library packs with int.to_bytes(), which only takes an int.
@@ -323,15 +330,19 @@ def _unit_values(codec, unit: Unit) -> tuple:
     return tuple(getattr(unit, name, carried[name]) if name in attrs else getattr(unit, name) for name in codec.unit_format.names)
 
 
-def _encode_unit(codec, int_positions: tuple[int, ...], unit: Unit) -> bytes:
+def _encode_unit(codec, int_positions: tuple[int, ...], unit: Unit, trails: dict) -> bytes:
     """One dirty unit's bytes through the encoder. Raises _EncodeParityError
     for a non-int (a numpy int, say) in an integer field: struct.pack()
-    accepts any __index__ type, and the commit this replaces would raise."""
+    accepts any __index__ type, and the commit this replaces would raise.
+    The caption's form comes from `trails` and the packed value, never a
+    second read of the unit."""
     values = _unit_values(codec, unit)
     for i in int_positions:
         if not isinstance(values[i], int):
             raise _EncodeParityError(f"{codec.unit_format.names[i]} is {type(values[i]).__name__}, not int")
-    return _encode_unit_values(codec.unit_format, values)
+    fmt = codec.unit_format
+    trail = fmt.caption is not None and bool(trails) and _trail_for(trails, unit, values[len(fmt.fields)])
+    return _encode_unit_values(fmt, values, trail)
 
 
 def capture_flag_of(unit: Any) -> int:
@@ -477,155 +488,6 @@ def new_unit(
     )
 
 
-# The only fields any in-place operation mutates -- add/remove/reassign move
-# whole Unit objects between/within lists rather than editing fields, so
-# PlayerListSnapshot's `units` list (membership + order, by identity) already
-# covers them. Unit carries no nested mutable graph (unlike Trigger), so a
-# plain value tuple restored by field assignment is enough -- no deepcopy
-# budget to worry about the way TriggerSnapshot's `states` has.
-#
-# `rotation` is in here because set_rotation() edits it in place, and
-# `unit_const` because set_unit_const() does. Leaving either out would make
-# undo restore the BYTES (the blob comes back) while the live Unit object
-# stayed rotated or stayed cycled, so the inspector and the render would
-# disagree with what saving would actually write.
-#
-# `garrisoned_in_id` is in here for the same reason since GH #115:
-# set_garrisoned_in() writes it in place, and `initial_animation_frame` since
-# GH #144: replace_type() writes it together with rotation.
-#
-# `status` and `capture_flag` since GH #186: set_status() and
-# set_capture_flag() write them in place. The capture flag is None where the
-# file has none (before 1.59), and a None is never assigned back: the link is
-# poisoned there, so assigning even -1 raises.
-UnitState = tuple[float, float, float, float, int, int, int, int, int | None]
-
-
-def _capture_flag_or_none(unit: Unit) -> int | None:
-    """`unit.capture_flag` raw, or None where the link is unsupported (it
-    raises) or the attribute is absent (a pre-1.59 unit after a depoison()).
-    Not capture_flag_of(): its -1 for "none" cannot be assigned back."""
-    try:
-        return unit.capture_flag
-    except (UnsupportedAttributeError, AttributeError):
-        return None
-
-
-def unit_state(unit: Unit, capture_flag: bool = True) -> UnitState:
-    """`capture_flag=False` skips that read, for a file known to have none:
-    the poisoned link would raise and be caught once per unit."""
-    return (
-        unit.x,
-        unit.y,
-        unit.z,
-        unit.rotation,
-        unit.unit_const,
-        unit.garrisoned_in_id,
-        unit.initial_animation_frame,
-        unit.status,
-        _capture_flag_or_none(unit) if capture_flag else None,
-    )
-
-
-def _set_unit_state(unit: Unit, state: UnitState) -> None:
-    (
-        unit.x,
-        unit.y,
-        unit.z,
-        unit.rotation,
-        unit.unit_const,
-        unit.garrisoned_in_id,
-        unit.initial_animation_frame,
-        unit.status,
-        capture_flag,
-    ) = state
-    if capture_flag is not None:
-        unit.capture_flag = capture_flag
-
-
-@dataclass
-class PlayerListSnapshot:
-    """One player's unit list, membership/order/field-state, captured whole.
-
-    Whole-list rather than a positional delta, on purpose: it is what makes
-    reassign's undo restore the unit to its *exact* original index rather
-    than merely its original owner (the insertion-position rule -- see
-    UnitEditModel.reassign's docstring), and unlike triggers there is no
-    O(bytes) cost to worry about capturing more than strictly needed, since
-    a UnitState is four floats and five small ints (const, garrison link,
-    animation frame, status, capture flag).
-
-    Tuples, never lists (TASK-031.18): every later full gc walks a list's
-    items, but `blobs` (bytes or None) and `states` (tuples of atoms) are
-    untracked after a collection or two, so 500 records cost no walk.
-    `units` stays tracked and is shared between captures whose membership
-    did not change (UnitEditModel._capture()), so it must stay immutable.
-    """
-
-    units: tuple = ()
-    blobs: tuple = ()
-    states: tuple = ()
-
-
-@dataclass
-class UnitSnapshot:
-    """One side of a unit undo record. `players` holds only the player
-    indices the edit actually touched -- 1 for move/add/remove, 2 for
-    reassign. A press that declares all 9 (Convert, Erase) is pruned to
-    those at commit (edit_history.drop_unchanged_players())."""
-
-    players: dict[int, PlayerListSnapshot] = field(default_factory=dict)
-    next_unit_id: int = 0
-    dirty: bool = False
-
-
-@dataclass
-class UnitFieldRecord:
-    """One unit's state inside a fields_only delta snapshot (Batch D's D6).
-
-    `player`/`index` are the unit's position in `_tracked`/`_blobs` at
-    capture time -- stable for the snapshot's whole lifetime, since the
-    membership-mutator guard on add/remove/reassign refuses to run inside a
-    fields_only edit. `state`/`blob` are unit_state(unit) and the unit's blob
-    slot, either just-before the first field write (the `before` half) or
-    just-after commit (the `after` half)."""
-
-    player: int
-    index: int
-    unit: Unit
-    state: UnitState
-    blob: bytes | None
-
-
-@dataclass
-class UnitFieldSnapshot:
-    """One side of a fields_only delta undo record -- O(units actually
-    touched) rather than UnitSnapshot's O(whole player list), for
-    set_position/set_rotation/set_unit_const/replace_type/set_status/
-    set_capture_flag/set_wall_variant edits (Move/Nudge/Rotate/Set field/
-    gate orientation/Unit State/Capture Flag, and a move's or a Selection
-    transform's wall shapes). `entries` is keyed by id(unit), filled lazily
-    on each unit's first field write so N field writes to the same unit
-    still cost one entry."""
-
-    entries: dict[int, UnitFieldRecord] = field(default_factory=dict)
-    dirty: bool = False
-
-
-def merged_field_record(older: UnitDiffRecord, newer: UnitDiffRecord) -> UnitDiffRecord:
-    """One fields_only record covering two consecutive ones: the first state
-    each unit was seen in, and the last, with `newer`'s label. A unit only one
-    of them touched keeps that side's entries on both sides, and key order
-    matches, so a compass drag whose spokes each turn a different subset of a
-    group folds into one undo step (TASK-548)."""
-    before = dict(older.before.entries)
-    for key, entry in newer.before.entries.items():
-        before.setdefault(key, entry)
-    after = older.after.entries | newer.after.entries
-    return UnitDiffRecord(
-        newer.label, UnitFieldSnapshot(before, older.before.dirty), UnitFieldSnapshot(after, newer.after.dirty)
-    )
-
 
 class UnitEditModel:
     """Per-document unit edit state: which units are dirty, and how the
@@ -666,12 +528,22 @@ class UnitEditModel:
         self._codec = codec
         # GH #186: decided once. False before 1.59, where set_capture_flag() raises.
         self.supports_capture_flag = scenario_io.unit_field_supported(loaded, "capture_flag")
+        # GH #283: False before 1.55, where set_caption() raises.
+        self.supports_caption = scenario_io.unit_field_supported(loaded, "caption_string")
         self._int_positions = _int_positions(codec.unit_format) if codec is not None else ()
         if codec is not None:
-            _check_all_units_encode(codec.unit_format, blobs_by_player)
+            trails = _check_all_units_encode(codec.unit_format, blobs_by_player)
         else:
             players_units = loaded._scenario.sections["Units"].retriever_map["players_units"].data
-            _check_all_units_reproduce(blobs_by_player, [pu.retriever_map["units"].data for pu in players_units])
+            trails = _check_all_units_reproduce(blobs_by_player, [pu.retriever_map["units"].data for pu in players_units])
+        # id(unit) -> (unit, text) for each unit loaded with a NUL-trailed caption
+        # (unit_caption). The unit is held so its id() is never reused; never by reference_id.
+        self._caption_trails: dict[int, tuple[Unit, str]] = {
+            id(unit): (unit, text)
+            for units, player_trails in zip(manager.units, trails, strict=True)
+            for unit, text in zip(units, player_trails, strict=True)
+            if text is not None
+        }
 
         self._blobs: list[list] = blobs_by_player
         # Strong references to the Unit objects each blob belongs to, one
@@ -681,6 +553,10 @@ class UnitEditModel:
         # serialize()/restore() instead of silently splicing a blob into the
         # wrong player's section.
         self._tracked: list[list] = [list(units) for units in manager.units]
+        # Each tracked unit's unit_state(), parallel to _tracked, kept by every
+        # writer so _capture() shares these tuples (TASK-031.23); _check_states().
+        self._states: list[list[UnitState]] = []
+        self._rebuild_states()
         # See _rebuild_pos() for what this maps and what maintains it.
         self._pos: dict[int, tuple[int, int]] = {}
         self._rebuild_pos()
@@ -703,9 +579,9 @@ class UnitEditModel:
         # begin_unit_edit() and its commit (Batch D's D6), a whole-list
         # UnitSnapshot otherwise.
         self._pending: UnitSnapshot | UnitFieldSnapshot | None = None
-        # Per player, the units tuple of its last capture or restore, which
-        # _capture() reuses while the live list still holds the same units in order.
-        self._last_units: dict[int, tuple] = {}
+        # Per player, its last capture or restore, whose tuples _capture()
+        # reuses while the live lists still hold the same objects in order.
+        self._last_capture: dict[int, PlayerListSnapshot] = {}
         # True inside batch_adds(), which has already depoisoned the classes.
         self._batch_depoisoned = False
 
@@ -744,11 +620,11 @@ class UnitEditModel:
             for index, unit in enumerate(tracked)
         }
 
-    def _reindex_pos_tail(self, player: int, start: int) -> None:
-        """Re-points every _pos entry from `start` to the end of `player`'s
-        list, after a del shifted that tail down by one."""
+    def _reindex_pos_tail(self, player: int, start: int, end: int | None = None) -> None:
+        """Re-points every _pos entry from `start` to `end` (default the end
+        of `player`'s list): after a del shifted that tail, or restore() rewrote a window."""
         tracked = self._tracked[player]
-        for index in range(start, len(tracked)):
+        for index in range(start, len(tracked) if end is None else end):
             self._pos[id(tracked[index])] = (player, index)
 
     def _pos_hit(self, unit: Unit) -> tuple[int, int] | None:
@@ -776,6 +652,8 @@ class UnitEditModel:
         if entry is not None:
             return entry
         raise ValueError("unit is not tracked by this model. Was it added through it?")
+
+    _locate_many = own_tile_index.locate_many  # bulk _locate() plus a live-list check, for stamped index and wall reads
 
     def _build_garrison_map(self) -> dict[int, list]:
         """garrisoned_in_id -> the units carrying it, in the same nine-list
@@ -851,7 +729,7 @@ class UnitEditModel:
             self._live_ref_ids = {u.reference_id for units in self.loaded.unit_manager.units for u in units}
         return reference_id in self._live_ref_ids
 
-    def _bump_unit_gen(self, index=None, delta=None) -> None:
+    def _bump_unit_gen(self, index=None, delta=None, walls=None) -> None:
         """Batch D's D1a: called by every public mutator below, model-side
         rather than from ViewerWindow, so it covers the two call sites that
         drive begin_unit_edit()/commit_unit_edit() by hand (the terrain-unit
@@ -863,12 +741,20 @@ class UnitEditModel:
         `index` is the own-tile index as it was current before the mutation
         (_own_index()), stamped current again once `delta(index)` applied the
         mutation's own-tile change. A mutator that moves no own tile and no
-        membership passes no delta; restore() passes no index, so it rebuilds."""
+        membership passes no delta. A rollback's restore() and one past
+        RESTORE_INDEX_SPLICE_MAX deltas pass no index, so it rebuilds.
+
+        `walls` is the wall override state's delta (descape/wall_override_state.py),
+        applied to the state current before this bump; None leaves it to rebuild."""
+        state = render_units.live_wall_override_state(self.loaded) if walls is not None else None
         self.loaded.unit_gen += 1
         if index is not None:
             if delta is not None:
                 delta(index)
-            index.stamp(self.loaded.unit_gen, self._locate)
+            index.stamp(self.loaded.unit_gen, self._locate_many)
+        if state is not None:
+            walls(state)
+            state.stamp(render_units._wall_state_key(self.loaded), self._locate_many)
 
     def _own_index(self):
         return render_units.live_own_tile_index(self.loaded)
@@ -876,7 +762,7 @@ class UnitEditModel:
     def _maybe_capture_field_delta(self, player: int, index: int, unit: Unit) -> None:
         """Batch D's D6 capture-on-first-write: called by set_position/
         set_rotation/set_unit_const/set_status/set_capture_flag/
-        set_wall_variant immediately
+        set_caption/set_wall_variant immediately
         before mutating, a no-op unless self._pending is a fields_only
         UnitFieldSnapshot. Records
         `unit`'s pre-mutation state once, keyed by id(unit), so a unit
@@ -889,10 +775,61 @@ class UnitEditModel:
         key = id(unit)
         if key in pending.entries:
             return
-        state = unit_state(unit, self.supports_capture_flag)
         pending.entries[key] = UnitFieldRecord(
-            player=player, index=index, unit=unit, state=state, blob=self._blobs[player][index]
+            player=player, index=index, unit=unit, state=self._states[player][index], blob=self._blobs[player][index]
         )
+
+    def _written(self, player: int, index: int, unit: Unit) -> None:
+        """A setter's last step, after its final field write: the blob goes dirty
+        and the maintained state follows the unit."""
+        self._blobs[player][index] = None
+        state = unit_state(unit, self.supports_capture_flag, self.supports_caption)
+        held = self._states[player][index]
+        if state[8] is None and self.supports_capture_flag:
+            # Poisoned by another document's load: only set_capture_flag() changes it, and it can't write then.
+            state = (*state[:8], held[8], state[9])
+        if state[9] is None and self.supports_caption:
+            # Likewise: only set_caption() changes it, and it depoisons first.
+            state = (*state[:9], held[9])
+        self._states[player][index] = state
+
+    def _rebuild_states(self) -> None:
+        """Recomputes _states from the live units: at construction, and after a
+        rollback that may follow a direct field write (rollback_to(),
+        rollback_unit_edit(), resync_states())."""
+        # Unpoisoned first, so no capture flag is kept as an unread None.
+        library_compat.depoison()
+        flag, caption = self.supports_capture_flag, self.supports_caption
+        self._states = [[unit_state(u, flag, caption) for u in tracked] for tracked in self._tracked]
+
+    def resync_states(self) -> None:
+        """For a caller that put fields back by direct writes, as a failed
+        script's scripting.restore_image() or id_map's const swap does."""
+        self._rebuild_states()
+
+    def _check_states(self, players: Iterable[int]) -> None:
+        """_states' invariant, run by serialize() and restore(): a unit written
+        outside the setters raises here instead of saving or undoing a stale
+        state. A None capture flag on either side matches: it is "not read"
+        (_capture_flag_or_none() under cross-document poisoning), and so is a
+        None caption (_caption_or_none())."""
+        for player in players:
+            tracked, states = self._tracked[player], self._states[player]
+            if len(states) != len(tracked):
+                raise RuntimeError(f"_states drift: player {player} holds {len(states)} states for {len(tracked)} units")
+            for unit, held in zip(tracked, states, strict=True):
+                self._check_state(player, unit, held)
+
+    def _check_state(self, player: int, unit: Unit, held: UnitState) -> None:
+        live = unit_state(unit, self.supports_capture_flag, self.supports_caption)
+        if live == held:
+            return
+        for name, a, b in zip(UNIT_STATE_FIELDS, held, live, strict=True):
+            if a != b and not (name in _UNREAD_AS_NONE and None in (a, b)):
+                raise RuntimeError(
+                    f"_states drift: player {player} unit {unit.reference_id} {name} is {b!r}, "
+                    f"tracked as {a!r}. Was it written outside the UnitEditModel setters?"
+                )
 
     def _refuse_inside_field_delta(self, op: str) -> None:
         """The fields_only edit's own precondition, enforced rather than
@@ -903,7 +840,7 @@ class UnitEditModel:
             raise RuntimeError(
                 f"{op}() changes unit membership/order and cannot run inside a fields_only "
                 f"unit edit. Only set_position/set_rotation/set_unit_const/replace_type/"
-                f"set_status/set_capture_flag/set_wall_variant may"
+                f"set_status/set_capture_flag/set_caption/set_wall_variant may"
             )
 
     # -- operations --------------------------------------------------------
@@ -919,9 +856,9 @@ class UnitEditModel:
         self._maybe_capture_field_delta(player, index, unit)
         own, old = self._own_index(), own_tile_index.own_tile(unit)
         unit.x, unit.y, unit.z = x, y, z
-        self._blobs[player][index] = None
+        self._written(player, index, unit)
         self._dirty = True
-        self._bump_unit_gen(own, lambda ix: ix.moved(unit, old))
+        self._bump_unit_gen(own, lambda ix: ix.moved(unit, old), walls=lambda ws: ws.touched((unit,)))
 
     def set_status(self, unit: Unit, value: int) -> None:
         """Assigns `status`, the in-game editor's Unit State (GH #186), and
@@ -934,9 +871,9 @@ class UnitEditModel:
         player, index = self._locate(unit)
         self._maybe_capture_field_delta(player, index, unit)
         unit.status = int(value)
-        self._blobs[player][index] = None
+        self._written(player, index, unit)
         self._dirty = True
-        self._bump_unit_gen(self._own_index())
+        self._bump_unit_gen(self._own_index(), walls=wall_override_state.noop)
 
     def set_capture_flag(self, unit: Unit, value: int) -> None:
         """Assigns `capture_flag`, the in-game editor's Capture Flag (GH
@@ -958,9 +895,31 @@ class UnitEditModel:
         player, index = self._locate(unit)
         self._maybe_capture_field_delta(player, index, unit)
         unit.capture_flag = int(value)
-        self._blobs[player][index] = None
+        self._written(player, index, unit)
         self._dirty = True
-        self._bump_unit_gen(self._own_index())
+        self._bump_unit_gen(self._own_index(), walls=wall_override_state.noop)
+
+    def set_caption(self, unit: Unit, text: str) -> None:
+        """Assigns `caption_string` (GH #283; `caption_string_id` stays verbatim)
+        and marks the blob dirty. Saves in the editor's form unless it is the
+        unit's loaded trailed text (unit_caption). Refuses, never silently, a
+        pre-1.55 file and any text unit_caption.refusal() names. Depoisons
+        first: a poisoned property setter raises."""
+        if not self.supports_caption:
+            raise ValueError(
+                f"scenario version {self.loaded.scenario_version} has no caption_string field "
+                f"(it is stored from 1.55): refusing to set it"
+            )
+        reason = unit_caption.refusal(text)
+        if reason is not None:
+            raise ValueError(f"refusing to set the caption: {reason}")
+        player, index = self._locate(unit)
+        library_compat.depoison()
+        self._maybe_capture_field_delta(player, index, unit)
+        unit.caption_string = text
+        self._written(player, index, unit)
+        self._dirty = True
+        self._bump_unit_gen(self._own_index(), walls=wall_override_state.noop)
 
     def set_rotation(self, unit: Unit, rotation: float) -> None:
         """Assigns `rotation` (radians) and marks the unit's blob dirty.
@@ -988,9 +947,9 @@ class UnitEditModel:
         player, index = self._locate(unit)
         self._maybe_capture_field_delta(player, index, unit)
         unit.rotation = rotation
-        self._blobs[player][index] = None
+        self._written(player, index, unit)
         self._dirty = True
-        self._bump_unit_gen(self._own_index())
+        self._bump_unit_gen(self._own_index(), walls=lambda ws: ws.touched((unit,)))
 
     def set_variant(self, unit: Unit, rotation: float) -> None:
         """Assigns a graphic-variant index to `rotation` and marks the blob dirty.
@@ -1020,9 +979,9 @@ class UnitEditModel:
         unit.rotation = rotation
         if follows:
             unit.initial_animation_frame = int(rotation)
-        self._blobs[player][index] = None
+        self._written(player, index, unit)
         self._dirty = True
-        self._bump_unit_gen(self._own_index())
+        self._bump_unit_gen(self._own_index(), walls=lambda ws: ws.touched((unit,)))
 
     def set_wall_variant(self, unit: Unit, index: int) -> None:
         """Writes a wall's neighbour-derived shape index to `rotation`, for
@@ -1052,7 +1011,8 @@ class UnitEditModel:
         wall_run.apply_replace_plan() after every replace_type()). A wall
         Paste Units or Paste Region lands takes the shape its new neighbours
         give it, and so do the walls beside a tile a pasted wall or gate
-        newly covers (TASK-585, wall_run.scenario_paste_plan()).
+        newly covers (TASK-585, wall_run.scenario_paste_plan()), and every
+        wall of a block copied through an id map (TASK-766, `rederive_all`).
         Also a selected wall flipped or
         turned in place (TASK-256), whose index is the element's image
         through mirror_tools.wall_index_image() (region_transform.
@@ -1089,7 +1049,8 @@ class UnitEditModel:
         value, so a literal can never make a file radian, but overwriting
         the file's last radian value makes it integer-only: a move whose
         writes do that is planned `radian_flip` and goes wholesale
-        (wall_run.MovePlan). A removal's rewrites always go wholesale.
+        (wall_run.MovePlan). A removal's or add's rewrites splice
+        (TASK-031.44), and a flip there is caught by wall_verdict_flipped().
         """
         if not unit_sprites.rotation_variant_eligible(unit.unit_const):
             raise ValueError(
@@ -1101,9 +1062,9 @@ class UnitEditModel:
         player, position = self._locate(unit)
         self._maybe_capture_field_delta(player, position, unit)
         unit.rotation = float(index)
-        self._blobs[player][position] = None
+        self._written(player, position, unit)
         self._dirty = True
-        self._bump_unit_gen(self._own_index())
+        self._bump_unit_gen(self._own_index(), walls=lambda ws: ws.touched((unit,)))
 
     def set_cliff_frame(self, unit: Unit, frame: int) -> None:
         """Writes a cliff's shape frame to `rotation` and
@@ -1141,9 +1102,9 @@ class UnitEditModel:
         self._maybe_capture_field_delta(player, position, unit)
         unit.rotation = float(frame)
         unit.initial_animation_frame = int(frame)
-        self._blobs[player][position] = None
+        self._written(player, position, unit)
         self._dirty = True
-        self._bump_unit_gen(self._own_index())
+        self._bump_unit_gen(self._own_index(), walls=lambda ws: ws.touched((unit,)))
 
     def set_unit_const(self, unit: Unit, new_const: int) -> None:
         """Swaps a gate's or an object's `unit_const` for one of its own
@@ -1187,9 +1148,9 @@ class UnitEditModel:
         own, old = self._own_index(), own_tile_index.own_tile(unit)
         unit.x, unit.y = reanchored(unit, new_const)
         unit.unit_const = new_const
-        self._blobs[player][index] = None
+        self._written(player, index, unit)
         self._dirty = True
-        self._bump_unit_gen(own, lambda ix: ix.moved(unit, old))
+        self._bump_unit_gen(own, lambda ix: ix.moved(unit, old), walls=lambda ws: ws.touched((unit,)))
 
     def replace_refusal(
         self,
@@ -1302,9 +1263,9 @@ class UnitEditModel:
         unit.x, unit.y = x, y
         unit.rotation = rotation
         unit.initial_animation_frame = frame
-        self._blobs[player][index] = None
+        self._written(player, index, unit)
         self._dirty = True
-        self._bump_unit_gen(own, lambda ix: ix.moved(unit, old))
+        self._bump_unit_gen(own, lambda ix: ix.moved(unit, old), walls=lambda ws: ws.touched((unit,)))
 
     def reassign(self, unit: Unit, new_player: int) -> None:
         """Moves `unit` to `new_player`'s list. Zero re-serialization: the
@@ -1333,9 +1294,11 @@ class UnitEditModel:
         del self.loaded.unit_manager.units[player][index]
         del self._blobs[player][index]
         del self._tracked[player][index]
+        state = self._states[player].pop(index)
         self.loaded.unit_manager.units[new_player].append(unit)
         self._blobs[new_player].append(blob)
         self._tracked[new_player].append(unit)
+        self._states[new_player].append(state)
         self._reindex_pos_tail(player, index)
         self._pos[id(unit)] = (new_player, len(self._tracked[new_player]) - 1)
         # _garrison is deliberately untouched. Reassign changes which list a
@@ -1346,7 +1309,7 @@ class UnitEditModel:
         # is purely which list the unit lives in.
         self.loaded.unit_manager.update_unit_player_values()
         self._dirty = True
-        self._bump_unit_gen(self._own_index())
+        self._bump_unit_gen(self._own_index(), walls=lambda ws: ws.keys_moved())
 
     def swap_players(self, a: int, b: int) -> None:
         """Exchanges players `a` and `b`'s whole unit lists (Swap Players, GH
@@ -1365,7 +1328,7 @@ class UnitEditModel:
         if not (1 <= a <= 8 and 1 <= b <= 8) or a == b:
             raise ValueError(f"swap_players() takes two different players in 1..8, got {a} and {b}")
         # Slice assignment, never rebinding: restore()'s trap 2 (the setter re-wraps in UuidList).
-        for lists in (self.loaded.unit_manager.units, self._blobs, self._tracked):
+        for lists in (self.loaded.unit_manager.units, self._blobs, self._tracked, self._states):
             old_a = list(lists[a])
             lists[a][:] = lists[b]
             lists[b][:] = old_a
@@ -1374,7 +1337,7 @@ class UnitEditModel:
         # The cached _player render_units.py reads for colour; never the banned `unit.player` setter.
         self.loaded.unit_manager.update_unit_player_values()
         self._dirty = True
-        self._bump_unit_gen(self._own_index())
+        self._bump_unit_gen(self._own_index(), walls=lambda ws: ws.keys_moved())
 
     def set_garrisoned_in(self, unit: Unit, host_reference_id: int) -> None:
         """Puts `unit` inside the live unit whose reference_id is
@@ -1403,9 +1366,9 @@ class UnitEditModel:
                 bucket[:] = [u for u in bucket if u is not unit]
             self._garrison.setdefault(host_reference_id, []).append(unit)
         unit.garrisoned_in_id = host_reference_id
-        self._blobs[player][index] = None
+        self._written(player, index, unit)
         self._dirty = True
-        self._bump_unit_gen(self._own_index())
+        self._bump_unit_gen(self._own_index(), walls=wall_override_state.noop)
 
     def _check_garrison_link(self, unit: Unit, host_reference_id: int) -> None:
         """set_garrisoned_in()'s linking scope. One walk builds the
@@ -1495,6 +1458,7 @@ class UnitEditModel:
         self._refuse_inside_field_delta("add")
         if not 0 <= player <= 8:
             raise ValueError(f"player must be 0 (GAIA)..8, got {player}")
+        reference_id_given = reference_id is not None
         if reference_id is None:
             reference_id = self._reserve_reference_id()
         elif not 0 <= reference_id < self._next_unit_id or self.reference_id_in_use(reference_id):
@@ -1518,10 +1482,13 @@ class UnitEditModel:
             capture_flag=capture_flag,
             depoison=not self._batch_depoisoned,
         )
+        if self._caption_trails and reference_id_given:
+            self._carry_caption_trail(unit)
         own = self._own_index()
         self.loaded.unit_manager.units[player].append(unit)
         self._blobs[player].append(None)
         self._tracked[player].append(unit)
+        self._states[player].append(unit_state(unit, self.supports_capture_flag, self.supports_caption))
         self._pos[id(unit)] = (player, len(self._tracked[player]) - 1)
         self._highest_ref_id = max(self._highest_ref_id, reference_id)
         if self._live_ref_ids is not None:
@@ -1532,8 +1499,17 @@ class UnitEditModel:
             self._garrison.setdefault(unit.garrisoned_in_id, []).append(unit)
         self._dirty = True
         self._has_added_units = True
-        self._bump_unit_gen(own, lambda ix: ix.added((unit,)))
+        self._bump_unit_gen(own, lambda ix: ix.added((unit,)), walls=lambda ws: ws.added((unit,)))
         return unit
+
+    def _carry_caption_trail(self, unit: Unit) -> None:
+        """A Unit Cut paste keeps the cut unit's caption form: a removed unit
+        with the same reference_id and caption text hands over its record
+        (cut twins sharing both may swap forms; the game reads either)."""
+        for old, text in list(self._caption_trails.values()):
+            if old.reference_id == unit.reference_id and text == unit.caption_string and self._pos_hit(old) is None:
+                self._caption_trails[id(unit)] = (unit, text)
+                return
 
     @contextmanager
     def batch_adds(self):
@@ -1602,6 +1578,7 @@ class UnitEditModel:
         self.loaded.unit_manager.units[player].extend(units)
         self._blobs[player].extend([None] * len(units))
         self._tracked[player].extend(units)
+        self._states[player].extend(unit_state(u, self.supports_capture_flag, self.supports_caption) for u in units)
         for offset, unit in enumerate(units):
             self._pos[id(unit)] = (player, base + offset)
         if units:
@@ -1614,7 +1591,7 @@ class UnitEditModel:
         self._next_unit_id = next_id
         self._dirty = True
         self._has_added_units = True
-        self._bump_unit_gen(own, lambda ix: ix.added(units))
+        self._bump_unit_gen(own, lambda ix: ix.added(units), walls=lambda ws: ws.added(units))
         return units
 
     def import_units(self, lists: Sequence[Sequence[dict]], next_unit_id: int) -> list[list[Unit]]:
@@ -1650,6 +1627,7 @@ class UnitEditModel:
             self.loaded.unit_manager.units[player].extend(units)
             self._blobs[player].extend([None] * len(units))
             self._tracked[player].extend(units)
+            self._states[player].extend(unit_state(u, self.supports_capture_flag, self.supports_caption) for u in units)
             out.append(units)
         self._rebuild_pos()
         self._garrison = None
@@ -1703,12 +1681,13 @@ class UnitEditModel:
         if by_index is not None:
             for player, indices in by_index.items():
                 manager_units = self.loaded.unit_manager.units[player]
-                blobs, tracked = self._blobs[player], self._tracked[player]
+                blobs, tracked, states = self._blobs[player], self._tracked[player], self._states[player]
                 # Descending, so each del leaves the lower indices still to come in place.
                 for i in sorted(indices, reverse=True):
                     del manager_units[i]
                     del blobs[i]
                     del tracked[i]
+                    del states[i]
                 self._reindex_pos_tail(player, min(indices))
         else:
             for player, tracked in enumerate(self._tracked):
@@ -1721,6 +1700,8 @@ class UnitEditModel:
                 manager_units[:] = [manager_units[i] for i in keep]
                 blobs[:] = [blobs[i] for i in keep]
                 tracked[:] = [tracked[i] for i in keep]
+                states = self._states[player]
+                states[:] = [states[i] for i in keep]
                 # Reindexed per player this loop actually rewrote, which is not
                 # the set begin_unit_edit() declared: the pass runs over all nine
                 # lists regardless of what the caller named.
@@ -1729,7 +1710,7 @@ class UnitEditModel:
         self._highest_ref_id_stale = True
         self._live_ref_ids = None
         self._dirty = True
-        self._bump_unit_gen(own, lambda ix: ix.removed(gone))
+        self._bump_unit_gen(own, lambda ix: ix.removed(gone), walls=lambda ws: ws.removed(gone))
 
     def _removal_indices(self, units: Sequence[Unit]) -> dict[int, set[int]] | None:
         """remove_many()'s del-by-index plan: player -> the batch's indices
@@ -1776,63 +1757,112 @@ class UnitEditModel:
         del self.loaded.unit_manager.units[player][index]
         del self._blobs[player][index]
         del self._tracked[player][index]
+        del self._states[player][index]
         del self._pos[id(unit)]
         self._reindex_pos_tail(player, index)
         self._drop_garrison_entries([unit])
         self._highest_ref_id_stale = True
         self._live_ref_ids = None
         self._dirty = True
-        self._bump_unit_gen(own, lambda ix: ix.removed((unit,)))
+        self._bump_unit_gen(own, lambda ix: ix.removed((unit,)), walls=lambda ws: ws.removed((unit,)))
 
     # -- undo/redo support ---------------------------------------------------
 
     def _capture(self, players: Sequence[int]) -> UnitSnapshot:
+        """Copies each player's live lists, reusing the last capture's tuple for
+        any list that still holds the same objects in order, so consecutive
+        records share them; state tuples come from _states, never recomputed."""
         manager = self.loaded.unit_manager
-        # Before 1.59 the capture-flag read raises per unit, so it is skipped whole.
-        capture_flag = self.supports_capture_flag
         snapshots = {}
         for p in players:
-            live = manager.units[p]
-            units = self._last_units.get(p)
-            if units is None or not _same_items(units, live):
-                units = tuple(live)
-                self._last_units[p] = units
-            snapshots[p] = PlayerListSnapshot(
-                units=units,
-                blobs=tuple(self._blobs[p]),
-                states=tuple([unit_state(u, capture_flag) for u in units]),
-            )
+            last = self._last_capture.get(p)
+            live, blobs, states = manager.units[p], self._blobs[p], self._states[p]
+            if last is None:
+                pls = PlayerListSnapshot(units=tuple(live), blobs=tuple(blobs), states=tuple(states))
+            else:
+                pls = PlayerListSnapshot(
+                    units=last.units if _same_items(last.units, live) else tuple(live),
+                    blobs=last.blobs if _same_items(last.blobs, blobs) else tuple(blobs),
+                    states=last.states if _same_items(last.states, states) else tuple(states),
+                )
+            self._last_capture[p] = snapshots[p] = pls
         return UnitSnapshot(players=snapshots, next_unit_id=self._next_unit_id, dirty=self._dirty)
 
-    def restore(self, snapshot: UnitSnapshot | UnitFieldSnapshot) -> None:
+    def restore(self, snapshot: UnitSnapshot | UnitFieldSnapshot, splice_index: bool = True) -> None:
         """Put the document back to `snapshot`. The single place any undo/
-        redo writes to the model, mirroring TriggerEditModel.restore()."""
+        redo writes to the model, mirroring TriggerEditModel.restore().
+
+        A whole-list snapshot rewrites only each list's window between the
+        common identity prefix and suffix (restore_window()), writes the state
+        of every window unit and of each other unit whose state tuple is not
+        the snapshot's, splices _pos and passes the own-tile index those
+        deltas. `splice_index=False` is for the rollback paths, which run
+        after direct field writes the index never saw: it is left to rebuild."""
         self._check_alignment()
+        # A kept state may carry a capture flag read before another document
+        # poisoned the class, and assigning it back would raise.
+        library_compat.depoison()
         if isinstance(snapshot, UnitFieldSnapshot):
-            self._restore_field_delta(snapshot)
+            for entry in snapshot.entries.values():
+                self._check_state(entry.player, entry.unit, self._states[entry.player][entry.index])
+            self._restore_field_delta(snapshot, splice_index)
             return
+        own = self._own_index() if splice_index else None
+        # Before any write: a drifted _states raises here rather than skipping a needed write below.
+        self._check_states(snapshot.players)
         manager = self.loaded.unit_manager
+        windows, moved, departing, arriving = {}, [], {}, {}
         for player, pls in snapshot.players.items():
-            # Trap 2 (plan): manager.units[p][:] = ..., never manager.units =
-            # [...], whose setter re-wraps in UuidList and pads to 9.
-            manager.units[player][:] = list(pls.units)
-            self._blobs[player][:] = list(pls.blobs)
-            for unit, state in zip(pls.units, pls.states, strict=True):
-                _set_unit_state(unit, state)
-            self._tracked[player][:] = list(pls.units)
-            self._last_units[player] = pls.units
+            tracked, states = self._tracked[player], self._states[player]
+            lo, live_hi, target_hi = windows[player] = restore_window(tracked, pls.units)
+            for i, j in changed_outside(states, pls.states, windows[player]):
+                moved.append((tracked[i], own_tile_index.own_tile(tracked[i])))
+                _set_unit_state(tracked[i], pls.states[j])
+            departing.update((id(tracked[i]), (tracked[i], states[i])) for i in range(lo, live_hi))
+            arriving.update((id(pls.units[j]), (pls.units[j], pls.states[j])) for j in range(lo, target_hi))
+        # Across all restored players: a reassign leaves one window and joins another.
+        for key, (unit, state) in arriving.items():
+            held = departing.get(key)
+            if held is not None and held[1] is not state:
+                moved.append((unit, own_tile_index.own_tile(unit)))
+            # Always written: a unit that left the lists kept whatever fields it had then.
+            _set_unit_state(unit, state)
+        leaving = [unit for key, (unit, _) in departing.items() if key not in arriving]
+        joining = [unit for key, (unit, _) in arriving.items() if key not in departing]
+        for player, pls in snapshot.players.items():
+            lo, live_hi, target_hi = windows[player]
+            # Trap 2 (plan): slice assignment, never manager.units = [...], whose
+            # setter re-wraps in UuidList and pads to 9. Windowed: UuidList re-stamps what it takes.
+            manager.units[player][lo:live_hi] = pls.units[lo:target_hi]
+            self._blobs[player][:] = pls.blobs
+            self._tracked[player][:] = pls.units
+            self._states[player][:] = pls.states
+            self._last_capture[player] = pls
         # Trap 1 (plan): restore _player by direct assignment or
         # update_unit_player_values(), never the banned `player` property.
         manager.update_unit_player_values()
-        # Whole-list rewrites, so the derived structures are rebuilt rather
-        # than spliced. restore() is not on any hot path.
-        self._rebuild_pos()
+        for unit in leaving:
+            del self._pos[id(unit)]
+        for player, (lo, live_hi, target_hi) in windows.items():
+            if lo < live_hi or lo < target_hi:
+                self._reindex_pos_tail(player, lo, target_hi if live_hi == target_hi else None)
         self._garrison = None
         self._highest_ref_id_stale = True
         self._live_ref_ids = None
         self._next_unit_id = snapshot.next_unit_id
         self._dirty = snapshot.dirty
-        self._bump_unit_gen()
+        if own is None or len(leaving) + len(joining) + len(moved) > RESTORE_INDEX_SPLICE_MAX:
+            self._bump_unit_gen()
+            return
+
+        def delta(index) -> None:
+            # removed() finds each leaving unit at its current own tile, which nothing above wrote.
+            index.removed(leaving)
+            for unit, old in moved:
+                index.moved(unit, old)
+            index.added(joining)
+
+        self._bump_unit_gen(own, delta)
 
     def rollback_to(self, lists: Sequence[Sequence[Unit]]) -> None:
         """Abandons the open whole-list edit and puts the document back to
@@ -1855,29 +1885,38 @@ class UnitEditModel:
             # Slice assignment, never rebinding: restore()'s trap 2.
             manager.units[player][:] = list(units)
             self._tracked[player][:] = list(units)
+        # A failed run may have written fields directly, so restore()'s state check would raise.
+        self._rebuild_states()
         self._rebuild_pos()
         self._garrison = None
         self._highest_ref_id_stale = True
         self._live_ref_ids = None
-        self.restore(snapshot)
+        self.restore(snapshot, splice_index=False)
 
-    def _restore_field_delta(self, snapshot: UnitFieldSnapshot) -> None:
+    def _restore_field_delta(self, snapshot: UnitFieldSnapshot, splice: bool) -> None:
         """restore()'s delta counterpart (Batch D's D6): puts back the state
         and blob of exactly the units `snapshot` names, keyed by identity
         rather than by re-walking any player list.
 
-        Skips _rebuild_pos()/update_unit_player_values()/the garrison drop
+        Skips the _pos splice/update_unit_player_values()/the garrison drop
         that the whole-list branch above needs: a fields_only edit's own
         precondition, enforced by _refuse_inside_field_delta() on every
         membership mutator, is that no unit's membership, order or
-        garrisoned_in_id ever moved while this snapshot was live."""
-        own, moves = self._own_index(), []
+        garrisoned_in_id ever moved while this snapshot was live. `splice`
+        False (a rollback) leaves the own-tile index and wall state to rebuild."""
+        own, moves = self._own_index() if splice else None, []
         for entry in snapshot.entries.values():
             moves.append((entry.unit, own_tile_index.own_tile(entry.unit)))
             _set_unit_state(entry.unit, entry.state)
             self._blobs[entry.player][entry.index] = entry.blob
+            self._states[entry.player][entry.index] = entry.state
         self._dirty = snapshot.dirty
-        self._bump_unit_gen(own, lambda ix: [ix.moved(unit, old) for unit, old in moves])
+        touched = [unit for unit, _ in moves]
+        self._bump_unit_gen(
+            own,
+            lambda ix: [ix.moved(unit, old) for unit, old in moves],
+            walls=(lambda ws: ws.touched(touched)) if splice else None,
+        )
 
     def begin_unit_edit(self, players: Sequence[int], fields_only: bool = False) -> None:
         """Snapshot before mutating. `players` is the caller's declaration of
@@ -1917,7 +1956,10 @@ class UnitEditModel:
         if snapshot is None:
             raise RuntimeError("rollback_unit_edit() called with no edit in progress")
         self._pending = None
-        self.restore(snapshot)
+        # The raise may have followed a direct field write, which restore()'s state check would refuse.
+        self._rebuild_states()
+        # A direct x/y write under an unmoved unit_gen would make the index's delta raise drift.
+        self.restore(snapshot, splice_index=False)
 
     def commit_unit_edit(self, label: str, history: EditHistory, push: bool = True) -> UnitDiffRecord:
         """Closes the pair opened by begin_unit_edit() and, by default,
@@ -1966,6 +2008,7 @@ class UnitEditModel:
         for player in list(before.players):
             then, now = before.players[player], after.players[player]
             if _same_items(then.units, now.units) and then.states == now.states:
+                # _states already holds `now`'s states, equal to `then`'s.
                 self._blobs[player][:] = list(then.blobs)
                 del before.players[player]
                 del after.players[player]
@@ -1985,7 +2028,7 @@ class UnitEditModel:
                 player=entry.player,
                 index=entry.index,
                 unit=unit,
-                state=unit_state(unit, self.supports_capture_flag),
+                state=self._states[entry.player][entry.index],
                 blob=self._blobs[entry.player][entry.index],
             )
         return after
@@ -2085,6 +2128,7 @@ class UnitEditModel:
         microseconds.
         """
         self._check_alignment()
+        self._check_states(range(9))
         codec = self._codec
         if any(blob is None for blobs in self._blobs for blob in blobs):
             if codec is None:
@@ -2097,7 +2141,7 @@ class UnitEditModel:
             for blobs, tracked in zip(self._blobs, self._tracked, strict=True):
                 parts.append(_UNIT_COUNT_STRUCT.pack(len(blobs)))
                 for blob, unit in zip(blobs, tracked, strict=True):
-                    parts.append(blob if blob is not None else _encode_unit(codec, self._int_positions, unit))
+                    parts.append(blob if blob is not None else _encode_unit(codec, self._int_positions, unit, self._caption_trails))
         except (struct.error, OverflowError, ValueError, TypeError, AttributeError):
             return self._serialize_via_commit()
         return b"".join(parts)
@@ -2149,5 +2193,8 @@ class UnitEditModel:
                 if blob is not None:
                     parts.append(blob)
                 else:
-                    parts.append(_serialize_unit(entries_by_player[player][index]))
+                    entry = entries_by_player[player][index]
+                    caption = entry.retriever_map.get(unit_caption.FIELD)
+                    trail = caption is not None and _trail_for(self._caption_trails, self._tracked[player][index], caption.data)
+                    parts.append(_serialize_unit(entry, trail))
         return b"".join(parts)

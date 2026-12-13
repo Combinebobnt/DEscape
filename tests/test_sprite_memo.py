@@ -206,6 +206,8 @@ EDITS = {
 
 @pytest.mark.parametrize("sloped", [False, True], ids=["stepped", "sloped"])
 @pytest.mark.parametrize("edit", list(EDITS))
+@pytest.mark.quick_keep(edit="none", sloped=False)
+@pytest.mark.quick_keep(edit="add", sloped=True)
 def test_memo_layer_equals_a_fresh_one_and_resolves_only_the_edited_units(monkeypatch, sloped, edit):
     scenario = _scenario()
     style = _Style(sloped, scenario)

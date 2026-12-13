@@ -1513,8 +1513,8 @@ def test_unit_art_groups_each_const_by_how_the_non_antiquity_civs_differ(gen, mo
     assert art.held_out == {25} and art.violations == []
 
 
-def test_an_unlisted_unit_art_break_is_a_violation_strict_and_gaia_art_lenient(gen, monkeypatch, capsys):
-    """Lenient (a data mod's derive) logs it rather than warning the user: no render draws unit_art yet."""
+def test_an_unlisted_unit_art_break_is_a_violation_strict_and_gaia_art_lenient(gen, monkeypatch):
+    """Lenient (a data mod's derive) draws Gaia's and warns the user under its own kind (TASK-140)."""
     data, gaia_entries = _unit_art_case(gen, monkeypatch)
     monkeypatch.setattr(gen, "_ART_INVARIANT_HOLDOUTS", {})
     art = _unit_art(gen, data, gaia_entries)
@@ -1525,7 +1525,8 @@ def test_an_unlisted_unit_art_break_is_a_violation_strict_and_gaia_art_lenient(g
     try:
         art = _unit_art(gen, data, gaia_entries)
         assert art.violations == [] and 25 not in art.art[1] and 25 not in art.groups
-        assert root.WARNINGS == [] and "civ 1 const 25: angle_count 8" in capsys.readouterr().out
+        assert [(w["kind"], w["subject"]) for w in root.WARNINGS] == [("unit_art", 25)]
+        assert "civ 1 const 25: angle_count 8" in root.WARNINGS[0]["text"]
     finally:
         root.set_lenient(False)
         root.WARNINGS.clear()

@@ -10,6 +10,9 @@ import pytest
 
 from tools import repoint_names as rn
 
+# A tool's own test: full suite only (tests/TEST_STRATEGY.md, Admission).
+pytestmark = pytest.mark.slow
+
 BASE_CORE = '''"""Core."""
 
 from __future__ import annotations

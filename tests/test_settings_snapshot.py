@@ -26,6 +26,7 @@ def test_each_tab_owns_its_keys() -> None:
         "zoom_centered_on_cursor",
         "trigger_section_headers",
         "trigger_rename_double_click",
+        "max_recent_files",
         "xwayland_on_wayland",
     )
     assert set(DIALOG_TAB_KEYS["Mods"]) == {

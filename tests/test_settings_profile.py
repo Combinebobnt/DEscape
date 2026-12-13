@@ -1,5 +1,5 @@
-"""The AoE2:DE profile folder row and its scanned-folders list in Settings > Mods
-(GH #126 follow-up; their own tab since GH #244). conftest's _isolated_settings redirects config.yaml and
+"""The AoE2:DE profile folder row and its scanned-folders list in Settings > Game
+(GH #126 follow-up; on Mods from GH #244, on Game since TASK-778). conftest's _isolated_settings redirects config.yaml and
 drops AOE2DE_PROFILE_PATH; each test builds a fake profile under tmp_path."""
 
 from __future__ import annotations
@@ -85,7 +85,7 @@ def test_with_nothing_configured_the_row_says_so(opened) -> None:
     assert dialog.profile_path_edit.isEnabled()
     assert not dialog.profile_auto_button.isEnabled()
     assert "No profile folder found" in dialog.profile_status_label.text()
-    assert _list_texts(dialog) == ["Nothing yet: set the install path on the General tab."]
+    assert _list_texts(dialog) == ["Nothing yet: set the install path above."]
     assert not dialog.profile_skipped_label.isVisibleTo(dialog)
 
 
@@ -110,7 +110,7 @@ def test_load_writes_the_key_lists_the_folders_and_rescans(opened, tmp_path) -> 
     ]
     assert dialog.profile_skipped_label.text() == (
         "1 mod disabled in the game's mod list is skipped; if it is in the profile the game last used "
-        "and ships art, it is listed below, off until ticked."
+        "and ships art, it is listed on the Mods tab, off until ticked."
     )
     assert not dialog.profile_skipped_label.isHidden()
     assert f"Profile folder set to {profile}" in window.status_log.toPlainText()
@@ -135,15 +135,15 @@ def test_on_two_accounts_the_skipped_note_says_whose_art_mods_are_listed(opened,
     dialog.load_profile_path()
     note = dialog.profile_skipped_label.text()
     assert note.startswith("2 mods disabled")
-    assert "any in the profile the game last used that ship art are listed below" in note
+    assert "any in the profile the game last used that ship art are listed on the Mods tab" in note
 
 
 def test_the_guide_says_the_scanned_list_leaves_out_disabled_mods() -> None:
     """The list under the profile row is content_roots() without disabled mods, which the Mod art
     list and File > Data Mod still read: the guide must not call it every folder DEscape scans."""
     guide = (Path(__file__).resolve().parent.parent / "descape" / "help" / "settings.md").read_text(encoding="utf-8")
-    mods = guide.split("## Mods", 1)[1].split("\n## ", 1)[0]
-    profile_row = next(line for line in mods.splitlines() if line.startswith("- AoE2DE profile folder"))
+    game = guide.split("## Game", 1)[1].split("\n## ", 1)[0]
+    profile_row = next(line for line in game.splitlines() if line.startswith("- AoE2DE profile folder"))
     assert "disabled" in profile_row
 
 
@@ -178,7 +178,7 @@ def test_two_disabled_mods_read_plural_and_leave_the_dialog_width_alone(tmp_path
 
     empty_dialog, empty_window = conftest.dialog_and_window()
     try:
-        _select_tab(empty_dialog, "Mods")
+        _select_tab(empty_dialog, "Game")
         empty_width = _shown_width(empty_dialog)
         assert not empty_dialog.profile_skipped_label.isVisibleTo(empty_dialog)
     finally:
@@ -191,10 +191,10 @@ def test_two_disabled_mods_read_plural_and_leave_the_dialog_width_alone(tmp_path
         dialog.load_profile_path()
         assert dialog.profile_skipped_label.text() == (
             "2 mods disabled in the game's mod list are skipped; any in the profile the game last used "
-            "that ship art are listed below, off until ticked."
+            "that ship art are listed on the Mods tab, off until ticked."
         )
         assert not dialog.profile_skipped_label.isHidden()
-        _select_tab(dialog, "Mods")
+        _select_tab(dialog, "Game")
         assert _shown_width(dialog) <= empty_width
         assert dialog.profile_skipped_label.isVisibleTo(dialog)
     finally:
@@ -312,25 +312,49 @@ def test_an_install_load_refreshes_the_auto_detected_profile(tmp_path, monkeypat
         asset_source.clear_install_caches()
 
 
-def test_the_mods_tab_holds_the_profile_and_mod_art_sections(opened) -> None:
-    """GH #244: the profile folder section and the Mod art list sit on their own Mods
-    tab, right after General; zoom mode and the install path stay on General."""
+def test_the_game_tab_holds_the_install_and_profile_sections(opened) -> None:
+    """TASK-778: the install path and profile folder sit on their own Game tab, right
+    after General; the Mod art list stays on Mods (GH #244), zoom mode on General."""
     from PyQt5.QtWidgets import QTabWidget
 
     dialog, _window, _rescans = opened
     tabs = dialog.findChild(QTabWidget)
     assert [tabs.tabText(i) for i in range(tabs.count())] == [
-        "General", "Mods", "Appearance", "Tools", "Saving", "Keybinds", "Advanced",
+        "General", "Game", "Mods", "Appearance", "Tools", "Saving", "Keybinds", "Advanced",
     ]
-    general, mods = _select_tab(dialog, "General"), _select_tab(dialog, "Mods")
-    for widget in (dialog.profile_path_edit, dialog.profile_roots_list, dialog.mod_art_list):
-        assert mods.isAncestorOf(widget) and not general.isAncestorOf(widget)
-    for widget in (dialog.install_path_edit, dialog.zoom_cursor_radio):
-        assert general.isAncestorOf(widget) and not mods.isAncestorOf(widget)
+    pages = {title: _select_tab(dialog, title) for title in ("General", "Game", "Mods")}
+    placed = {
+        "General": (dialog.zoom_cursor_radio,),
+        "Game": (dialog.install_path_edit, dialog.profile_path_edit, dialog.profile_roots_list),
+        "Mods": (dialog.mod_art_list,),
+    }
+    for title, widgets in placed.items():
+        for widget in widgets:
+            assert [t for t, page in pages.items() if page.isAncestorOf(widget)] == [title]
+    # The install row comes first.
+    assert dialog.install_path_edit.mapTo(pages["Game"], dialog.install_path_edit.rect().topLeft()).y() < (
+        dialog.profile_path_edit.mapTo(pages["Game"], dialog.profile_path_edit.rect().topLeft()).y()
+    )
+
+
+def test_the_install_row_reads_recommended_and_warns_when_unset(opened) -> None:
+    """TASK-778: not "optional"; with no install the status line says what is missing, in the warning colour."""
+    from PyQt5.QtWidgets import QLabel
+
+    from descape.settings_game_tab import NO_INSTALL_STATUS
+    from descape.viewer_common import status_color
+
+    dialog, _window, _rescans = opened
+    page = _select_tab(dialog, "Game")
+    texts = [label.text() for label in page.findChildren(QLabel)]
+    assert any("install path (recommended)" in text for text in texts)
+    assert not any("optional" in text.lower() for text in texts)
+    assert dialog.install_status_label.text() == NO_INSTALL_STATUS
+    assert status_color(False, on_tab_page=True) in dialog.install_status_label.styleSheet()
 
 
 @pytest.mark.parametrize(("title", "label"), [
-    ("General", "install_status_label"), ("Mods", "profile_status_label"),
+    ("Game", "install_status_label"), ("Game", "profile_status_label"),
 ])
 def test_a_scrolled_tab_still_paints_the_tab_page(opened, title: str, label: str) -> None:
     """Its status labels are shaded for the tab page (status_color(on_tab_page=True));
@@ -384,7 +408,7 @@ def test_long_paths_scroll_inside_the_list_not_the_dialog(opened, tmp_path) -> N
     profile = _profile_tree(deep)
     dialog.profile_path_edit.setText(str(profile))
     dialog.load_profile_path()
-    _select_tab(dialog, "Mods")
+    _select_tab(dialog, "Game")
     dialog.show()
     for _ in range(4):
         QApplication.processEvents()

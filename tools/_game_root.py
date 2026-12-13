@@ -79,6 +79,7 @@ WARNING_KINDS = (
     "no_garrison_flags",
     "age_art",
     "civ_art",
+    "unit_art",
     "footprint",
     "placement_unchecked",
     "invisible_rule",

@@ -504,6 +504,8 @@ class MapView(
         # Which chunks of each outline overlay an edit made stale (TASK-031.42).
         self._footprint_chunks = outline_chunks.OutlineChunks()
         self._fish_chunks = outline_chunks.OutlineChunks()
+        # Bumped on every unit change the planners must see (outline_chunks' token, TASK-031.78).
+        self._unit_epoch = 0
         self._footprint_enabled = settings.get_footprint_outlines()
         self._footprint_scope = settings.get_footprint_scope()
         self._footprint_merged = settings.get_footprint_merged()
@@ -1466,6 +1468,7 @@ class MapView(
         self._tile_pick_anchor = None
         self._cancel_area_drag()
         self._unit_index = None
+        self._unit_epoch += 1
         # scene().clear() destroyed these too. Dropped outright, unlike
         # set_source()'s own region handling below: File > Close leaves no
         # map for a region to refer to, so there is no "survives" case here.
@@ -1679,6 +1682,7 @@ class MapView(
         self._unit_drag_key = None
         self._unit_drag_press_pos = None
         self._unit_index = unit_index
+        self._unit_epoch += 1
         # scene().clear() destroyed the region's items too, but -- unlike the
         # ruler/unit selection above -- the region ITSELF is only dropped on
         # reset_view=True ("a different document is now on screen"; the old

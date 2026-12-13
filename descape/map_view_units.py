@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import ClassVar
 
+import numpy as np
 from PyQt5.QtCore import QPointF, QRectF, Qt, QTimer
 from PyQt5.QtGui import (
     QBrush,
@@ -20,6 +21,7 @@ from descape import (
     game_dataset,
     outline_chunks,
     perf_trace,
+    qt_points,
     range_overlay,
     render_units,
     trigger_range,
@@ -43,6 +45,10 @@ from descape.viewer_common import (
     TOOL_SELECT,
 )
 
+# From this many points a polygon is copied in through its buffer: the same doubles,
+# 2.3x faster on Sloped All's real outlines (TASK-031.78), slower on a 4-point diamond.
+_BUFFER_POLYGON_POINTS = 16
+
 
 def _add_closed_polygons(path, polygons) -> None:
     """Appends each polygon to `path` as its own CLOSED subpath.
@@ -50,7 +56,11 @@ def _add_closed_polygons(path, polygons) -> None:
     diamond's 4 edges -- invisible wherever a fill dominates, and plain wrong
     for an outline-only cue."""
     for points in polygons:
-        path.addPolygon(QPolygonF([QPointF(x, y) for x, y in points]))
+        if len(points) >= _BUFFER_POLYGON_POINTS:
+            polygon = qt_points.polygon_from_points(np.asarray(points, dtype=np.float64))
+        else:
+            polygon = QPolygonF([QPointF(x, y) for x, y in points])
+        path.addPolygon(polygon)
         path.closeSubpath()
 
 
@@ -61,6 +71,7 @@ class _MapViewUnitsMixin:
         """Swaps the pick index (a filter change rebuilds it) and drops any
         hover/selection keys that the new index can no longer resolve."""
         self._unit_index = index
+        self._unit_epoch += 1
         self._eyedrop_cycle = None  # the stacks it indexed are rebuilt below
         self.refresh_stack_groups()
         self._clear_unit_hover()
@@ -86,13 +97,22 @@ class _MapViewUnitsMixin:
         self._clear_unit_hover()
         self.refresh_unit_highlight()
 
-    def refresh_after_index_patch(self) -> None:
+    def refresh_after_index_patch(self, changed=None) -> None:
         """For a caller that patched _unit_index in place rather than
         swapping it: everything derived from the index, which is the stacks,
-        the footprint and fish outlines and the always-on ring layer."""
+        the footprint and fish outlines and the always-on ring layer.
+        `changed`: the edit's UnitSplice list, every unit it touched, which
+        lets the outline planners diff only those (outline_chunks' hint)."""
+        self._unit_epoch += 1
         self.refresh_stack_groups()
-        self._refresh_unit_outline_overlays()
+        self._refresh_unit_outline_overlays(changed)
         self.refresh_ring_layer()
+
+    def note_units_changed(self) -> None:
+        """For a unit change that reaches neither set_unit_index() nor
+        refresh_after_index_patch() before the next outline refresh: the
+        planners re-diff every unit then (outline_chunks' token)."""
+        self._unit_epoch += 1
 
     def refresh_stack_groups(self) -> None:
         """Recomputes the stacks from the current index -- for a caller that
@@ -1052,11 +1072,14 @@ class _MapViewUnitsMixin:
             fields.append(outline_chunks.HeightField(cache.fold))
         return tuple(fields)
 
-    def _outline_plan(self, planner, entries, context) -> outline_chunks.OutlinePlan:
+    def _outline_plan(self, planner, in_scope, context, touched=None) -> outline_chunks.OutlinePlan:
         index = self._unit_index if self._unit_index is not None else unit_pick.UnitIndex()
-        return planner.plan(entries, index, (context, self._outline_context()), self._outline_heights())
+        return planner.plan(
+            index, in_scope, (context, self._outline_context()), self._outline_heights(),
+            units_token=self._unit_epoch, touched=touched,
+        )
 
-    def refresh_footprint_overlay(self) -> None:
+    def refresh_footprint_overlay(self, touched=None) -> None:
         """Rebuilds the outlines of the chunks an edit made stale, from the
         live index and height field (outline_chunks says what makes a chunk
         stale); a toggle, scope, merge, colour or style change rebuilds all.
@@ -1069,19 +1092,21 @@ class _MapViewUnitsMixin:
 
         Colour by Owner splits the path into one item per owner colour (at
         most 9), added and removed here like _draw_unit_selection's groups;
-        the None group stays for as long as the map does."""
+        the None group stays for as long as the map does.
+
+        `touched`: refresh_after_index_patch()'s splices, the planner's hint."""
         if not self._footprint_items:
             return
         # Safe to skip: _footprint_enabled's only writers are __init__ and
         # set_footprint_outlines(), which rebuilds right after enabling.
         if not self._footprint_enabled:
             return
-        entries = []
-        if self._unit_index is not None:
-            entries = unit_pick.footprint_entries(self._unit_index, self._footprint_scope)
+        in_scope = unit_pick.footprint_scope_predicate(self._footprint_scope)
         by_owner, merged = self._footprint_by_owner, self._footprint_merged
         colours = self._team_colors if by_owner else None
-        plan = self._outline_plan(self._footprint_chunks, entries, (self._footprint_scope, merged, by_owner, colours))
+        plan = self._outline_plan(
+            self._footprint_chunks, in_scope, (self._footprint_scope, merged, by_owner, colours), touched
+        )
         items = self._footprint_items
         if plan.full:
             for item in items.values():
@@ -1135,18 +1160,15 @@ class _MapViewUnitsMixin:
         self.scene().addItem(item)
         return item
 
-    def refresh_fish_overlay(self) -> None:
+    def refresh_fish_overlay(self, touched=None) -> None:
         """Rebuilds the fish rings of the stale chunks, as refresh_footprint_overlay()
         does: one merged ring per unit_kind.fish_consts() member the filter shows,
         whatever Footprint Outlines' scope and Merge tiles say. Skipped while
         disabled, like the footprint path; set_fish_outlines() rebuilds on enable."""
         if self._fish_item is None or not self._fish_enabled:
             return
-        entries = []
-        if self._unit_index is not None:
-            fish = unit_kind.fish_consts()
-            entries = [entry for entry in self._unit_index.live() if entry.unit.unit_const in fish]
-        plan = self._outline_plan(self._fish_chunks, entries, "fish")
+        fish = unit_kind.fish_consts()
+        plan = self._outline_plan(self._fish_chunks, lambda e: e.unit.unit_const in fish, "fish", touched)
         if plan.full:
             self._fish_item.clear()
         updates: dict = dict.fromkeys(plan.emptied)
@@ -1164,10 +1186,10 @@ class _MapViewUnitsMixin:
                 _add_closed_polygons(path, unit_pick.merge_footprint_polygons(polygons))
         return path
 
-    def _refresh_unit_outline_overlays(self) -> None:
+    def _refresh_unit_outline_overlays(self, touched=None) -> None:
         """Every outline overlay built from the unit index: footprints and fish."""
-        self.refresh_footprint_overlay()
-        self.refresh_fish_overlay()
+        self.refresh_footprint_overlay(touched)
+        self.refresh_fish_overlay(touched)
 
     def schedule_footprint_refresh(self) -> None:
         """Queues one rebuild of the footprint and fish outlines, the always-on

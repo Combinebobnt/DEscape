@@ -38,12 +38,12 @@ are still per call.
 from __future__ import annotations
 
 from functools import lru_cache
-from itertools import repeat
+from itertools import chain, repeat
 from operator import attrgetter
 
 import numpy as np
 
-from descape import asset_source, iso_geometry, render_iso, render_paint, render_sloped, render_sprites, render_units, terrain_blend
+from descape import asset_source, id_map, iso_geometry, render_iso, render_paint, render_sloped, render_sprites, render_units, terrain_blend
 from descape.terrain_palette import color_for_terrain_id
 
 # Stepped op-table layout, mirrored by DEF constants in _composite_native.pyx.
@@ -514,6 +514,17 @@ def _prime_shapes(tile_px: int, elev_step: int, heights):
 # Unit pack
 
 
+def tile_index(sources, w: int, h: int) -> np.ndarray:
+    """Flat on-map tile indices of every (x, y) key in `sources` (dicts keyed
+    by tile). fromiter over flat ints: np.array over ~40k tuples took 4-7 ms."""
+    n = sum(len(src) for src in sources)
+    if not n:
+        return np.zeros(0, dtype=np.int64)
+    xy = np.fromiter(chain.from_iterable(chain.from_iterable(sources)), dtype=np.int64, count=2 * n).reshape(-1, 2)
+    on_map = (xy[:, 0] >= 0) & (xy[:, 0] < w) & (xy[:, 1] >= 0) & (xy[:, 1] < h)
+    return xy[on_map, 1] * w + xy[on_map, 0]
+
+
 class UnitPack:
     """One level's marks, sprite draws and farm tiles as flat arrays the
     kernel walks per candidate, in render_iso/render_sloped._paint_objects_*'s own order: a
@@ -542,7 +553,8 @@ class UnitPack:
     height input an edit moved, the same set its SpriteLayer re-anchors."""
 
     def __init__(
-        self, sloped: bool, w: int, h: int, proj, units_by_tile: dict, sprites, version: int, heights, fold=None
+        self, sloped: bool, w: int, h: int, proj, units_by_tile: dict, sprites, version: int, heights, fold=None,
+        unit_tiles: np.ndarray | None = None,
     ):
         self.sloped = sloped
         self.w, self.h = w, h
@@ -565,14 +577,13 @@ class UnitPack:
         self.has = np.zeros(h * w, dtype=bool)
         # Whether a worker may be reading index/farm_mask/farm_rgb; see kernel_units().
         self._shared = False
-        keys = list(units_by_tile)
+        # unit_tiles: tile_index(units_by_tile), shared by an owner's levels (TASK-031.102).
+        if unit_tiles is None:
+            self.has[tile_index([units_by_tile], w, h)] = True
+        else:
+            self.has[unit_tiles] = True
         if sprites is not None:
-            keys += list(sprites.by_anchor)
-            keys += list(sprites.farm_by_tile)
-        if keys:
-            xy = np.array(keys, dtype=np.int64).reshape(-1, 2)
-            on_map = (xy[:, 0] >= 0) & (xy[:, 0] < w) & (xy[:, 1] >= 0) & (xy[:, 1] < h)
-            self.has[xy[on_map, 1] * w + xy[on_map, 0]] = True
+            self.has[tile_index([sprites.by_anchor, sprites.farm_by_tile], w, h)] = True
         self._bind(units_by_tile, sprites, version, heights, fold)
 
     def _bind(self, units_by_tile, sprites, version, heights, fold) -> None:
@@ -775,7 +786,7 @@ class UnitPack:
         # The kernel never reads it behind a cleared mask; zeroed so a refreshed pack equals a fresh one.
         self.farm_rgb.reshape(-1, 3)[t_arr] = 0
         for t, (terrain_id, color, mask) in zip(farm_ts, farm_vals, strict=True):
-            self.farm_tid[t] = -1 if terrain_id is None else terrain_id  # None: a non-Alive farm's outline only
+            self.farm_tid[t] = -1 if terrain_id is None else terrain_id  # None: a ghosted farm's outline only
             self.farm_mask[t] = mask
             self.farm_rgb[3 * t : 3 * t + 3] = color
             self.has_farms = True
@@ -830,7 +841,9 @@ def _terrain_ids(scenario, idx: np.ndarray) -> np.ndarray:
     # list.__getitem__ skips UuidList's pure-Python override, halving the read.
     terrain = scenario.map_manager.terrain
     tiles = map(list.__getitem__, repeat(terrain, idx.size), idx.tolist())
-    return np.fromiter(map(_TERRAIN_ID, tiles), dtype=np.int64, count=idx.size)
+    ids = np.fromiter(map(_TERRAIN_ID, tiles), dtype=np.int64, count=idx.size)
+    # As drawn, like tile_field_mirror(): the cache's change test compares the two.
+    return id_map.drawn_terrain(id_map.drawn_terrain_ids(scenario), ids)
 
 
 # Upper bound for _dense_unique over terrain ids (farm override ids included).
@@ -851,24 +864,35 @@ def _dense_unique(values: np.ndarray, bound: int) -> tuple[np.ndarray, np.ndarra
 
 
 def _textures(
-    tids: np.ndarray, tile_px: int, textures: bool, extra: list[int] | None = None
-) -> tuple[np.ndarray, tuple, np.ndarray] | None:
-    """(per-candidate slot, (texture list, flat colours, sizes), the sorted
-    terrain id of each slot), or None for a texture the kernel can't crop the
-    way the numpy path does. extra: more terrain ids to give slots (blend
-    layers and neighbours) beyond the candidates' own."""
+    tids: np.ndarray, tile_px: int, textures: bool, extra: list[int] | None = None,
+    virtual: list[tuple[int, int]] | None = None,
+) -> tuple[np.ndarray, tuple, list] | None:
+    """(per-candidate slot, (texture list, flat colours, sizes), each slot's
+    name), or None for a texture the kernel can't crop the way the numpy path
+    does. extra: more terrain ids to give slots (blend layers and
+    neighbours) beyond the candidates' own. virtual: (terrain id, layer id)
+    pairs, each a slot after the terrain ids holding
+    terrain_blend.layered_texture_at() (a layered neighbour's bleed colour,
+    TASK-605). A name is the slot's terrain id, or its pair for a virtual
+    slot."""
     if extra:
         tids = np.concatenate([tids, np.asarray(extra, dtype=tids.dtype)])
     uniq, slots = _dense_unique(tids, TERRAIN_ID_BOUND)
     if extra:
         slots = slots[: slots.size - len(extra)]
+    names: list = [*uniq.tolist(), *(virtual or ())]
     arrays: list = []
-    flat = np.zeros((max(uniq.size, 1), 3), dtype=np.uint8)
-    sizes = np.zeros(max(uniq.size, 1), dtype=np.int64)
+    flat = np.zeros((max(len(names), 1), 3), dtype=np.uint8)
+    sizes = np.zeros(max(len(names), 1), dtype=np.int64)
     size = asset_source.terrain_texture_size(tile_px)
-    for i, tid in enumerate(uniq.tolist()):
+    for i, name in enumerate(names):
+        tid = name[0] if isinstance(name, tuple) else name
         # Native composites Stepped and Sloped only: always the angled variant, as their _top_block() reads.
         tex = asset_source.terrain_texture_at(tid, size, angled=True) if textures else None
+        if tex is not None and isinstance(name, tuple):
+            tex = terrain_blend.layered_texture_at(tid, name[1], size, angled=True)
+            if tex is None:
+                return None  # a layer or mask of another shape: only the numpy path's crops agree
         if tex is None:
             flat[i] = color_for_terrain_id(tid)
             arrays.append(None)
@@ -879,19 +903,21 @@ def _textures(
         # The kernel crops at (x * tile_px) % size, size the period, stride the padded width.
         arrays.append(np.ascontiguousarray(asset_source.crop_source(tex, tile_px), dtype=np.uint8))
         sizes[i] = tex.shape[0]
-    return slots.astype(np.int32).reshape(-1), (arrays, flat, sizes), uniq
+    return slots.astype(np.int32).reshape(-1), (arrays, flat, sizes), names
 
 
 def blend_mask_args(key, tile_px: int) -> tuple[tuple[str, int] | None, list[tuple[int, int, int]]]:
     """What _blend_tables() fetches for one KeyMap key at tile_px: the layer
     mask's terrain_mask_at() arguments (None without a layer) and each
     neighbour entry's get_blend_mask() arguments, in entry order. One
-    helper, so prime_walk() warms exactly the keys a prepare reads."""
+    helper, so prime_walk() warms exactly the keys a prepare reads. A
+    layered neighbour's mask is read by _textures() (layered_texture_at())
+    and gates nothing here."""
     _own, layer_tid, entries = key
     layer = None
     if layer_tid >= 0:
         layer = (terrain_blend.layer_mask_name(layer_tid), asset_source.terrain_texture_size(tile_px))
-    return layer, [(mode, tile, tile_px) for _n_tid, mode, tile in entries]
+    return layer, [(mode, tile, tile_px) for _n_tid, _n_layer, mode, tile in entries]
 
 
 # Blend op kinds, mirrored by DEF constants in _composite_native.pyx.
@@ -901,7 +927,7 @@ UNCOMPOSABLE = object()
 
 
 def _blend_tables(blend: terrain_blend.RectKeys, base_tids: np.ndarray, overridden: np.ndarray | None,
-                  tile_px: int, tex_tables: tuple, uniq: np.ndarray):
+                  tile_px: int, tex_tables: tuple, names: list):
     """The kernel's blend input for render_paint's per-candidate blend keys: (per
     candidate spec id or -1, spec start offsets, (kind, texture slot, mask
     id) op triples, masks). A candidate composes only where render_paint._top_block
@@ -930,27 +956,31 @@ def _blend_tables(blend: terrain_blend.RectKeys, base_tids: np.ndarray, overridd
     starts = [0]
     masks: list[np.ndarray] = []
     mask_of: dict = {}
-    slot_of = {int(t): i for i, t in enumerate(uniq.tolist())}
+    slot_of = {name: i for i, name in enumerate(names)}
 
     def mask_id(name, arr) -> int:
-        if arr is None:
-            return -1
         mid = mask_of.get(name)
         if mid is None:
-            mid = mask_of[name] = len(masks)
-            masks.append(np.ascontiguousarray(arr, dtype=np.uint8))
+            mid = mask_of[name] = -1 if arr is None else len(masks)
+            if arr is not None:
+                masks.append(np.ascontiguousarray(arr, dtype=np.uint8))
         return mid
 
     keys = table.keys
+    get_mask = asset_source.get_blend_mask
     for sid in specs.tolist():
         key = keys[sid]
-        layer, pairs = blend_mask_args(key, tile_px)
-        if layer is not None:
+        if key[1] >= 0:
+            layer, _pairs = blend_mask_args(key, tile_px)
             mask = asset_source.terrain_mask_at(*layer)
             mask = None if mask is None else asset_source.crop_source(mask, tile_px)
             ops.append((BLEND_LAYER, slot_of[key[1]], mask_id(("layer", layer[0]), mask)))
-        for (n_tid, _mode, _tile), args in zip(key[2], pairs, strict=True):
-            ops.append((BLEND_NEIGHBOUR, slot_of[n_tid], mask_id(args[:2], asset_source.get_blend_mask(*args))))
+        # blend_mask_args()' neighbour pairs, read off the entries: a mask already tabled is not fetched again.
+        for n_tid, n_layer, mode, tile in key[2]:
+            mid = mask_of.get((mode, tile))
+            if mid is None:
+                mid = mask_id((mode, tile), get_mask(mode, tile, tile_px))
+            ops.append((BLEND_NEIGHBOUR, slot_of[(n_tid, n_layer) if n_layer >= 0 else n_tid], mid))
         starts.append(len(ops))
     if len(size) > 1:
         return UNCOMPOSABLE
@@ -967,16 +997,19 @@ def _blend_tables(blend: terrain_blend.RectKeys, base_tids: np.ndarray, overridd
     )
 
 
-def _blend_extra_tids(blend: terrain_blend.RectKeys | None) -> list[int]:
-    """Every layer and neighbour terrain id the candidates' keys name
-    (farm-overridden candidates included), for _textures()."""
+def _blend_extra_tids(blend: terrain_blend.RectKeys | None) -> tuple[list[int], list[tuple[int, int]]]:
+    """(every layer and neighbour terrain id the candidates' keys name,
+    every layered neighbour's (terrain id, layer id) pair), farm-overridden
+    candidates included, for _textures()."""
     if blend is None:
-        return []
+        return [], []
     ids, table = blend
     extra: set[int] = set()
+    virtual: set[tuple[int, int]] = set()
     for sid in np.unique(ids[ids >= 0]).tolist():
         extra.update(table.extra[sid])
-    return sorted(extra)
+        virtual.update((e[0], e[1]) for e in table.keys[sid][2] if e[1] >= 0)
+    return sorted(extra), sorted(virtual)
 
 
 def _edge_states(
@@ -1069,13 +1102,14 @@ def _terrain_inputs(scenario, idx, pack, terrain_ids, tile_px: int, textures: bo
     the kernel can't crop or a blend it can't compose (the caller's numpy
     path)."""
     tids, base, overridden = _tex_ids(scenario, idx, pack, terrain_ids)
-    tex = _textures(tids, tile_px, textures, _blend_extra_tids(blend))
+    extra, virtual = _blend_extra_tids(blend)
+    tex = _textures(tids, tile_px, textures, extra, virtual)
     if tex is None:
         return None
-    slots, tex_tables, uniq = tex
+    slots, tex_tables, names = tex
     tables = None
     if blend is not None and textures:
-        tables = _blend_tables(blend, base, overridden, tile_px, tex_tables, uniq)
+        tables = _blend_tables(blend, base, overridden, tile_px, tex_tables, names)
         if tables is UNCOMPOSABLE:
             return None
     return slots, tex_tables, tables

@@ -15,11 +15,10 @@ from descape import (
     find_objects,
     find_triggers,
     gate_orientation,
+    gc_hold,
     move_turn,
     placement_rules,
     region_transform,
-    render_cache_splice,
-    render_units,
     unit_kind,
     unit_pick,
     unit_references,
@@ -39,6 +38,7 @@ from descape.unit_model import (
     span_low_corner,
 )
 from descape.viewer_common import (
+    _carried_note,
     _reshaping_clause,
     _unit_name,
 )
@@ -148,6 +148,7 @@ class _ViewerUnitOpsMixin:
         with self._macro_unit_op("rotate", steps=steps):
             self._rotate_selection(steps, gate_steps, variant_steps)
 
+    @gc_hold.editing()
     def _rotate_selection(self, steps: int, gate_steps: int | None, variant_steps) -> None:
         """on_unit_rotate()'s turn of the unit selection, inside its macro step's scope."""
         index = self.map_view._unit_index
@@ -197,7 +198,7 @@ class _ViewerUnitOpsMixin:
 
         gate_plan = self._gate_cycle_plan(model, gate_rows)
         if gate_plan:
-            # GH #339: removals shift list indices, so no splice; one wholesale record.
+            # GH #339: removals mixed with const changes, so no splice; one wholesale record.
             with self._unit_edit(model, label, sorted(players | wall_run.gate_move_players(gate_plan))):
                 # First: the only call that can refuse, so a refusal leaves nothing turned.
                 model.remove_many([wall for _player_id, wall in gate_plan.removals])
@@ -377,6 +378,7 @@ class _ViewerUnitOpsMixin:
         with self._macro_unit_op("variant", **({"random": True} if randomize else {"steps": steps})):
             self._variant_selection(steps, randomize)
 
+    @gc_hold.editing()
     def _variant_selection(self, steps: int, randomize: bool) -> None:
         """on_unit_variant()'s step of the unit selection, inside its macro step's scope."""
         index = self.map_view._unit_index
@@ -520,6 +522,7 @@ class _ViewerUnitOpsMixin:
         with self._macro_unit_op("delete"):
             self._delete_selection()
 
+    @gc_hold.editing()
     def _delete_selection(self) -> None:
         """on_unit_delete()'s removal of the unit selection, inside its macro step's scope."""
         index = self.map_view._unit_index
@@ -539,6 +542,7 @@ class _ViewerUnitOpsMixin:
         reshaped, ends = self._remove_units(model, removable, "Delete", carried_ids=pieces)
         self._report_delete(entries, removable, cascaded_ids, reshaped=reshaped, ends=ends, carried_ids=pieces)
 
+    @gc_hold.editing()
     def cut_units(self) -> None:
         """Cut Units (GH #192): Copy Units, then Delete's exact rules (the
         garrison cascade and the refusal, _delete_preflight()) as one undo
@@ -611,9 +615,10 @@ class _ViewerUnitOpsMixin:
         write. Returns (walls, ends): how many walls beside a removed wall
         or gate were reshaped (GH #340), and (cliffs reshaped to end caps,
         cliffs left alone, note) for the cliff runs it leaves (GH #286),
-        both planned before the removal. A cliff rewrite or a 2+ unit
-        removal makes the record wholesale, and so does `spliceable` False
-        (Find's Delete); a single removal's wall rewrites splice. The label
+        both planned before the removal. A cliff rewrite makes the record
+        wholesale, and so does `spliceable` False (Find's Delete); otherwise
+        the removals and their wall rewrites splice, a 2+ removal as a batch
+        (TASK-031.44). The label
         leaves out `carried_ids`, a gate's corner pieces (TASK-532)."""
         units = [e.unit for e in removable]
         walls = self._removal_rewrites(units)
@@ -624,43 +629,33 @@ class _ViewerUnitOpsMixin:
         count = sum(1 for e in removable if id(e.unit) not in carried_ids)
         label = f"{verb} unit" if count == 1 else f"{verb} {count} units"
         reshaped = 0
-        single = len(removable) == 1 and spliceable
-        if cliffs or (walls and not single):
-            # The reshaped cliffs, and a 2+ unit Delete's walls, have no splice: wholesale.
+        if cliffs or not spliceable:
+            # The reshaped cliffs (GH #286) and Find's Delete have no splice: wholesale.
             with self._unit_edit(model, label, players):
                 model.remove_many(units)
                 wall_run.apply_rewrites(model, walls)
                 reshaped, write_note = self._apply_cliff_end_rewrites(model, cliffs)
             note = note or write_note
-        elif single:
-            # Splice-eligible (Batch D's D5's "single Delete"): a batch of
-            # 2+ removals keeps the wholesale path below instead, since each
-            # unit's own list index (render_cache_splice.UnitSplice.index, needed
-            # for wall_variant_rotation_overrides' key) shifts under a
-            # LATER removal from the same player's list -- see UnitSplice's
-            # own docstring. That 2+ path passes no splices, so no per-unit
-            # index has to survive a later removal and it takes remove_many().
-            # GH #340's reshaped walls each add a same-tile splice at their post-removal index.
-            entry = removable[0]
-            unit = entry.unit
-            old_own, old_tiles = self._unit_footprint(unit)
-            idx = self._unit_list_index(entry.player_id, unit)
-            splices: list[UnitSplice] = []
-            with self._unit_edit(model, label, players, splices):
-                model.remove(unit)
-                splices.append(UnitSplice(entry.player_id, idx, unit, old_own, None, old_tiles, ()))
-                wall_run.apply_rewrites(model, walls)
-                # Only a reshape reads the index: after an undo it is stale and costs a full build.
-                own_index = render_units.unit_own_tile_index(self.scenario) if walls else None
-                for _player_id, wall, _variant in walls:
-                    own, tiles = self._unit_footprint(wall)
-                    player_id, index = render_cache_splice._locate(own_index, wall)
-                    splices.append(UnitSplice(player_id, index, wall, own, own, tiles, tiles))
-                # Reshaped walls keep their rect, so only the removed unit needs an index patch.
-                self._patch_unit_index_for_remove(entry.player_id, unit)
         else:
-            with self._unit_edit(model, label, players):
-                model.remove_many(units)
+            # Removals, then GH #340's reshaped walls at their post-removal index (TASK-031.44). A
+            # removal's index is never read on Stepped/Sloped, and Flat verifies its own, so -1.
+            removed = []
+            for entry in removable:
+                own, tiles = self._unit_footprint(entry.unit)
+                removed.append(UnitSplice(entry.player_id, -1, entry.unit, own, None, tiles, ()))
+            splices: list[UnitSplice] = []
+            with self._unit_edit(model, label, players, splices, batch=len(removable) > 1):
+                if len(units) == 1:
+                    model.remove(units[0])
+                else:
+                    model.remove_many(units)
+                wall_run.apply_rewrites(model, walls)
+                splices += self._membership_splices(removed, [], [wall for _p, wall, _v in walls])
+                if len(removable) == 1:
+                    # Reshaped walls keep their rect, so only the removed unit needs an index patch.
+                    self._patch_unit_index_for_remove(removable[0].player_id, units[0])
+                else:
+                    self._patch_unit_index_for_splices(splices)
         return len(walls), (reshaped, left, note)
 
     def _delete_preflight(self, model, entries, carried: set[int] | None = None) -> tuple[list, list, set[int]]:
@@ -720,11 +715,7 @@ class _ViewerUnitOpsMixin:
         # host whose own removal was refused takes its occupants with it.
         cascaded = sum(1 for e in removable if id(e.unit) in cascaded_ids)
         pieces = sum(1 for e in removable if id(e.unit) in carried_ids)
-        parts = [f"{cascaded} garrisoned"] if cascaded else []
-        if pieces:
-            parts.append(f"{pieces} corner piece{'s' * (pieces != 1)}")
-        carried = f" ({', '.join(parts)})" if parts else ""
-        carried += _REMOVE_VERB_TAIL[verb]
+        carried = _carried_note(cascaded, pieces) + _REMOVE_VERB_TAIL[verb]
         if reshaped:
             carried += f", reshaping {reshaped} adjacent"
         capped, left, note = ends
@@ -750,6 +741,7 @@ class _ViewerUnitOpsMixin:
             self._log_status(f"{done} {len(removable) - cascaded - pieces} units{carried}{tail}")
         return len(removable), cascaded, blocked
 
+    @gc_hold.editing()
     def _delete_units(self, entries) -> tuple[int, int, int]:
         """Deletes duck-typed (player_id, unit) entries and their garrisons in
         one undo record, always via remove_many(): Find's Delete, which reaches
@@ -767,9 +759,10 @@ class _ViewerUnitOpsMixin:
             reshaped, ends = self._remove_units(model, removable, "Delete", spliceable=False, carried_ids=pieces)
         return self._report_delete(entries, removable, cascaded_ids, reshaped=reshaped, ends=ends, carried_ids=pieces)
 
+    @gc_hold.editing()
     def _reassign_units(
         self, entries, new_player: int, on_applied=None, skip_orphan_occupants: bool = False
-    ) -> tuple[int, int, int, int, int]:
+    ) -> tuple[int, int, int, int, int, int]:
         """Moves entries to `new_player` in one undo record, carrying every
         host's garrison (GH #115).
 
@@ -782,11 +775,12 @@ class _ViewerUnitOpsMixin:
 
         GH #32: an entry whose own move or carried garrison would give a
         GAIA-only object to a player is left out first, and so is an entry
-        garrisoned inside one, counted as held (TASK-474). Returns (changed,
-        carried, refused, gaia_only_refused, held)."""
+        garrisoned inside one, counted as held (TASK-474). A changing gate's
+        corner pieces go with it (TASK-589). Returns (changed, carried,
+        refused, gaia_only_refused, held, pieces)."""
         model = self._ensure_unit_edits()
         if model is None:
-            return 0, 0, 0, 0, 0
+            return 0, 0, 0, 0, 0, 0
         refused = 0
         kept = [e for e in entries if not self._owner_change_refused(model, e, new_player)]
         gaia_only_refused = len(entries) - len(kept)
@@ -812,6 +806,10 @@ class _ViewerUnitOpsMixin:
             entries = kept
         batch_ids = {id(e.unit) for e in entries}
         changing = [e for e in entries if e.player_id != new_player]
+        # TASK-589: a gate's corner pieces go with it, a selected one riding rather than counting, as Delete does.
+        pieces = [p for rows in self._gate_companion_entries(changing).values() for p in rows]
+        piece_ids = {id(p.unit) for p in pieces}
+        changing = [e for e in changing if id(e.unit) not in piece_ids]
         # A host's garrison goes with it (GH #115), whatever each occupant's own owner.
         carried = [
             e
@@ -819,16 +817,17 @@ class _ViewerUnitOpsMixin:
             if e.player_id != new_player and id(e.unit) not in batch_ids
         ]
         if not changing and not carried:
-            return 0, 0, refused, gaia_only_refused, held
+            return 0, 0, refused, gaia_only_refused, held, 0
         label = "Reassign unit" if len(entries) == 1 else f"Reassign {len(changing)} units"
-        players = sorted({e.player_id for e in changing + carried} | {new_player})
+        moved = changing + carried + pieces
+        players = sorted({e.player_id for e in moved} | {new_player})
         with self._unit_edit(model, label, players):
-            old_keys = [unit_pick.unit_key(e.player_id, e.unit) for e in changing + carried]
-            for entry in changing + carried:
+            old_keys = [unit_pick.unit_key(e.player_id, e.unit) for e in moved]
+            for entry in moved:
                 model.reassign(entry.unit, new_player)
             if on_applied is not None:
                 on_applied({old: (new_player, old[1]) for old in old_keys})
-        return len(changing), len(carried), refused, gaia_only_refused, held
+        return len(changing), len(carried), refused, gaia_only_refused, held, len(pieces)
 
     def _owner_change_refused(self, model, entry, new_player: int) -> bool:
         """GH #32: moving `entry` to `new_player` would give a GAIA-only object
@@ -869,6 +868,7 @@ class _ViewerUnitOpsMixin:
                 refused[unit_pick.unit_key(e.player_id, e.unit)] = reason
         return candidates, refused
 
+    @gc_hold.editing()
     def _replace_units(self, entries, new_const: int, follow_writes=(), trig_model=None) -> tuple[int, dict]:
         """Find's Replace (GH #144): every entry becomes `new_const` via
         UnitEditModel.replace_type(), in one wholesale undo record. Returns

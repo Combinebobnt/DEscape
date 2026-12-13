@@ -825,6 +825,7 @@ def _at(window, const: int, x: float, y: float, player: int = 1, rotation: float
         unit = model.add(player, const, x, y, **fields)
     if rotation is not None:
         unit.rotation = rotation
+        model.resync_states()
     return unit
 
 

@@ -761,6 +761,7 @@ _JUMPS = [0, 7, 3, 1, 5, 2, 4, 0, 6, 3, 7, 2]
 
 
 @pytest.mark.parametrize("style", ["Stepped", "Sloped"])
+@pytest.mark.quick_keep(style="Stepped")
 def test_jumps_over_terrain_spans_repaint_like_a_fresh_render(style: str) -> None:
     import itertools
 

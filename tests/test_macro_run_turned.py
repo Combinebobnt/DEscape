@@ -272,6 +272,8 @@ def stamp():
 
 
 @pytest.mark.parametrize("element", GROUP)
+@pytest.mark.quick_keep(element="r")
+@pytest.mark.quick_keep(element="a")
 def test_a_turned_run_lands_the_image_of_the_plain_run(stamp, element):
     window = _window()
     expected, got = _compare(window, _stamp_macro(stamp), element, TARGET)

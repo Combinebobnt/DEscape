@@ -115,6 +115,9 @@ class _MaskChunkCache:
     def is_level_resident(self, mip):
         return True
 
+    def pack_cold(self, mip):
+        return False
+
     def level_warmed(self, mip):
         return True
 
@@ -226,6 +229,8 @@ def blend_queue(blend_install, monkeypatch):  # noqa: F811
 
 
 @pytest.mark.parametrize("pooled", [False, True])
+@pytest.mark.quick_keep(backend="numpy", pooled=False)
+@pytest.mark.quick_keep(backend="native", pooled=True)
 def test_a_live_render_rect_owes_its_masked_chunks_then_matches_a_synchronous_render(blend_queue, backend, pooled):  # noqa: F811
     if pooled and backend != "native":
         pytest.skip("only the native backend pools")

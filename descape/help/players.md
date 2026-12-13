@@ -10,7 +10,7 @@ The selector below it picks the player to edit: GAIA first, then Players 1 to 8.
 
 - **Tribe name**. Every player selector in DEscape shows it after the player's number, as in "P8 - Horde Army", so a tribe name set here labels that player everywhere.
 - **Name string ID** names the player with a game string instead; -2 means none.
-- **Civilization** and **Architecture**. Architecture is the building style, picked by the civilization it comes from. The civilization's own bonuses can still change a building whatever the architecture: an Armenian or Georgian player's Monastery draws as a Fortified Church.
+- **Civilization** and **Architecture**. Architecture is the building style, picked by the civilization it comes from, and it also picks the regional look of the player's units, as in the game: monks, kings, trade carts, merchants, ship sails and ram flags. DEscape draws the Chronicles civilizations' unit lines by the same rule, which has not been checked in the game. The civilization's own bonuses can still change a building whatever the architecture: an Armenian or Georgian player's Monastery draws as a Fortified Church.
 - **Lock civilization** and **Lock personality** are the in-game editor's two lock checkboxes.
 
 ## Start
@@ -25,7 +25,7 @@ For Players 1 to 8, the four resources and the population limit stop at 16,777,2
 ## AI
 
 - **Player type** is Either or Computer. Either lets a human or the computer take the slot; the game's Human stores the same value, so a Human slot shows as Either. Computer is always the AI.
-- **Personality** is the AI script a computer player runs: Standard, None, or a custom AI from the game's ai folder, your profile or your mods. DEscape finds your profile through the folder set in **Settings > Mods**. A custom AI's tooltip names the folder it came from, and one DEscape can't use is greyed with the reason. A stored personality that matches none of these stays listed as stored until you pick another. Picking a custom AI stores its script in the scenario the way the in-game editor does.
+- **Personality** is the AI script a computer player runs: Standard, None, or a custom AI from the game's ai folder, your profile or your mods. DEscape finds your profile through the folder set in **Settings > Game**. A custom AI's tooltip names the folder it came from, and one DEscape can't use is greyed with the reason. A stored personality that matches none of these stays listed as stored until you pick another. Picking a custom AI stores its script in the scenario the way the in-game editor does.
 - **AI type** shows Custom, Standard or None and follows Personality; you set it by picking a personality.
 - **Base priority**, from 0 to 255.
 

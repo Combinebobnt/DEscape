@@ -56,6 +56,15 @@ def test_refused_exits_1_and_writes_nothing(capsys, tmp_path, monkeypatch) -> No
     assert not out.exists()
 
 
+@pytest.mark.parametrize("accept", [[], ["--accept-ambiguous"]], ids=["plain", "accept-ambiguous"])
+def test_a_sample_set_without_a_condition_refuses_and_names_the_block(capsys, tmp_path, accept) -> None:
+    out = tmp_path / "out"
+    code, last, _ = _run(capsys, "infer", FIXTURES / "real_blank_120x120_v159.aoe2scenario", "--base", "1.58", "--out", out, *accept)
+    assert (code, last.split(":")[0]) == (1, "REFUSED"), last
+    assert "Triggers/TriggerStruct/ConditionStruct" in last
+    assert not out.exists()
+
+
 @pytest.mark.parametrize(
     ("argv", "says"),
     [

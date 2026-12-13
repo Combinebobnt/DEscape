@@ -266,7 +266,7 @@ def test_status_folds_crlf_so_a_windows_checkout_still_matches(stamped):
 def test_status_cannot_tell_without_an_install(stamped, monkeypatch):
     assert regen.status(None, stamped.context()) == regen.EXIT_CANNOT
     # main() with no --install asks DEscape's own lookup, which is all this patches.
-    monkeypatch.setattr(regen.asset_source, "get_install_path", lambda: None)
+    monkeypatch.setattr(regen.asset_source, "get_de_install_path", lambda: None)
     paths = ["--tables-dir", str(stamped.tables), "--stamp", str(stamped.stamp)]
     for mode in ("--status", "--check"):
         stamped.lines.clear()

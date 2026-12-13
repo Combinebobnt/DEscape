@@ -324,18 +324,136 @@ def test_a_snapshot_reads_no_capture_flag_from_a_pre_1_59_file() -> None:
     added = model.add(player=1, unit_const=83, x=30.5, y=30.5, z=0.0, rotation=0.0)
     assert vars(added)["capture_flag"] == -1
     snapshot = model._capture([0, 1, 2])
-    assert {state[-1] for pls in snapshot.players.values() for state in pls.states} == {None}
-    assert {state[-2] for pls in snapshot.players.values() for state in pls.states} == {2}
+    assert {state[8] for pls in snapshot.players.values() for state in pls.states} == {None}
+    assert {state[7] for pls in snapshot.players.values() for state in pls.states} == {2}
 
     model.begin_unit_edit([1], fields_only=True)
     model.set_status(added, 0)
-    assert {entry.state[-1] for entry in model._pending.entries.values()} == {None}
+    assert {entry.state[8] for entry in model._pending.entries.values()} == {None}
     record = model.commit_unit_edit("Set Unit State", EditHistory())
-    assert {entry.state[-1] for entry in record.after.entries.values()} == {None}
+    assert {entry.state[8] for entry in record.after.entries.values()} == {None}
 
 
 def test_unit_state_carries_both_fields_on_a_1_59_unit() -> None:
     loaded, _model = _open(V159)
     archer = _unit(loaded, _V159_ARCHER)
-    assert unit_state(archer)[-2:] == (2, 2)
-    assert unit_state(archer, capture_flag=False)[-2:] == (2, None)
+    assert unit_state(archer)[7:9] == (2, 2)
+    assert unit_state(archer, capture_flag=False)[7:9] == (2, None)
+
+
+# -- the caption (GH #283) -------------------------------------------------------
+
+
+def _caption_bytes(text: str) -> bytes:
+    """The editor's form: length N, no NUL (tests/test_unit_caption.py)."""
+    data = text.encode("utf-8")
+    return len(data).to_bytes(4, "little") + data
+
+
+def test_set_caption_writes_the_editor_form_at_that_unit_only(tmp_path: Path) -> None:
+    from conftest import differing_ranges
+
+    loaded, model = _open(V159)
+    assert model.supports_caption
+    archer = _unit(loaded, _V159_ARCHER)
+    start, length = loaded.unit_spans[1][0]
+    assert loaded.unit_manager.units[1][0] is archer
+    model.set_caption(archer, "Śląsk")
+    section = model.serialize()
+    blob = section[start - loaded.units_block_offset : start - loaded.units_block_offset + length + len("Śląsk".encode())]
+    assert blob.endswith(_caption_bytes("Śląsk"))
+    reloaded = _reload(loaded, model, tmp_path)
+    assert _unit(reloaded, _V159_ARCHER).caption_string == "Śląsk"
+    assert {u.caption_string for u in reloaded.unit_manager.get_all_units() if u.reference_id != _V159_ARCHER} == {""}
+    # Only the archer's record moved: everything before it is untouched.
+    original = load_map_and_units(V159).decompressed_body
+    assert reloaded.decompressed_body[:start] == original[:start]
+    tail = len(original) - (start + length)
+    assert differing_ranges(reloaded.decompressed_body[-tail:], original[-tail:]) == []
+
+
+@pytest.mark.parametrize(
+    "text", ["a\x00b", "x" * 0x8000, "\ud800", 7], ids=["nul", "over-cap", "surrogate", "not-str"]
+)
+def test_set_caption_refuses(text) -> None:
+    loaded, model = _open(V159)
+    archer = _unit(loaded, _V159_ARCHER)
+    with pytest.raises(ValueError, match="refusing to set the caption"):
+        model.set_caption(archer, text)
+    assert archer.caption_string == "" and not model.has_edits
+
+
+def test_set_caption_refuses_a_file_without_the_field(monkeypatch) -> None:
+    real = scenario_io.unit_field_supported
+    monkeypatch.setattr(scenario_io, "unit_field_supported", lambda loaded, name: name != "caption_string" and real(loaded, name))
+    loaded, model = _open(V159)
+    assert not model.supports_caption
+    with pytest.raises(ValueError, match=r"stored from 1\.55"):
+        model.set_caption(_unit(loaded, _V159_ARCHER), "x")
+
+
+@pytest.mark.parametrize("fields_only", [False, True], ids=["whole-list", "field-delta"])
+def test_undo_restores_the_caption_on_the_live_unit_and_the_bytes(fields_only: bool, tmp_path: Path) -> None:
+    loaded, model = _open(V159)
+    history = EditHistory()
+    archer = _unit(loaded, _V159_ARCHER)
+    _edit(model, [1], fields_only, history, lambda: model.set_caption(archer, "guard"))
+    assert archer.caption_string == "guard"
+
+    history.undo([], None, None, model)
+    assert archer.caption_string == ""
+    assert not model.has_edits
+    out = tmp_path / "undone.aoe2scenario"
+    write_scenario(loaded, out, units=model)
+    assert out.read_bytes() == V159.read_bytes()
+
+    history.redo([], None, None, model)
+    assert archer.caption_string == "guard"
+    assert _unit(_reload(loaded, model, tmp_path), _V159_ARCHER).caption_string == "guard"
+
+
+@pytest.mark.parametrize("fields_only", [False, True], ids=["whole-list", "field-delta"])
+def test_undo_of_a_trailed_caption_edit_saves_the_original_bytes(fields_only: bool) -> None:
+    """units_120x120's captioned unit is stored NUL-trailed: set, undo, then a
+    move (so the unit is re-encoded) gives back its trailed bytes."""
+    loaded, model = _open(V158)
+    unit = next(u for u in loaded.unit_manager.get_all_units() if u.caption_string)
+    original = unit.caption_string
+    history = EditHistory()
+    _edit(model, [unit.player], fields_only, history, lambda: model.set_caption(unit, "edited"))
+    assert _caption_bytes("edited") in model.serialize()
+    history.undo([], None, None, model)
+    assert unit.caption_string == original
+    model.set_position(unit, unit.x, unit.y, unit.z)
+    data = original.encode() + b"\x00"
+    assert len(data).to_bytes(4, "little") + data in model.serialize()
+
+
+def _poison_caption() -> None:
+    from AoE2ScenarioParser.exceptions.asp_exceptions import UnsupportedAttributeError
+    from AoE2ScenarioParser.objects.data_objects.unit import Unit
+
+    def _raise(self_, val=None):
+        raise UnsupportedAttributeError("synthetic poisoning for a test")
+
+    Unit.caption_string = property(_raise, _raise)
+
+
+def test_a_poisoned_caption_read_keeps_the_held_text() -> None:
+    """Another document's load can poison Unit.caption_string: a move then a
+    save keeps the caption, and undo of a caption edit still restores it."""
+    loaded, model = _open(V159)
+    archer = _unit(loaded, _V159_ARCHER)
+    history = EditHistory()
+    _edit(model, [1], True, history, lambda: model.set_caption(archer, "kept"))
+    try:
+        _poison_caption()
+        model.set_position(archer, archer.x, archer.y + 1, archer.z)
+        assert model._states[1][0][9] == "kept"
+        assert _caption_bytes("kept") in model.serialize()
+        _poison_caption()
+        history.undo([], None, None, model)
+    finally:
+        library_compat.depoison()
+    assert archer.caption_string == ""
+    model._check_states(range(9))

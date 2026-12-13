@@ -77,9 +77,10 @@ def _poison_unit_caption_fields() -> None:
 
 
 def _non_canonical_caption_bytes() -> bytes:
-    """The fixture with one empty caption stored as a length-1 lone NUL
-    rather than the game's length 0: it loads fine, but the library
-    serializer (and so the encoder) writes it back as length 0."""
+    """The fixture with one empty caption replaced by a lone 0xE9 byte, not
+    UTF-8: it loads (the latin-1 fallback reads 'é'), but the encoder and the
+    library write that text back as UTF-8, two bytes. A length-1 lone NUL no
+    longer serves: the caption trail rule reproduces it."""
     from descape.scenario_write import _compress_bytes
 
     loaded = load_map_and_units(FIXTURE_PATH)
@@ -87,7 +88,7 @@ def _non_canonical_caption_bytes() -> bytes:
     end = start + length
     body = loaded.decompressed_body
     assert body[end - 4 : end] == b"\x00\x00\x00\x00"
-    return loaded.header_bytes + _compress_bytes(body[: end - 4] + b"\x01\x00\x00\x00\x00" + body[end:])
+    return loaded.header_bytes + _compress_bytes(body[: end - 4] + b"\x01\x00\x00\x00\xe9" + body[end:])
 
 
 @pytest.mark.parametrize("fast_units", [True, False], ids=["encoder-gate", "entry-gate"])
@@ -164,11 +165,10 @@ def test_clean_model_serializes_the_original_section_verbatim() -> None:
     assert model.serialize() == section
 
 
-def test_the_non_empty_caption_is_left_untouched_by_the_normalizer() -> None:
-    """The one measured falsification of the plan's original "strip
-    unconditionally" design (see _serialize_unit's own docstring): a
-    non-empty caption's library form matches its raw on-disk bytes exactly,
-    with no stripping."""
+def test_a_trailed_caption_reproduces_only_in_its_trailed_form() -> None:
+    """The fixture's non-empty caption is stored NUL-trailed (N+1, a form a
+    game resave keeps): _serialize_unit() reproduces it with the trail and
+    not without, so the trail rule, not a fixed form, decides."""
     loaded = load_map_and_units(FIXTURE_PATH, fast_units=False)
     players_units = loaded._scenario.sections["Units"].retriever_map["players_units"].data
     entry = next(
@@ -178,7 +178,9 @@ def test_the_non_empty_caption_is_left_untouched_by_the_normalizer() -> None:
         if e.retriever_map["reference_id"].data == _REF_ARCHER_P2
     )
     assert entry.retriever_map["caption_string"].data == "Fixture caption"
-    assert _serialize_unit(entry) == entry.get_data_as_bytes()
+    assert _serialize_unit(entry, trail=True) == entry.get_data_as_bytes()
+    head = entry.get_data_as_bytes()[: -(4 + 15 + 1)]
+    assert _serialize_unit(entry) == head + (15).to_bytes(4, "little") + b"Fixture caption"
 
 
 # -- 3. operations -------------------------------------------------------------
@@ -219,6 +221,7 @@ def test_set_rotation_refuses_a_non_angle_const(reference_id, unit_const) -> Non
     unit = _unit(loaded, reference_id)
     if unit_const is not None:
         unit.unit_const = unit_const
+        model.resync_states()
     with pytest.raises(ValueError):
         model.set_rotation(unit, 1.0)
     assert not model.has_edits
@@ -285,15 +288,16 @@ _GATE_ANCHORS = {
 }
 
 
-def _gate(loaded, unit_const: int = _GATE_NE) -> object:
+def _gate(loaded, model, unit_const: int = _GATE_NE) -> object:
     """A stone gate, made by re-pointing the fixture's wall at a gate const
     and its own anchor. Same trick as test_set_rotation_refuses_a_non_angle
     _const's gate case, since the fixture holds no gate and every guard here
-    reads the live unit's fields."""
+    reads the live unit's fields. A direct write, so the model is told."""
     unit = _unit(loaded, _REF_WALL)
     unit.unit_const = unit_const
     unit.x, unit.y = _GATE_ANCHORS[unit_const]
     unit.z, unit.rotation = 3.0, 7.0
+    model.resync_states()
     return unit
 
 
@@ -303,7 +307,7 @@ def test_set_unit_const_re_anchors_the_gate_onto_its_preserved_low_corner() -> N
     what produces all three; passing x/y through verbatim would leave the
     gate half a footprint off its own tiles."""
     loaded, model = _open()
-    gate = _gate(loaded)
+    gate = _gate(loaded, model)
     model.set_unit_const(gate, _GATE_E)
     assert (gate.x, gate.y) == (10.0, 7.0)
     model.set_unit_const(gate, _GATE_SE)
@@ -313,7 +317,7 @@ def test_set_unit_const_re_anchors_the_gate_onto_its_preserved_low_corner() -> N
 
 def test_four_cycle_steps_return_the_exact_original_const_and_position() -> None:
     loaded, model = _open()
-    gate = _gate(loaded)
+    gate = _gate(loaded, model)
     original = (gate.unit_const, gate.x, gate.y)
     for const in (_GATE_E, _GATE_SE, _GATE_N, _GATE_NE):
         model.set_unit_const(gate, const)
@@ -325,7 +329,7 @@ def test_a_cycle_passes_rotation_and_z_through_verbatim() -> None:
     sibling has angle_count == 1, so normalizing it here would be AGENTS.md's
     verbatim violation, not a tidy-up."""
     loaded, model = _open()
-    gate = _gate(loaded)
+    gate = _gate(loaded, model)
     model.set_unit_const(gate, _GATE_E)
     assert gate.rotation == 7.0
     assert gate.z == 3.0
@@ -333,7 +337,7 @@ def test_a_cycle_passes_rotation_and_z_through_verbatim() -> None:
 
 def test_set_unit_const_dirties_only_the_cycled_unit() -> None:
     loaded, model = _open()
-    gate = _gate(loaded)
+    gate = _gate(loaded, model)
     model.set_unit_const(gate, _GATE_E)
     dirty = [blob is None for blobs in model._blobs for blob in blobs]
     assert sum(dirty) == 1
@@ -350,7 +354,7 @@ def test_set_unit_const_dirties_only_the_cycled_unit() -> None:
 def test_set_unit_const_refuses_anything_but_an_orientation_sibling(new_const) -> None:
     loaded, model = _open()
     before = model.serialize()
-    gate = _gate(loaded)
+    gate = _gate(loaded, model)
     with pytest.raises(ValueError):
         model.set_unit_const(gate, new_const)
     assert not model.has_edits
@@ -870,7 +874,7 @@ def _mutate_set_variant(loaded, model) -> None:
 
 
 def _mutate_set_unit_const(loaded, model) -> None:
-    model.set_unit_const(_gate(loaded), _GATE_E)
+    model.set_unit_const(_gate(loaded, model), _GATE_E)
 
 
 def _mutate_reassign(loaded, model) -> None:
@@ -1222,7 +1226,7 @@ def test_set_rotation_delta_round_trip_is_byte_clean() -> None:
 def test_set_unit_const_delta_round_trip_is_byte_clean() -> None:
     loaded, model = _open()
     history = EditHistory()
-    gate = _gate(loaded)
+    gate = _gate(loaded, model)
     original = _units_section(loaded)
     before = (gate.unit_const, gate.x, gate.y)
 
@@ -1468,18 +1472,19 @@ def test_clean_serialize_is_verbatim_across_the_corpus(scenario_path: Path) -> N
 # -- set_unit_const: a non-square object's orientation siblings (TASK-329) -------
 
 
-def _bridge(loaded, unit_const: int = 605) -> object:
+def _bridge(loaded, model, unit_const: int = 605) -> object:
     """An `a` bridge top piece (2, 3) on low corner (10, 20), the _gate() trick."""
     unit = _unit(loaded, _REF_WALL)
     unit.unit_const = unit_const
     unit.x, unit.y = render_units.span_anchor(10, 20, 2, 3)
     unit.z, unit.rotation = 3.0, 7.0
+    model.resync_states()
     return unit
 
 
 def test_set_unit_const_re_anchors_a_bridge_onto_its_axis_sibling_low_corner() -> None:
     loaded, model = _open()
-    bridge = _bridge(loaded)
+    bridge = _bridge(loaded, model)
     model.set_unit_const(bridge, 608)
     assert (bridge.unit_const, bridge.x, bridge.y) == (608, *render_units.span_anchor(10, 20, 3, 2))
     assert (bridge.rotation, bridge.z) == (7.0, 3.0)
@@ -1488,7 +1493,7 @@ def test_set_unit_const_re_anchors_a_bridge_onto_its_axis_sibling_low_corner() -
 
 def test_set_unit_const_swaps_a_bridges_end_in_place_on_grid() -> None:
     loaded, model = _open()
-    bridge = _bridge(loaded)
+    bridge = _bridge(loaded, model)
     before = (bridge.x, bridge.y)
     model.set_unit_const(bridge, 607)
     assert (bridge.unit_const, bridge.x, bridge.y) == (607, *before)
@@ -1496,7 +1501,7 @@ def test_set_unit_const_swaps_a_bridges_end_in_place_on_grid() -> None:
 
 def test_set_unit_const_turns_a_1x1_wooden_bridge_in_place_on_grid() -> None:
     loaded, model = _open()
-    piece = _bridge(loaded, 904)
+    piece = _bridge(loaded, model, 904)
     piece.x, piece.y = 10.5, 20.5
     model.set_unit_const(piece, 909)
     assert (piece.unit_const, piece.x, piece.y) == (909, 10.5, 20.5)
@@ -1504,7 +1509,7 @@ def test_set_unit_const_turns_a_1x1_wooden_bridge_in_place_on_grid() -> None:
 
 def test_set_unit_const_snaps_an_off_centre_1x1_wooden_bridge_to_its_tile_centre() -> None:
     loaded, model = _open()
-    piece = _bridge(loaded, 904)
+    piece = _bridge(loaded, model, 904)
     piece.x, piece.y = 10.2, 20.9
     model.set_unit_const(piece, 907)
     assert (piece.unit_const, piece.x, piece.y) == (907, 10.5, 20.5)
@@ -1514,7 +1519,7 @@ def test_set_unit_const_snaps_an_off_centre_1x1_wooden_bridge_to_its_tile_centre
 def test_set_unit_const_refuses_an_object_outside_its_orientation_group(old_const, new_const) -> None:
     loaded, model = _open()
     before = model.serialize()
-    unit = _bridge(loaded, old_const)
+    unit = _bridge(loaded, model, old_const)
     with pytest.raises(ValueError):
         model.set_unit_const(unit, new_const)
     assert not model.has_edits

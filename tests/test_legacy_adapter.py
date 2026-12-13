@@ -19,6 +19,8 @@ entry's migrated_test_nodeid is filled in.
 
 from __future__ import annotations
 
+import re
+
 import pytest
 from migration_manifest import MANIFEST
 
@@ -86,8 +88,29 @@ def _register(module_name: str, check_name: str, family: str, tier: tuple[str, .
     globals()[test_func.__name__] = test_func
 
 
+def _successor_exists(nodeid: str) -> bool:
+    """Whether a migrated entry's successor is still there: a `tool:` path, or a top-level test function."""
+    if nodeid.startswith("tool:"):
+        return (conftest.ROOT / nodeid.removeprefix("tool:")).is_file()
+    path, _, name = nodeid.partition("::")
+    file = conftest.ROOT / path
+    return bool(name) and file.is_file() and re.search(rf"^def {re.escape(name)}\(", file.read_text(encoding="utf-8"), re.M)
+
+
+def _is_retired(entry) -> bool:
+    """A deleted script's entry is not collected; its migrated test covers it. One with no live successor stops collection."""
+    if (conftest.TOOLS_DIR / f"{entry.original_module}.py").is_file():
+        return False
+    if not _successor_exists(entry.migrated_test_nodeid):
+        raise RuntimeError(
+            f"{entry.original_module}.{entry.original_check_name}: the script is gone and its "
+            f"migrated_test_nodeid {entry.migrated_test_nodeid!r} names no test (migration_manifest.py)"
+        )
+    return True
+
+
 for _entry in MANIFEST:
-    if _entry.family in _FAMILY_BUILDERS:
+    if _entry.family in _FAMILY_BUILDERS and not _is_retired(_entry):
         _register(_entry.original_module, _entry.original_check_name, _entry.family, _entry.tier)
 del _entry
 
@@ -108,3 +131,15 @@ def test_roundtrip__main_load_assertion(scenario_path) -> None:
     from descape.scenario_io import load_map_and_units
 
     load_map_and_units(scenario_path)
+
+
+def test_a_retired_entry_with_no_live_successor_stops_collection() -> None:
+    # Positive control for _is_retired(): a gone script whose successor is missing raises, never vanishes.
+    from migration_manifest import ManifestEntry
+
+    gone = "verify_no_such_script"
+    live = ManifestEntry(gone, "check_x", "none", (), "tests/test_scenario_io.py::test_tail_completeness_corpus", "")
+    assert _is_retired(live)
+    for nodeid in ("tests/test_scenario_io.py::test_no_such_function", "tests/test_no_such_file.py::test_x", "tool:tools/no_such.py", ""):
+        with pytest.raises(RuntimeError, match="names no test"):
+            _is_retired(ManifestEntry(gone, "check_x", "none", (), nodeid, ""))

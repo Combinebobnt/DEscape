@@ -212,9 +212,14 @@ def test_the_viewer_maps_on_load_shows_the_stored_id_and_restores_on_a_switch(ao
         window._save_entry_as_prefab()
         assert lines[-1].startswith("Save as Prefab refused:")
 
+        from descape.unit_model import UnitEditModel
+
+        model = window.unit_edits = UnitEditModel(window.scenario)  # as the idle prebuild leaves it
         settings.set_game_data(games.AOE2.id)
         window.apply_game_data()
         assert _consts(window.scenario) == _STORED and window.scenario.id_map is None
+        assert window.unit_edits is model
+        model._check_states(range(9))  # its kept states follow the swapped consts
         assert not any("by a table" in line for line in viewer_game_root.status_lines(window))
         assert label.text() == "65", "the card is re-shown after the switch"
         window._save_entry_as_prefab()

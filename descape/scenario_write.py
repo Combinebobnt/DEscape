@@ -55,8 +55,9 @@ Phase 3.5a adds a third level, the same shape as Triggers: Units still splice
 verbatim by default; a document with actual unit edits swaps in
 descape/unit_model.py's serialization, which splices back the original bytes
 of every unit the user did not touch. The one place library output actually
-reaches the file is that module's normalizer (stripping the trailing NUL the
-library always appends to a unit's caption_string, which the game does not) --
+reaches the file is that module's caption encoder (the library always appends
+a NUL to a unit's caption_string; the game's editor writes none, and a game
+resave keeps a loaded caption's NUL, so each unit keeps its own form) --
 everything else here still deals in raw bytes only. Both the Units and
 Triggers sections can change length in the same save, so _assemble_body() is
 the one place that concatenates the (possibly resized) Units section, the

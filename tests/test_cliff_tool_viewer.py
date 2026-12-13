@@ -10,7 +10,7 @@ a one-tile stroke rather than an on_fill() dispatch. A lone node away from
 other cliffs still takes the picker's own piece and frame, centred on the
 clicked tile; one beside an existing cliff is shaped by that contact.
 
-The chain resolution itself (cardinal steps, the facing the drag direction
+The chain resolution itself (cardinal steps, the facing the first step
 picks, the shape table lookup and the measured offsets) is tested headless
 in test_cliff_chain.py; what's here is the wiring: one undo record per
 stroke and its joins, the hover and drag previews, and no stray

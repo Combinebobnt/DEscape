@@ -157,7 +157,9 @@ def test_a_clipboard_from_another_scenario_version_is_refused_out_loud(monkeypat
         expected = FOREIGN_CONVERT_HINT
         assert panel.trigger_paste_button.isEnabled()
         assert window.paste_action.isEnabled()
-        assert panel.trigger_paste_button.toolTip() == expected
+        from descape import key_tips
+
+        assert key_tips.base(panel.trigger_paste_button) == expected
         assert window.paste_action.toolTip() == expected
         window.status_log.clear()
 
@@ -302,7 +304,9 @@ def test_a_1_59_block_in_a_1_58_document_is_refused_naming_the_conversion(kind: 
             window.copy_triggers()
             window._trigger_clipboard = _foreign_block(window, "triggers")
             window._sync_trigger_clipboard_state()
-            assert panel.trigger_paste_button.toolTip() == expected
+            from descape import key_tips
+
+            assert key_tips.base(panel.trigger_paste_button) == expected
             window.status_log.clear()
             panel.trigger_paste_button.click()
             assert f"Cannot paste these triggers: {expected}" in _status(window)
@@ -676,7 +680,9 @@ def test_task214_edit_menu_trigger_clipboard_tips_say_a_collapsed_section_counts
         assert "(a collapsed section cuts whole)" in window.cut_action.toolTip()
         assert "(a collapsed section copies whole)" in window.copy_action.toolTip()
         assert window.paste_action.toolTip().endswith(", or below a collapsed section's end")
-        assert panel.trigger_paste_button.toolTip() == panel._PASTE_TOOLTIP
+        from descape import key_tips
+
+        assert key_tips.base(panel.trigger_paste_button) == panel._PASTE_TOOLTIP
         assert "below a collapsed section's end" in panel._PASTE_TOOLTIP
     finally:
         window.edit_history.mark_saved()

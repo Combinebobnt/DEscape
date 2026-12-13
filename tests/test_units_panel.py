@@ -398,7 +398,10 @@ def test_the_header_makes_the_inspector_shorter_than_before() -> None:
         QApplication.processEvents()
         panel.show_unit(_entry(unit_const=_ARCHER_CONST))
         QApplication.processEvents()
-        assert panel.inspector_host.minimumHeight() < _PRE_GH148_ARCHER_MIN_HEIGHT
+        # Rows added since the measurement (GH #283's Caption) are not the header's to save.
+        grid = panel.unit_inspector_grid.layout()
+        added = panel.unit_caption_edit.sizeHint().height() + max(grid.verticalSpacing(), 0)
+        assert panel.inspector_host.minimumHeight() - added < _PRE_GH148_ARCHER_MIN_HEIGHT
     finally:
         panel.close()
 

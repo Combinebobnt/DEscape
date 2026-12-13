@@ -149,6 +149,8 @@ def _shifted_copy(tmp_path, keys):
 
 
 @pytest.mark.parametrize("name", sorted(OPS))
+@pytest.mark.quick_keep(name="delete")
+@pytest.mark.quick_keep(name="variant")
 def test_each_op_is_one_step_and_replays_at_an_offset_as_the_hand_op_does(tmp_path, name) -> None:
     keys, op = OPS[name]
     recording = _record(_window(), keys, op)

@@ -265,7 +265,9 @@ def test_gh213_the_entry_move_buttons_and_menu_follow_the_selection(tmp_path: Pa
 
         # The trigger row is current: no entry to move.
         assert _entry_move_states(panel) == (False, False)
-        assert up.toolTip() == panel._ENTRY_MOVE_UP_TIP + " (select a condition or effect)"
+        from descape import key_tips
+
+        assert key_tips.base(up) == panel._ENTRY_MOVE_UP_TIP + " (select a condition or effect)"
         panel.entry_tree.setCurrentItem(_group(panel, "effect"))
         assert _entry_move_states(panel) == (False, False)
 
@@ -286,14 +288,14 @@ def test_gh213_the_entry_move_buttons_and_menu_follow_the_selection(tmp_path: Pa
             assert _entry_move_states(panel) == expected, refs
             assert _entry_menu_move_states(panel, refs[0]) == expected, refs
         _select_entries(panel, ("condition", 2))
-        assert up.toolTip() == panel._ENTRY_MOVE_UP_TIP + " (already first)"
-        assert down.toolTip() == panel._ENTRY_MOVE_DOWN_TIP
+        assert key_tips.base(up) == panel._ENTRY_MOVE_UP_TIP + " (already first)"
+        assert key_tips.base(down) == panel._ENTRY_MOVE_DOWN_TIP
         _select_entries(panel, ("condition", 1))
-        assert down.toolTip() == panel._ENTRY_MOVE_DOWN_TIP + " (already last)"
+        assert key_tips.base(down) == panel._ENTRY_MOVE_DOWN_TIP + " (already last)"
         menu = panel.entry_context_menu(panel._entry_item_for("condition", 1))
         # The button's reason, without its modifier-click hints (TASK-356).
         assert _action(menu, "Move Down").toolTip() == panel._ENTRY_MOVE_DOWN_MENU_TIP + " (already last)"
-        assert down.toolTip().startswith(panel._ENTRY_MOVE_DOWN_MENU_TIP + ". Shift+click")
+        assert key_tips.base(down).startswith(panel._ENTRY_MOVE_DOWN_MENU_TIP + ". Shift+click")
         assert not [a.text() for a in menu.actions() if "click" in a.toolTip()], "a menu entry ignores modifiers"
 
         # The open type picker gates the entry verbs.

@@ -72,6 +72,7 @@ MEMOIZED_GLOBALS = (
     "_gaia_only_catalog_mode",
     "_log_height",
     "_recent_files",
+    "_max_recent_files",
     "_confirmed_scripts",
     "_confirmed_addons",
     "_data_mod_by_scenario",

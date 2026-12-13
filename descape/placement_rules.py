@@ -21,7 +21,9 @@ off-grid building is judged on its quantised tiles. An object with
 ring of tiles around its footprint. "A shore" is the two literal ids (Beach
 2, Ice 35) widened to the .dat's Beach row, because real files put shore fish
 beside every beach type: 89.8% of 1018 corpus shore fish match the literal
-ids and 95.0% match the row (measured 2026-10-12).
+ids and 95.0% match the row (measured 2026-10-12). A tile's layered terrain
+is cosmetic to the game: its editor placement and its pathing both read the
+base terrain_id, never the layer (checked in-game 2026-12-11).
 
 **Objects.** The game's clearance boxes rather than tile occupancy, so two
 villagers can share a tile off the grid. boxes() is the whole rule. What is
@@ -516,6 +518,29 @@ def companions_by_gate(scenario, movers) -> dict[int, list[tuple[int, object]]]:
                 claimed.update(id(p) for p in mine)
                 found[id(gate)] = [(player_id, p) for p in mine]
     return found
+
+
+def corner_pairs(rows) -> dict[int, int]:
+    """companions_by_gate() for a unit list that is not a scenario (TASK-589):
+    `rows` is one owner list as (unit_const, x, y), the answer {piece index:
+    gate index}. Gates claim in row order; {} when no row is an A/B gate."""
+    gates = []
+    for index, (unit_const, x, y) in enumerate(rows):
+        corner = gate_orientation.corner_piece(unit_const)
+        if corner is not None:
+            gates.append((index, corner, boxes(unit_const, x, y)))
+    pairs: dict[int, int] = {}
+    if not gates:
+        return pairs
+    corners = {corner for _index, corner, _shape in gates}
+    pieces = [(index, x, y, unit_const) for index, (unit_const, x, y) in enumerate(rows) if unit_const in corners]
+    for gate, corner, shape in gates:
+        for index, x, y, unit_const in pieces:
+            if index in pairs or unit_const != corner:
+                continue
+            if any(x0 <= x < x1 and y0 <= y < y1 for x0, y0, x1, y1 in shape):
+                pairs[index] = gate
+    return pairs
 
 
 def end_tiles(unit_const: int, x: float, y: float) -> tuple[tuple[int, int], tuple[int, int]]:

@@ -97,6 +97,7 @@ def _check_picks(window, step: str, points) -> None:
 
 
 @pytest.mark.parametrize("style", ["Stepped", "Sloped"])
+@pytest.mark.quick_keep(style="Stepped")
 def test_an_over_threshold_elevation_undo_and_redo_refresh_the_cache_in_place(
     style, tree_sprites, monkeypatch  # noqa: F811
 ) -> None:

@@ -1,5 +1,5 @@
 """A unit's composite drawn below full alpha: Translucent Walls (GH #35) and a
-non-Alive Unit State's fade (unit_state.py). unit_sprites.sprite_pieces_for()
+ghosted Unit State's fade (unit_state.py). unit_sprites.sprite_pieces_for()
 is the one caller; split out of unit_sprites.py for its line ceiling.
 
 Two shapes. A slot-free composite (a wall with its flag, a gate with its

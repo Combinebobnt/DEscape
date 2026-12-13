@@ -454,16 +454,16 @@ def test_typing_a_size_plans_it_and_enter_never_resizes() -> None:
         QTest.mouseClick(line_edit, Qt.LeftButton, pos=QPoint(line_edit.width() - 4, line_edit.height() // 2))
         for _ in range(3):
             QTest.keyClick(line_edit, Qt.Key_Backspace)
-        QTest.keyClicks(line_edit, "200")
-        assert (dialog.plan.new_w, dialog.plan.new_h) == (200, 200) and ok.isEnabled()
+        QTest.keyClicks(line_edit, "150")  # backspacing it passes no valid size ("15", "1")
+        assert (dialog.plan.new_w, dialog.plan.new_h) == (150, 150) and ok.isEnabled()
         for _ in range(3):
             QTest.keyClick(line_edit, Qt.Key_Backspace)
-        QTest.keyClicks(line_edit, "60")
+        QTest.keyClicks(line_edit, "15")
         assert dialog.summary_label.text() == invalid_size_message() and not ok.isEnabled()
         QTest.keyClick(line_edit, Qt.Key_Return)
-        assert dialog.isVisible() and line_edit.text().startswith("60")
+        assert dialog.isVisible() and line_edit.text().startswith("15")
         QTest.keyClick(line_edit, Qt.Key_Tab)
-        assert dialog.new_size == (200, 200) and ok.isEnabled()
+        assert dialog.new_size == (150, 150) and ok.isEnabled()
         assert dialog.summary_label.text() == dialog.plan.summary()
         dialog.size_picker.spin.setFocus(Qt.TabFocusReason)
         dialog.size_picker.spin.selectAll()
@@ -553,3 +553,32 @@ def test_opening_and_cancelling_leaves_the_document_clean_and_its_terrain_unchan
     assert len(shown) == 1
     assert window.scenario is before and window.edit_history.is_dirty == was_dirty and not was_dirty
     assert np.array_equal(terrain_rgb(window.scenario), rgb)
+
+
+def test_the_size_warning_shows_in_the_dialog_and_never_blocks_resize() -> None:
+    """GH #162: an off-preset size warns, under 36 twice, and Resize stays enabled;
+    the open map's own size does not, and the dialog grows to fit the warning."""
+    from PyQt5.QtWidgets import QApplication, QDialogButtonBox
+
+    from descape.map_size_picker import size_warnings
+    from descape.scenario_new import MIN_MAP_TILES
+
+    dialog = _dialog(preview=False)  # opens at 100, the map's own size
+    ok = dialog.buttons.button(QDialogButtonBox.Ok)
+    label = dialog.size_picker.warning_label
+    try:
+        dialog.show()
+        QApplication.processEvents()
+        assert not label.isVisible()
+        dialog.size_picker.set_tiles(MIN_MAP_TILES)
+        QApplication.processEvents()
+        assert label.isVisible() and ok.isEnabled()
+        assert label.text() == "\n".join(size_warnings(MIN_MAP_TILES)) and len(size_warnings(MIN_MAP_TILES)) == 2
+        assert label.height() >= label.heightForWidth(label.width())
+        assert dialog.height() >= dialog.heightForWidth(dialog.width())
+        dialog.size_picker.set_tiles(120)
+        QApplication.processEvents()
+        assert not label.isVisible() and ok.isEnabled()
+    finally:
+        dialog.close()
+        dialog.deleteLater()

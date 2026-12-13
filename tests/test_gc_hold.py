@@ -117,6 +117,9 @@ class _ChunkCache:
     def is_level_resident(self, mip) -> bool:
         return True
 
+    def pack_cold(self, mip) -> bool:
+        return False
+
     def get_chunk(self, mip, cx, cy) -> None:
         self.built.append((cx, cy))
 

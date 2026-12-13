@@ -19,7 +19,7 @@
     "tables": {
       "building_art_map.json": "1423ee9a0b3e01f8b32d95f8e9e4d8f49118c3f0accbb8d54b2db4695f7a7ee5",
       "garrison_table.json": "39bc10b235c5d8fdd612a5192166f15f548483101512bdb63f4093e29355214b",
-      "object_catalog.json": "1b603fec9fe2ead5645ca7c88f14c92899fdadbfd0ac72bad4deb837cec1c7a9",
+      "object_catalog.json": "ef552e84f33f52ed6d72501f151a3fcc21e65d044b4173831faf5217966c5f9f",
       "terrain_blend_map.json": "9b214e5ef11078ffdaa18f9f7ba68baf4cd032a9961228a19fb22adb452116a2",
       "terrain_classes.json": "d04defc97611f70bb9b3ffecb3443d100c3dca91d35585a1611050452bf6ad07",
       "terrain_texture_map.json": "62fa78fad1c19b47c2160bcc9b65a3cc7993bf8ee8a02c91b5554040c92bf216",
@@ -48,7 +48,7 @@
     "tables": {
       "building_art_map.json": "c611672393d84b003af67e16c9a20f462b76d5c0fa0569bc3078ce6709814e79",
       "garrison_table.json": "b7933a0b1be5b5add7eddd8281a8328ab1ccf5d45d8a5adb7ac7286d91d55e22",
-      "object_catalog.json": "a0ed18db42b30ce2a5ffe0571c302d51c8b78b3dd688e22a6c9bd6138e11f450",
+      "object_catalog.json": "ed710e1a1d7513b0b2e5bd1860cf01c34a6f98f22dfd28c9911dd7a490889d63",
       "terrain_blend_map.json": "c23ed6cd9c7b5f93efb7a471c1a24740bac604cc83f6fc4710f100fd5f0ca1f0",
       "terrain_classes.json": "780c9aaa46ff36b598e496a37cf3662612c9a2e66e793a05be36af75f0f21015",
       "terrain_texture_map.json": "bf6f5542030d5ba3a7aefb6effe22e800e930f0b84a69e282c1e1a1cd0851020",
@@ -85,7 +85,7 @@
     "tables": {
       "building_art_map.json": "da89e41006ed5a5c8b3d68c38c17e7de95023b57247b76f69aa3173f5485d514",
       "garrison_table.json": "d7d4addd8de16b08c25534963b88030e88712707ce9369b15a6b12115236a64e",
-      "object_catalog.json": "27566d7ed12009d71cf6d9082298fed589182c9f72ffecec457b8b4d23e79c33",
+      "object_catalog.json": "6a409d5d8b2e5b64973d0931be89eddf144a1d6e9d16ee04c44eac4d411d3adf",
       "terrain_blend_map.json": "84a19627c0c569bacae2756e2672eff47c640cdc63415c647155b13cbf91e6b0",
       "terrain_classes.json": "45340563028c7d163533938fb0a853d59732d6db13daa96eb03fbf138b9fa279",
       "terrain_texture_map.json": "a35a1e7b9fe40b764f584e495d947e9c4c7359ddbc76cc2541087af96d26561f",
@@ -123,7 +123,7 @@
   "tables": {
     "building_art_map.json": "dc50a806abb2da4b9f748cfa6e3d8b099b4eecd6b1a1c198769d6faa2052c115",
     "garrison_table.json": "5656574d39b676ec83cb64d532b15e0ae352c918a33f839a36296af31dfe1834",
-    "object_catalog.json": "3f1cfb0b24630c6f811343692deb2ab36a0f196e3fd856063838ddbcf1057aa8",
+    "object_catalog.json": "6c98ab077e75ab599db431f427d7b730226cd39a1ce11b54d276d1d6063b4e9f",
     "terrain_blend_map.json": "875762c76bcecbaa24a15314d1963fbc8f18cc1c7d398ed1405ebc66c7b6e3ff",
     "terrain_classes.json": "35f4564b5f395a4b7df03c6a5d482410c60f8605e6e5a6fe2516344c7377bcc6",
     "terrain_texture_map.json": "e10c3831211b693e4ac01efe3dbeff10e1c40a6d5c7ece42422c51a96caf639e",

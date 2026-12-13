@@ -40,6 +40,9 @@ How it works:
 - Edits outside the vocabulary (a conditional or dependent repeat, a
   presence-flagged struct, a new section) find no fitting candidate and
   refuse with the located evidence, the route back to authoring by hand.
+- A block the library has changed before that no input has an instance of
+  refuses, naming it: no anchor can see an edit inside it. One that has never
+  changed is listed in the report as unverified.
 
 Walking is descape/structure_walk.py's, never the library's. The library only
 checks the final structure, one file per subprocess through
@@ -49,6 +52,7 @@ class state (tests/README.md, "Process-global hazard").
 
 from __future__ import annotations
 
+import functools
 import hashlib
 import json
 import math
@@ -58,6 +62,7 @@ import tempfile
 from collections import Counter
 from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, field
+from itertools import pairwise
 from pathlib import Path
 from typing import Any
 
@@ -1643,9 +1648,21 @@ def infer(
             result.report_lines = render_report(result)
             return result
 
+    unseen = unseen_blocks(structure, [*files, *diff_files])
+    gated = [b for b in unseen if b in changed_blocks(base_version)]
+    if gated:
+        result.refusal = (
+            f"no input has a {', '.join('/'.join(b) for b in gated)}: the format has changed these before and an edit "
+            "inside one is invisible without an instance. Add a game-saved sample that uses them (a unit, a trigger "
+            "with a condition and an effect)."
+        )
+        result.structure = structure
+        result.report_lines = render_report(result)
+        return result
+
     structure = emit(structure, result, [*files, *diff_files], version, base_version)
     result.structure = structure
-    result.notes.extend(_coverage_notes(structure, files, sections))
+    result.notes.extend(_coverage_notes(unseen))
     result.notes.extend(_vocabulary_notes(structure, files, sections, base_version, vocabulary))
     result.notes.extend(_unlinked_notes(result))
     result.status = STATUS_AMBIGUOUS if result.unresolved and not accept_ambiguous else STATUS_INFERRED
@@ -1752,7 +1769,42 @@ def emit(structure: dict, result: InferResult, files: Sequence[ScenarioFile], ve
     return out
 
 
-def _coverage_notes(structure: dict, files: Sequence[ScenarioFile], sections: Sequence[str]) -> list[str]:
+def _block_paths(structure: Mapping[str, Any]) -> list[tuple[str, ...]]:
+    out: list[tuple[str, ...]] = []
+
+    def visit(path: tuple[str, ...], block: Mapping[str, Any]) -> None:
+        out.append(path)
+        for name, sub in (block.get("structs") or {}).items():
+            visit((*path, name), sub)
+
+    for name, block in structure.items():
+        visit((name,), block)
+    return out
+
+
+@functools.cache
+def changed_blocks(base_version: str) -> frozenset[tuple[str, ...]]:
+    """Every block whose byte layout differs between two consecutive known
+    versions, the later one at or below `base_version` (every pair when it
+    isn't a dotted version)."""
+    versions = known_versions()
+    try:
+        cut = _version_key(base_version)
+        versions = [v for v in versions if _version_key(v) <= cut]
+    except ValueError:
+        pass
+    out: set[tuple[str, ...]] = set()
+    structures = [load_structure(v) for v in versions]
+    for a, b in pairwise(structures):
+        common = set(_block_paths(a)) & set(_block_paths(b))
+        for block in common:
+            if layout_signature(block_dict(a, block)["retrievers"]) != layout_signature(block_dict(b, block)["retrievers"]):
+                out.add(block)
+    return frozenset(out)
+
+
+def unseen_blocks(structure: dict, files: Sequence[ScenarioFile]) -> list[tuple[str, ...]]:
+    """The blocks no file has an instance of; a file the structure can't walk reaches nothing."""
     compiled = sw.compile_structure(structure)
     seen: set[tuple[str, ...]] = set()
     for f in files:
@@ -1766,7 +1818,10 @@ def _coverage_notes(structure: dict, files: Sequence[ScenarioFile], sections: Se
                     col = w.columns.get((*prefix, spec.fields[0].name))
                     if col is not None and len(col):
                         seen.add(block)
-    unseen = [b for b in block_prefixes(compiled) if b not in seen]
+    return [b for b in block_prefixes(compiled) if b not in seen]
+
+
+def _coverage_notes(unseen: Sequence[tuple[str, ...]]) -> list[str]:
     if not unseen:
         return []
     listed = ", ".join("/".join(b) for b in unseen)

@@ -162,6 +162,8 @@ class NewMapDialog(QDialog):
         form.addRow("Elevation:", self.elevation_spin)
         layout.addLayout(form)
 
+        layout.addWidget(self.size_picker.warning_label)
+
         # Shown when Settings > Advanced > Game data would open the new map read-only (GH #67).
         self.game_data_note = QLabel()
         self.game_data_note.setWordWrap(True)
@@ -177,6 +179,7 @@ class NewMapDialog(QDialog):
         # Create waits for a valid size: on clicking it, Qt would put back the last one silently.
         self.size_picker.validity_changed.connect(self.buttons.button(QDialogButtonBox.Ok).setEnabled)
         self.game_data_combo.currentIndexChanged.connect(self._sync_game_data_note)
+        self.size_picker.warning_changed.connect(lambda _text: self._fit_to_contents())
         self.game_data_combo.currentIndexChanged.connect(self._sync_plant_boxes)
         self.terrain_combo.currentIndexChanged.connect(self._sync_plant_boxes)
         # Every swatch waits for the timer, except the shown one (set_initial()).

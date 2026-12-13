@@ -8,7 +8,8 @@
 # no longer sees xdist_group marks, so test_font_dpi_sweep.py's seven DPI
 # children start once per worker and time out on the 3-core macOS runner.
 # test_font_dpi_sweep.py's sweep_runs fixture fails fast if that recurs.
-pytest<9.2
+# At least 7.3 for Config.args_source, which the quick suite's budget line reads.
+pytest>=7.3,<9.2
 
 # pytest-qt supplies the `qtbot` fixture for the `gui`-marked offscreen
 # ViewerWindow tests. Most of what it offers those tests already hand-roll

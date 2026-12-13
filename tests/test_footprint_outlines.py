@@ -527,7 +527,7 @@ def test_a_multi_touch_elevation_stroke_rebuilds_the_path_once() -> None:
         view = window.map_view
         rebuilds = []
         real_refresh = view.refresh_footprint_overlay
-        view.refresh_footprint_overlay = lambda: (rebuilds.append(1), real_refresh())[1]
+        view.refresh_footprint_overlay = lambda *args: (rebuilds.append(1), real_refresh(*args))[1]
         window.mode_combo.setCurrentText("Terrain")
         window._on_tool_selected("elevation")
         window.on_edit_stroke_start()
@@ -1030,7 +1030,7 @@ def test_one_index_rebuild_builds_the_owner_coloured_overlay_once(monkeypatch) -
         calls = _count_footprint_builds(monkeypatch, view)
         refreshes = []
         real_refresh = view.refresh_footprint_overlay
-        monkeypatch.setattr(view, "refresh_footprint_overlay", lambda: refreshes.append(1) or real_refresh())
+        monkeypatch.setattr(view, "refresh_footprint_overlay", lambda *args: refreshes.append(1) or real_refresh(*args))
         window._rebuild_unit_index()
         QApplication.processEvents()
         assert len(refreshes) == 1
@@ -1652,6 +1652,168 @@ def _raise_the_chunk_corner(window, keys) -> None:
         assert view._unit_polygons_for(entry) != before, "the corner stroke moved no corner unit"
 
 
+def _with_tool(window, mode: str, tool: str):
+    """Switches to `mode` and `tool`; returns a callable that puts Units and the previous tool back."""
+    from PyQt5.QtWidgets import QApplication
+
+    previous = window._current_tool
+    window.mode_combo.setCurrentText(mode)
+    getattr(window, f"{tool}_action").setChecked(True)
+    assert window._current_tool == tool
+
+    def restore() -> None:
+        window.mode_combo.setCurrentText("Units")
+        action = getattr(window, f"{previous}_action", None)
+        if action is not None:
+            action.setChecked(True)
+        else:
+            window._on_tool_selected(previous)
+        QApplication.processEvents()
+
+    return restore
+
+
+def _convert_two_villagers(window, keys) -> None:
+    """Two tiles, flushed between them: the deferred mid-stroke repaint (defer_index=True)."""
+    from PyQt5.QtCore import Qt
+
+    index = window.map_view._unit_index
+    tiles = [(index.entry_for_key(keys[n]).own_x, index.entry_for_key(keys[n]).own_y) for n in ("villager 1", "villager 2")]
+    restore = _with_tool(window, "Units", "convert")
+    try:
+        window.units_panel.select_owner(3)
+        window.brush_size_spin.setValue(1)
+        window.map_view._stroke_button = Qt.LeftButton
+        window.on_edit_stroke_start()
+        window.on_edit_stroke_tiles([tiles[0]], Qt.NoModifier)
+        window._flush_unit_stroke_refresh()
+        window.on_edit_stroke_tiles([tiles[1]], Qt.NoModifier)
+        window._flush_unit_stroke_refresh()
+        window.on_edit_stroke_end()
+        window.map_view._stroke_button = None
+    finally:
+        restore()
+    index = window.map_view._unit_index
+    for name in ("villager 1", "villager 2"):
+        assert index.entry_for_key(keys[name]) is None, f"{name} was not converted"
+
+
+def _erase_two_villagers(window, keys) -> None:
+    from PyQt5.QtCore import Qt
+
+    index = window.map_view._unit_index
+    tiles = [(index.entry_for_key(keys[n]).own_x, index.entry_for_key(keys[n]).own_y) for n in ("villager 1", "villager 3")]
+    restore = _with_tool(window, "Units", "eraser")
+    try:
+        window.brush_size_spin.setValue(1)
+        window.on_edit_stroke_start()
+        window.on_edit_stroke_tiles([tiles[0]], Qt.NoModifier)
+        window._flush_erase_refresh()
+        window.on_edit_stroke_tiles([tiles[1]], Qt.NoModifier)
+        window.on_edit_stroke_end()
+    finally:
+        restore()
+    index = window.map_view._unit_index
+    for name in ("villager 1", "villager 3"):
+        assert index.entry_for_key(keys[name]) is None, f"{name} was not erased"
+
+
+def _unit_brush_villagers(window, keys) -> None:
+    from PyQt5.QtCore import Qt
+
+    before = _keys(window)
+    restore = _with_tool(window, "Units", "unit_brush")
+    try:
+        assert window.units_panel.select_owner(1) and window.units_panel.pick_object(_VILLAGER)
+        window.reset_tool_options_to({**window.tool_option_values(), "unit_brush_random": False, "brush_size": 3})
+        window.map_view._stroke_button = Qt.LeftButton
+        window.on_edit_stroke_start()
+        window.on_edit_stroke_tiles([(30, 30)], Qt.NoModifier)
+        window._flush_unit_stroke_refresh()
+        window.on_edit_stroke_tiles([(33, 30)], Qt.NoModifier)
+        window.on_edit_stroke_end()
+        window.map_view._stroke_button = None
+    finally:
+        restore()
+    assert len(_keys(window) - before) >= 2, "the brush placed no units"
+
+
+def _clone_over_the_tree(window, keys) -> None:
+    """Clone Stamp with Trees ticked: the changed tile drops its tree through the terrain unit plan."""
+    tree = window.map_view._unit_index.entry_for_key(keys["tree"])
+    mm = window.scenario.map_manager
+    source = mm.terrain[100 * mm.map_width + 100]
+    restore = _with_tool(window, "Terrain", "clone")
+    old_terrain = source.terrain_id
+    # A raw model write, not an edit: the stamp needs a source that differs from the blank grass.
+    source.terrain_id = 6
+    try:
+        window.paint_trees_check.setChecked(True)
+        window.brush_size_spin.setValue(1)
+        window.set_clone_source((100, 100))
+        window.on_edit_stroke_start()
+        window.on_edit_stroke_tile(tree.own_x, tree.own_y, 0)
+        window.on_edit_stroke_end()
+    finally:
+        source.terrain_id = old_terrain
+        restore()
+    assert window.map_view._unit_index.entry_for_key(keys["tree"]) is None, "the stamp left the tree"
+
+
+def _inspector_moves_villager(window, keys) -> None:
+    entry = window.map_view._unit_index.entry_for_key(keys["villager 3"])
+    window._selection = [keys["villager 3"]]
+    window.map_view.set_unit_selection([entry])
+    window.units_panel.show_unit(entry)
+    window.units_panel.unit_field_editors["x"].setValue(entry.unit.x + 5)
+    moved = window.map_view._unit_index.entry_for_key(keys["villager 3"])
+    assert moved.own_x // _CHUNK != entry.own_x // _CHUNK, "the X edit stayed in its chunk"
+
+
+def _paste_two_villagers(window, keys) -> None:
+    before = _keys(window)
+    window._selection = [keys["villager 1"], keys["villager 2"]]
+    window._refresh_selection_view()
+    assert window.copy_units()
+    window.on_hover((20, 22))
+    assert window.paste_action.isEnabled()
+    window.paste_action.trigger()
+    assert len(_keys(window) - before) == 2, "the paste added no units"
+
+
+def _replace_house_with_a_town_centre(window, keys) -> None:
+    replaced, refused = window._find_replace_keys([keys["house"]], _TOWN_CENTRE)
+    assert replaced == 1 and not refused, refused
+    entry = window.map_view._unit_index.entry_for_key(keys["house"])
+    assert entry is not None and entry.unit.unit_const == _TOWN_CENTRE
+
+
+def _script_moves_villager(window, keys) -> None:
+    from pathlib import Path
+
+    from descape import scripting
+
+    player, ref = keys["villager 2"]
+    source = (
+        f"u = next(u for u in editor.units({player}) if u.reference_id == {ref})\n"
+        "editor.move_unit(u, u.x + 6, u.y)\n"
+    ).encode()
+    entry = scripting.ScriptEntry("t", "t", Path("t.py"))
+    before = window.map_view._unit_index.entry_for_key(keys["villager 2"])
+    outcome = window.run_code("t", 'Script "t"', lambda run: scripting.run_script(entry, source, run))
+    assert outcome is not None and outcome.ok, outcome
+    moved = window.map_view._unit_index.entry_for_key(keys["villager 2"])
+    assert moved.own_x // _CHUNK != before.own_x // _CHUNK, "the script's move stayed in its chunk"
+
+
+def _swap_players_one_and_two(window, keys) -> None:
+    from descape.player_swap import SwapOptions
+
+    assert window.swap_players(1, 2, SwapOptions())
+    index = window.map_view._unit_index
+    assert index.entry_for_key((2, keys["town centre"][1])) is not None, "the swap left the town centre"
+
+
 _CHUNKED_STEPS = (
     ("move across a chunk boundary", _move_across_a_chunk),
     ("delete", _delete_house),
@@ -1659,6 +1821,15 @@ _CHUNKED_STEPS = (
     ("convert", _convert_villager),
     ("elevation stroke", _raise_under_the_town_centre),
     ("stroke at a chunk corner", _raise_the_chunk_corner),
+    ("two-tile convert stroke", _convert_two_villagers),
+    ("eraser stroke", _erase_two_villagers),
+    ("unit brush stroke", _unit_brush_villagers),
+    ("clone stamp over a tree", _clone_over_the_tree),
+    ("inspector X edit", _inspector_moves_villager),
+    ("unit paste", _paste_two_villagers),
+    ("find and replace", _replace_house_with_a_town_centre),
+    ("script move", _script_moves_villager),
+    ("swap players", _swap_players_one_and_two),
 )
 
 
@@ -1696,24 +1867,55 @@ def test_every_edit_and_its_undo_leave_each_group_equal_to_a_fresh_build(
         conftest.close_window(window)
 
 
+def _record_plan_modes(monkeypatch, view) -> list[str]:
+    modes: list[str] = []
+    real = view._footprint_chunks.plan
+    monkeypatch.setattr(view._footprint_chunks, "plan", lambda *a, **k: (p := real(*a, **k), modes.append(p.mode))[0])
+    return modes
+
+
 @pytest.mark.gui
 @pytest.mark.skipif(not conftest.PYQT5_AVAILABLE, reason="PyQt5 not importable")
 def test_a_one_unit_move_computes_only_its_old_and_new_chunks(monkeypatch) -> None:
+    """TASK-031.78: an unchanged refresh reads no unit record, a Move diffs only its hinted unit."""
     window = _chunked_window(monkeypatch)
     try:
         view = window.map_view
         keys = _populate(window, view)
         calls = _count_footprint_builds(monkeypatch, view)
+        modes = _record_plan_modes(monkeypatch, view)
         view.refresh_footprint_overlay()
         assert calls == [], "an unchanged refresh computed geometry"
+        assert modes == ["heights"]
         entry = view._unit_index.entry_for_key(keys["town centre"])
         old_chunk = (entry.own_x // _CHUNK, entry.own_y // _CHUNK)
+        modes.clear()
         _move_across_a_chunk(window, keys)
+        assert modes and set(modes) <= {"hinted", "heights"} and "hinted" in modes, modes
         moved = view._unit_index.entry_for_key(keys["town centre"])
         chunks = {old_chunk, (moved.own_x // _CHUNK, moved.own_y // _CHUNK)}
         in_scope = unit_pick.footprint_entries(view._unit_index, view._footprint_scope)
         members = [e for e in in_scope if (e.own_x // _CHUNK, e.own_y // _CHUNK) in chunks]
         assert len(calls) == len(members) < len(in_scope)
+    finally:
+        conftest.close_window(window)
+
+
+@pytest.mark.gui
+@pytest.mark.skipif(not conftest.PYQT5_AVAILABLE, reason="PyQt5 not importable")
+@pytest.mark.parametrize("style", ["Stepped", "Sloped"])
+def test_an_elevation_stroke_plans_heights_only_and_rebuilds_only_the_units_on_it(monkeypatch, style: str) -> None:
+    window = _chunked_window(monkeypatch, style)
+    try:
+        view = window.map_view
+        keys = _populate(window, view)
+        calls = _count_footprint_builds(monkeypatch, view)
+        modes = _record_plan_modes(monkeypatch, view)
+        _raise_under_the_town_centre(window, keys)
+        assert modes and set(modes) == {"heights"}, modes
+        in_scope = unit_pick.footprint_entries(view._unit_index, view._footprint_scope)
+        assert 0 < len(calls) < len(in_scope) * len(modes)
+        _assert_fresh(view, "elevation stroke")
     finally:
         conftest.close_window(window)
 

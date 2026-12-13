@@ -14,7 +14,7 @@ from collections.abc import Callable, Sequence
 from PyQt5.QtCore import Qt, QTimer
 from PyQt5.QtWidgets import QApplication, QMessageBox
 
-from descape import settings, trigger_organize
+from descape import gc_hold, settings, trigger_organize
 from descape.objectives_model import has_string_id, insert_orders, objective_rows
 from descape.objectives_panel import NO_DOCUMENT, NO_TRIGGERS, PLACE_DOCK, PLACE_MAP
 from descape.scenario_io import parse_triggers
@@ -67,6 +67,7 @@ class _ViewerObjectivesMixin:
                 self._objectives_follow_trigger()
         self._push_objectives_overlay()
 
+    @gc_hold.editing()
     def _objective_write(self, label: str, changes: dict[int, dict[str, object]]) -> None:
         """One recorded edit setting each trigger's attributes; nothing when no value changes."""
         model = self._ensure_trigger_edits()
@@ -148,6 +149,7 @@ class _ViewerObjectivesMixin:
             self.objectives_panel.select_index(new[0])
             self.objectives_panel.select_indices(new)
 
+    @gc_hold.editing()
     def _objective_new(self, kind: str, after_index: int | None) -> None:
         """New Objective or New Header: one record that adds the trigger under
         `after_index`'s trigger in display order, with its flags, text and

@@ -496,7 +496,9 @@ class LoadedScenario:
     # UnitEditModel: appending straight to unit_manager.units (as some test
     # fixtures do) does not bump it, and a memo built before such an append
     # is stale by design -- callers that mutate the list directly must bump
-    # this themselves. Placed last, with a default, because every other
+    # this themselves. The wall override state (descape/wall_override_state.py) is
+    # spliced, not rebuilt, by later model edits, so an unbumped direct write stays
+    # wrong there until something rebuilds it. Placed last, with a default, because every other
     # field above is positional with no default and dataclass field order
     # requires defaulted fields to come after all non-defaulted ones.
     unit_gen: int = 0

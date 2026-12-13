@@ -17,6 +17,9 @@ from test_terrain_blend_render import blend_install  # noqa: F401 -- a fixture
 from descape import asset_source, composite_backend, native_composite, perf_trace
 from tools import bench_gui_zoom as bz
 
+# A tool's own test: full suite only (tests/TEST_STRATEGY.md, Admission).
+pytestmark = pytest.mark.slow
+
 
 @pytest.fixture
 def fill_rec(monkeypatch):

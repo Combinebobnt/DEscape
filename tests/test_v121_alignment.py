@@ -56,7 +56,7 @@ STRUCTURE_PATH = Path(__file__).resolve().parent.parent / "descape/versions/DE/v
 # this range.
 _PLAUSIBLE_TRIGGER_VERSION = (0.5, 20.0)
 
-# scenario_new.MIN_MAP_TILES/MAX_MAP_TILES (61/480) is this app's own File > New
+# scenario_new.MIN_MAP_TILES/MAX_MAP_TILES (16/480) is this app's own File > New
 # constraint, not a fact about every real file in the wild -- a Workshop map
 # could be smaller. Wide enough to catch a misaligned read (which lands near 0
 # or in the billions from a garbage u32), not tight enough to reject a real map.

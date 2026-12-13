@@ -41,6 +41,11 @@ and `side_terrain` lists the non-negative ids of `placement_side_terrain`
 `terrain_restrictions` section maps each restriction id a named object uses,
 plus the Beach row 2 that the shore rule reads, to the enabled terrain ids
 its .dat row passes (a value above 0).
+Three raw keys back the map-edge rule (GH #152, descape/map_edge.py), each
+omitted when redundant: `collision` is `[collision_size_x, collision_size_y]`
+(rounded to 4 places) when it differs from `clearance` (0 when that is
+absent), `speed` is `unit.speed` (rounded to 4 places) when above 0, and
+`interaction` is the raw `unit.interaction_mode` when not 0.
 GH #169's command-button keys, each omitted when empty: an object's `train`
 lists `[building, button]` for each .dat `creatable.train_locations` entry
 with a building id >= 0 and a button >= 1 (1..15 the 3x5 grid, 21..35 a
@@ -187,6 +192,13 @@ def _object_entries(units: list, blank_ids: frozenset[int], civs=()) -> dict[str
             entries[str(unit_const)]["restriction"] = unit.terrain_restriction
         if any(unit.clearance_size):
             entries[str(unit_const)]["clearance"] = [round(size, 4) for size in unit.clearance_size]
+        collision = [round(unit.collision_size_x, 4), round(unit.collision_size_y, 4)]
+        if collision != entries[str(unit_const)].get("clearance", [0, 0]):
+            entries[str(unit_const)]["collision"] = collision
+        if unit.speed is not None and unit.speed > 0:
+            entries[str(unit_const)]["speed"] = round(unit.speed, 4)
+        if unit.interaction_mode:
+            entries[str(unit_const)]["interaction"] = unit.interaction_mode
         side_terrain = [terrain_id for terrain_id in unit.placement_side_terrain if terrain_id >= 0]
         if side_terrain:
             entries[str(unit_const)]["side_terrain"] = side_terrain

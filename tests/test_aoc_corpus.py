@@ -30,6 +30,7 @@ from descape import (
     games,
     gate_orientation,
     legacy_content,
+    legacy_convert,
     legacy_import,
     scenario_format,
     scenario_io,
@@ -106,6 +107,11 @@ def _census(files: tuple[Path, ...]) -> dict:
         cliffs = unit_sprites.cliff_consts()
         graphics = unit_sprites.graphic_map()
         connectors = unit_sprites.wall_connector_consts()
+        out["cliff_art_frames"] = {
+            c: (unit_sprites.drawn_frame_count(graphics[c]["file_name"]), _art_frames(graphics[c]["file_name"]))
+            for c in cliffs if c in graphics
+        }  # fmt: skip
+        out["cliff_angles"] = {graphics[c]["angle_count"] for c in cliffs if c in graphics}
         out["names"] = {t: terrain_palette.name_for_terrain_id(t) for t in SNOW_TERRAINS}
         out["families"] = {t: (terrain_classes.terrain_family(t), terrain_classes.terrain_climate(t)) for t in SNOW_TERRAINS}
         for path in files:
@@ -123,6 +129,12 @@ def _census(files: tuple[Path, ...]) -> dict:
                 for unit in units:
                     _count_unit(out, unit, gates, cliffs, graphics, tiles, path.name)
     return out
+
+
+def _art_frames(file_name: str) -> frozenset[int]:
+    """The frames of a cliff file whose ink is over 3x3 px: the 2x3 dot several 1999 files hold at frame 7 is blank."""
+    frames = (unit_sprites._native_frame(file_name, f) for f in range(unit_sprites.drawn_frame_count(file_name) or 0))
+    return frozenset(f for f, native in enumerate(frames) if native is not None and max(native[0].shape[:2]) > 3)
 
 
 def _count_unit(out, unit, gates, cliffs, graphics, wall_tiles, name) -> None:
@@ -147,6 +159,10 @@ def _count_unit(out, unit, gates, cliffs, graphics, wall_tiles, name) -> None:
             out["cliff_bad"][(name, const, rotation, unit.initial_animation_frame)] += 1
         elif not 0 <= unit.initial_animation_frame < cliff_catalog.frame_count(const):
             out["cliff_bad"][(name, const, "frame", unit.initial_animation_frame)] += 1
+        blank = legacy_convert.blank_frame_cliff(games.AOC, const, rotation)
+        out["cliffs"]["blank"] += blank
+        if blank != (unit_sprites.sprite_for(const, rotation, 0, 32) is None):
+            out["blank_cliff_bad"][(name, const, rotation)] += 1
     elif unit_rotation.rotation_is_angle(const):
         out["angle"]["n"] += 1
         if _is_int(rotation) and 0 <= round(rotation) < unit_rotation.angle_count_for(const) and abs(rotation) > ZERO:
@@ -173,6 +189,19 @@ def test_the_angle_whitelist_holds_with_the_games_own_data(census):
 def test_cliffs_store_their_frame_inside_the_1999_frame_count(census):
     assert census["cliffs"]["n"], "no cliff placement"
     assert not census["cliff_bad"], sorted(census["cliff_bad"])[:10]
+
+
+def test_the_cliff_art_table_matches_the_1999_art(census):
+    """Convert reads blank cliff frames from a table, so it works without this install; the table must be the art's."""
+    assert census["cliff_art_frames"] == legacy_convert._AOC_CLIFF_ART_FRAMES
+    assert census["cliff_angles"] == {legacy_convert._AOC_CLIFF_ANGLES}
+
+
+def test_cliffs_on_a_blank_frame_draw_as_a_mark(census):
+    """The 1999 game draws nothing for them (its editor, 2026-12-10), but an editor must show the object: no sprite
+    leaves the coloured mark. Every placement Convert reports as blank draws no sprite, and every other one does."""
+    assert census["cliffs"]["blank"], "no blank-frame cliff, so this proves nothing"
+    assert not census["blank_cliff_bad"], sorted(census["blank_cliff_bad"])[:10]
 
 
 def test_trees_store_a_variant_inside_their_1999_graphic(census):

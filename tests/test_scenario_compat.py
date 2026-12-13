@@ -14,7 +14,7 @@ from pathlib import Path
 import pytest
 
 from descape import format_scan as fs
-from descape import library_compat, scenario_compat, scenario_io, scenario_new
+from descape import game_dataset, library_compat, scenario_compat, scenario_io, scenario_new
 from descape import structure_walk as sw
 
 import conftest
@@ -256,6 +256,15 @@ def test_garbage_refuses_without_raising() -> None:
     assert "data could not be found" in _refusal(b"1.60" + bytes(4096))
 
 
+@pytest.mark.parametrize("game", [game_dataset.AOE2, game_dataset.ROR])
+def test_a_new_map_at_the_floor_opens_in_the_compat_view(game) -> None:
+    """GH #162: format_scan's compat bounds admit New Map's smallest output."""
+    raw = scenario_new.blank_scenario_bytes(scenario_new.MIN_MAP_TILES, game_data=game)
+    plan = scenario_compat.analyse(raw, "1.59")
+    assert isinstance(plan, scenario_compat.CompatPlan), plan
+    assert (plan.grid.width, plan.grid.height) == (scenario_new.MIN_MAP_TILES, scenario_new.MIN_MAP_TILES)
+
+
 def test_the_proxy_is_never_written(tmp_path) -> None:
     from descape import scenario_write
 
@@ -286,7 +295,8 @@ def test_load_for_viewer_opens_a_newer_file_and_refuses_with_the_reason(tmp_path
 
 # Per consecutive corpus pair "base->version": (distinct files, files with
 # Settings trusted, files with Units trusted). Measured on examples/ plus the
-# private corpus; re-pin when either changes on purpose.
+# private corpus. Floors: a corpus that grows needs no re-pin, a pair that
+# loses trust on its files fails. Raise one to pin new coverage.
 COMPAT_COVERAGE: dict[str, tuple[int, int, int]] = {
     "1.36->1.37": (3, 0, 0),
     "1.37->1.40": (5, 0, 5),
@@ -304,7 +314,7 @@ COMPAT_COVERAGE: dict[str, tuple[int, int, int]] = {
     "1.55->1.56": (8, 0, 8),
     "1.56->1.57": (2, 2, 2),
     "1.57->1.58": (15, 15, 15),
-    "1.58->1.59": (1, 1, 0),
+    "1.58->1.59": (5, 5, 0),
 }
 
 
@@ -379,4 +389,9 @@ def test_the_corpus_backtest_trusts_nothing_wrong() -> None:
     assert coverage.get("1.55->1.56", (0, 0, 0))[1] == 0, "1.56 via 1.55 misreads Settings; the anchor must refuse it"
     if not PRIVATE_CORPUS.is_dir():
         pytest.skip(f"no trusted area disagrees; the coverage pin needs the private corpus at {PRIVATE_CORPUS}")
-    assert coverage == COMPAT_COVERAGE, f"re-pin COMPAT_COVERAGE to {coverage} if the corpus changed on purpose"
+    below = {
+        pair: (coverage.get(pair), floor)
+        for pair, floor in COMPAT_COVERAGE.items()
+        if not all(got >= want for got, want in zip(coverage.get(pair, (0, 0, 0)), floor, strict=True))
+    }
+    assert not below, f"coverage under COMPAT_COVERAGE's floors (measured, floor): {below}"

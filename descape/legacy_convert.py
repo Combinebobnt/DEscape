@@ -78,6 +78,7 @@ class ConversionReport:
     renumbered: int = 0  # negative or repeated reference_ids given fresh ones
     rewritten: Counter = field(default_factory=Counter)  # rule -> units whose image it set
     kept_gate_rotations: int = 0  # gates with a nonzero stored rotation, unmeasured
+    invisible_cliffs: int = 0  # cliffs on a frame their own game has no art for (blank_frame_cliff())
     elevation_steps: int = 0  # neighbour pairs more than 1 apart
     refused: list[str] = field(default_factory=list)  # fields the new document would not take
     not_carried: list[str] = field(default_factory=list)  # data with no write path
@@ -108,6 +109,11 @@ class ConversionReport:
             out.append(f"Gave {self.renumbered} units with a negative or repeated id a new one.")
         if self.kept_gate_rotations:
             out.append(f"Kept the stored rotation of {self.kept_gate_rotations} gates.")
+        if self.invisible_cliffs:
+            out.append(
+                f"Kept {self.invisible_cliffs} cliffs stored on a blank frame: the original game draws nothing for "
+                "them and units walk through, but AoE2:DE draws each as a cliff piece."
+            )
         if self.elevation_steps:
             out.append(
                 f"{self.elevation_steps} neighbouring tiles differ in elevation by more than 1, "
@@ -202,6 +208,29 @@ def _gate_consts() -> frozenset[int]:
     return frozenset(c for group in gate_orientation.groups().values() for c in group)
 
 
+# Each 1999 cliff file's (frame count, frames with art), slp_226..235 read 2026-12-12; HD Edition ships the same
+# files (unmeasured). Other slots are blank, drawn as nothing in the 1999 editor; DE's cliff files fill all 24.
+_AOC_CLIFF_ART_FRAMES = {
+    264: (25, frozenset({1, 2, 3, 4, 5, 15, 16, 17, 18, 19, 24})), 265: (25, frozenset({7, 8, 22, 23})),
+    266: (25, frozenset({10, 11, 20, 21})), 267: (25, frozenset({12})), 268: (25, frozenset({6})),
+    269: (25, frozenset({14})), 270: (25, frozenset({0})), 271: (25, frozenset({13})), 272: (25, frozenset({9})),
+    273: (1, frozenset({0})),
+}  # fmt: skip
+_AOC_CLIFF_ANGLES = 25  # every 1999 cliff graphic's .dat angle_count, slp_235's one frame included
+_CLIFF_ART_FRAMES = games.PerGame(
+    "legacy_convert: each cliff file's (frame count, frames with art) under a file's own game (None: all drawn)",
+    # aoe1: not measured, as Convert refuses an Age of Empires document.
+    {"aoe2": None, "ror": None, "aoe1": None, "aoc": _AOC_CLIFF_ART_FRAMES, "hd": _AOC_CLIFF_ART_FRAMES},
+)
+
+
+def blank_frame_cliff(game: games.Game, unit_const: int, rotation: float) -> bool:
+    """Whether a cliff's stored value selects a frame its own `game` has no art for, resolved as the draw
+    resolves it (unit_sprites.variant_index()). Read from the measured table, so no install is needed."""
+    row = (_CLIFF_ART_FRAMES.for_game(game) or {}).get(unit_const)
+    return row is not None and unit_sprites.variant_index(rotation, _AOC_CLIFF_ANGLES, row[0]) not in row[1]
+
+
 def plan_unit_image(rule: str | None, unit_const: int, rotation, frame: int, rng: random.Random, wall_shape: int = 0):
     """(rotation, frame) for one unit under `rule` (unit_rule()). Walls take
     `wall_shape` (wall_shapes()); every other unmeasured value as stored."""
@@ -242,6 +271,7 @@ def plan_units(legacy: LoadedScenario, rng: random.Random, report: ConversionRep
     does not know, gives negative or repeated ids fresh ones, cuts links to
     a missing host, and sets each unit's image by its rule."""
     mm = legacy.map_manager
+    game = games.for_scenario(legacy)
     lists = legacy.unit_manager.units
     kept = []
     for units in lists:
@@ -279,6 +309,7 @@ def plan_units(legacy: LoadedScenario, rng: random.Random, report: ConversionRep
             )
             if rule == "gates" and rotation:
                 report.kept_gate_rotations += 1
+            report.invisible_cliffs += blank_frame_cliff(game, unit.unit_const, unit.rotation)
             if (rotation, frame) != (unit.rotation, unit.initial_animation_frame):
                 report.rewritten[rule] += 1
             specs.append(
@@ -504,6 +535,7 @@ __all__ = [
     "DE_POP_LIMIT",
     "TERRAIN_REMAP",
     "ConversionReport",
+    "blank_frame_cliff",
     "civ_to_de",
     "convert",
     "converted_name",

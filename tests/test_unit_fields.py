@@ -21,20 +21,23 @@ def test_fields_by_id_mirrors_fields():
     assert {spec.field_id: spec for spec in unit_fields.FIELDS} == unit_fields.FIELDS_BY_ID
 
 
-def test_only_xyz_owner_rotation_and_the_two_choices_are_editable():
+def test_only_xyz_owner_rotation_the_two_choices_and_caption_are_editable():
     """D5: X, Y, Z and Owner get real editors, plus Rotation as of b3 (which
-    is additionally per-const gated) and Unit State and Capture Flag as of
-    GH #186. Everything else (Name, Unit ID, Reference ID, Garrisoned in)
-    stays a read-only label."""
+    is additionally per-const gated), Unit State and Capture Flag as of
+    GH #186 and Caption as of GH #283. Everything else (Name, Unit ID,
+    Reference ID, Garrisoned in) stays a read-only label."""
     editable = {spec.field_id for spec in unit_fields.FIELDS if spec.editable}
-    assert editable == {"x", "y", "z", "player", "rotation", "status", "capture_flag"}
+    assert editable == {"x", "y", "z", "player", "rotation", "status", "capture_flag", "caption_string"}
 
 
-def test_capture_flag_and_unit_state_sit_between_rotation_and_reference_id():
-    """GH #186: the in-game editor's own order, Capture Flag first."""
+def test_capture_flag_unit_state_and_caption_sit_between_rotation_and_reference_id():
+    """GH #186: the in-game editor's own order, Capture Flag first; Caption
+    (GH #283) after Unit State."""
     ids = [spec.field_id for spec in unit_fields.FIELDS]
     start = ids.index("rotation")
-    assert ids[start : start + 4] == ["rotation", "capture_flag", "status", "reference_id"]
+    assert ids[start : start + 5] == ["rotation", "capture_flag", "status", "caption_string", "reference_id"]
+    caption = unit_fields.FIELDS_BY_ID["caption_string"]
+    assert (caption.kind, caption.label, caption.editable) == (unit_fields.STRING, "Caption", True)
     for field_id, label in (("capture_flag", "Capture Flag"), ("status", "Unit State")):
         spec = unit_fields.FIELDS_BY_ID[field_id]
         assert (spec.kind, spec.label, spec.editable) == (unit_fields.CHOICE, label, True)
@@ -72,12 +75,12 @@ def test_the_choice_labels_are_the_games_own_and_distinct():
     }
 
 
-def test_only_capture_flag_and_garrison_are_gated_per_file():
+def test_only_capture_flag_caption_and_garrison_are_gated_per_file():
     """Unit State's byte is in every version; Capture Flag is stored from
-    1.59, and Age of Empires (1997) files store no garrison. The gate is its
-    own attribute, not a `conditional` (per const)."""
+    1.59, Caption from 1.55, and Age of Empires (1997) files store no
+    garrison. The gate is its own attribute, not a `conditional` (per const)."""
     gated = {spec.field_id: spec.requires_codec_field for spec in unit_fields.FIELDS if spec.requires_codec_field}
-    assert gated == {"capture_flag": "capture_flag", "garrisoned_in_id": "garrisoned_in_id"}
+    assert gated == {"capture_flag": "capture_flag", "caption_string": "caption_string", "garrisoned_in_id": "garrisoned_in_id"}
     assert not [spec.field_id for spec in unit_fields.FIELDS if spec.choices and spec.kind != unit_fields.CHOICE]
 
 

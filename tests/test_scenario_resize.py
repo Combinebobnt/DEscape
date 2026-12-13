@@ -21,7 +21,7 @@ from descape.scenario_io import (
     load_map_and_units_from_bytes,
     parse_triggers,
 )
-from descape.scenario_new import BLANK_TERRAIN_STRUCT, blank_body
+from descape.scenario_new import BLANK_TERRAIN_STRUCT, MIN_MAP_TILES, blank_body
 from descape.scenario_resize import (
     TRIGGERS_NONE,
     TRIGGERS_REMAPPED,
@@ -393,7 +393,7 @@ def test_pending_unsaved_edits_are_carried_not_the_on_disk_state(tmp_path) -> No
 
 @pytest.mark.parametrize(
     ("size", "match"),
-    [((100, 120), "Only square"), ((120, 120), "already"), ((60, 60), "outside supported range")],
+    [((100, 120), "Only square"), ((120, 120), "already"), ((MIN_MAP_TILES - 1, MIN_MAP_TILES - 1), "outside supported range")],
 )
 def test_refusals(size, match) -> None:
     loaded = load_map_and_units(UNITS_FIXTURE)
@@ -403,12 +403,20 @@ def test_refusals(size, match) -> None:
         resize_scenario(loaded, *size, Anchor.CENTER)
 
 
+def test_shrinks_to_the_floor_and_reloads(tmp_path) -> None:
+    """GH #162: the game's measured floor, units and triggers going through the removal closure."""
+    loaded = load_map_and_units(UNITS_FIXTURE)
+    result = resize_scenario(loaded, MIN_MAP_TILES, MIN_MAP_TILES, Anchor.BOTTOM_RIGHT)
+    reloaded = _save_and_reload(result, tmp_path)
+    assert (reloaded.map_manager.map_width, reloaded.map_manager.map_height) == (MIN_MAP_TILES, MIN_MAP_TILES)
+
+
 def test_min_tiles_override_shrinks_below_the_floor_for_probe_tools(tmp_path) -> None:
     loaded = load_map_and_units(UNITS_FIXTURE)
-    result = resize_scenario(loaded, 16, 16, Anchor.BOTTOM_RIGHT, min_tiles=16)
+    result = resize_scenario(loaded, 8, 8, Anchor.BOTTOM_RIGHT, min_tiles=8)
     reloaded = _save_and_reload(result, tmp_path)
-    assert (reloaded.map_manager.map_width, reloaded.map_manager.map_height) == (16, 16)
-    assert "outside supported range" in resize_plan(loaded, 15, 15, Anchor.CENTER, min_tiles=16).refusal
+    assert (reloaded.map_manager.map_width, reloaded.map_manager.map_height) == (8, 8)
+    assert "outside supported range" in resize_plan(loaded, 7, 7, Anchor.CENTER, min_tiles=8).refusal
 
 
 def test_unwritable_units_allow_only_a_top_left_grow() -> None:

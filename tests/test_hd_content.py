@@ -247,11 +247,12 @@ def test_a_header_3_hd_file_under_auto_names_the_hand_pick_while_hd_is_configure
     ]
 
 
-def test_the_settings_rows_are_one_per_install_kind_and_the_hd_row_saves(qapp, tmp_path):
+def test_the_settings_rows_are_one_per_install_kind_and_the_hd_row_saves(qapp, tmp_path, monkeypatch):
     from PyQt5.QtWidgets import QVBoxLayout, QWidget
 
     from descape import settings_game_install
 
+    conftest.hide_install(monkeypatch)  # a real DE install would point Browse at its Age2HD folder
     assert settings_game_install.install_games() == [games.AOE1, games.AOC, games.HD]
     calls = []
     window = SimpleNamespace(

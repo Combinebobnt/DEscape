@@ -141,7 +141,8 @@ Settings > Advanced > Game data shows a file with another game's data.
 
 Code that asks about the file, not the display, reads `file_game()`: Auto,
 the lock and `write_scenario()`'s refusal, the clipboard's stamp (a copied
-block carries the ids of its file's game), the civ indexes of a file's
+block carries the ids of its file's game; one copied through an id map, the
+shown game's, below), the civ indexes of a file's
 players (`civ_art`, `civ_availability`) and `batch_api.load()`, which makes
 that game active. Only New Map's donor reads `for_scenario()` itself. Building art compares the two: a file shown
 with another game's data draws the plain table art, since the active
@@ -167,16 +168,36 @@ every reader of `unit_const` sees the object the file means. A temporary
 consts the document's own activation set. Nothing is written: the document is view-only under every
 choice. The status log says the objects are matched by a table, how many
 show only as the nearest kind and how many ids the table lacks, the unit card's Unit ID adds the stored id,
-and a block copied from such a document is refused as a prefab. Its scope as
+and a block copied from such a document is refused as a prefab. That block is
+the shown game's (TASK-766): it holds the shown consts, its tiles go through
+the `terrains` rows below, its units with no row are left out (the copy's
+status line counts them and the nearest-kind ones), and it is stamped with
+the shown game and not legacy (`region_clipboard.stamp_fields()`), so it
+pastes into a Return of Rome document. Its scope as
 a `unit_const` exception is in `WRITE_RULES.md`. AoE1 varies a tree's or
 rock's look by const and stores rotation 0, so the mapped trees, rocks,
 skeletons and cracks draw a variant spread by `reference_id`
-(`id_map.drawn_variant_overrides()`, draw-only, `WRITE_RULES.md`). Which
+(`id_map.drawn_variant_overrides()`, draw-only but for a copy, `WRITE_RULES.md`). Which
 stored ids draw one frame is judged by the id space's own game's art
 (AoE1's, `id_map._SPACE_GAMES`), for an `.aoescn` file too, whose own trees
 already store a variant index. `id_map.source_name()` names the stored id
 by the file's format ("stored Age of Empires: Definitive Edition id 402")
 in the Unit ID card and the status line.
+
+Terrain ids 0-22 mean the same in both games, except AoE1's 21 Pine Edge,
+which Return of Rome draws as Snow Forest, but AoE:DE's own terrains 23-37
+(Grass Dry ... Forest Oasis) are other terrains there (roads, farm
+construction, ice, snow). The table's `terrains` section maps each id 0..37
+to the Return of Rome terrain it draws as, and while the map is applied
+`id_map.drawn_terrain_ids()` gives a 256-entry lookup that the renderer's
+terrain mirrors (`render_paint.tile_field_mirror()`,
+`native_composite._terrain_ids()`), the per-tile paths
+(`render_paint._top_block()`), the minimap and the readouts (hover line,
+Terrain histogram, Eyedropper) read through. It is draw-only, but for a copied block's tiles: live tiles
+keep their stored ids, since the write path packs `tile.terrain_id` and a
+mapped tile would make an unedited save a terrain edit. Map analysis, Find
+and the batch API keep the stored ids, which describe the file. The hover
+line adds the stored id where it differs.
 
 The table is `tools/gen_aoe1_ror_id_map.py`'s output, built from the 1997
 install, AoE2:DE's English strings and the shipped `descape/aoe1/` and
@@ -335,7 +356,7 @@ How each kind of content resolves, bottom layer first:
 |---|---|
 | Generated tables (`table_path()`) | The whole set from the top provider: the data mod's derived folder, else the game's `tables_dir`. The tables no `.dat` derives (`SHARED_TABLES`) always come from `descape/`. |
 | Strings (`ContentStack.strings_paths()`) | Merged key by key, bottom up: the bottom fallback's `strings_files`, then each game up to the active one's own, then the data mod's strings files. A later file wins on a shared key. |
-| Install files: textures, masks, blendomatic, palettes, particles, UI colours (`resource_path()`) | The first that exists along the root chain (`ContentStack.roots()`): the game's own root, then each fallback's. When none has it, the bottom root's path. |
+| Install files: textures, masks, blendomatic, blend atlases, palettes, particles, UI colours (`resource_path()`) | The first that exists along the root chain (`ContentStack.roots()`): the game's own root, then each fallback's. When none has it, the bottom root's path. |
 | Sprite layout: frame counts and draw guards | The root chain's file. |
 | Sprite and terrain-texture pixels | `mod_graphics` over the root chain, pixels only. |
 
@@ -376,7 +397,7 @@ or terrain id points at, not the files.
 | Decoded sprites: native, scaled, icon and `_x2` frames | file stem | any layer besides `TABLES`. Under `TABLES` alone only the draws naming a stem the install lacks, which only a data mod's own file can draw (every draw when the graphics folder will not list) |
 | Sprite indexes and bytes, frame counts, particle art, markers | file | any layer besides `TABLES` |
 | Loaded textures, thumbnails, shrunk textures, pending texture loads | file path | any layer besides `TABLES` |
-| The install path, `mod_graphics`' scan, blendomatic and masks, icons, UI colours | install | any layer besides `TABLES` |
+| The install path, `mod_graphics`' scan, blendomatic, blend atlases and masks, icons, UI colours | install | any layer besides `TABLES` |
 | The sprite memo, unit outlines, sprite prefetches | `game_dataset.generation()` among their keys | moves on every switch |
 | Unit portraits (`get_unit_icon`), a data mod's and its art mods' portrait tables | icon id, or the portrait layers and install | every clear: a data mod's `widgetui/` and the art mods Mod Art draws supply portraits (GH #363) |
 | Catalog thumbnails, the button grid's and instruction preview's portraits | `catalog_thumbs.art_generation()`: `asset_source.install_generation()` and `game_dataset.generation()` | either moving; a data-mod switch moves only the second |

@@ -164,9 +164,9 @@ class _ChunkCachePatchMixin:
                         continue
                     yield mip, cx, cy, chunk, ix0, iy0, ix1, iy1
 
-    def _composite_patch_targets(self, targets: list) -> None:
+    def _composite_patch_targets(self, targets: list, min_tiles: float | None = None) -> None:
         """Composites each _patch_targets() slice into its chunk: pooled when
-        _pools_patch() says so (a zero-length `patch_pool=<jobs>/<targets>`
+        _pools_patch(targets, min_tiles) says so (a zero-length `patch_pool=<jobs>/<targets>`
         Perf Trace phase marks it), else one _composite_rect() per slice in order.
 
         Inside mask_queue.live() (TASK-031.94; a no-op without the viewer's
@@ -174,7 +174,7 @@ class _ChunkCachePatchMixin:
         instead, so the old pixels never stay valid, and the next paint
         composites it from the current sources. Other slices still finish."""
         with mask_queue.live():
-            if self._pools_patch(targets):
+            if self._pools_patch(targets, min_tiles):
                 jobs = self._pooled_patch(targets)
                 with perf_trace.phase(f"patch_pool={jobs}/{len(targets)}"):
                     pass
@@ -197,14 +197,15 @@ class _ChunkCachePatchMixin:
             del self._cache[key]
             self._cache_bytes -= chunk.nbytes
 
-    def _pools_patch(self, targets: list) -> bool:
+    def _pools_patch(self, targets: list, min_tiles: float | None = None) -> bool:
         """Whether a patch takes _pooled_patch(): render_rect()'s _pools()
         conditions, at least POOL_MIN_MISSING slices, and at least
         POOL_MIN_PATCH_TILE_AREA tiles summed over them. The area is in tiles
         of each slice's own level, so the gate is the same at every zoom: a
         typical brush-9 Draw step (about 344 tiles) stays serial, and the rare
         larger step pools by area like any other patch. Pooled only beat
-        serial by 5% from about 1100 (TASK-031.67 step 0)."""
+        serial by 5% from about 1100 (TASK-031.67 step 0). min_tiles, when
+        given, replaces that floor (patch_terrain_rects())."""
         if self._chunk_executor is None or not self._has_unit_pack or composite_backend.native is None:
             return False
         if len(targets) < self.POOL_MIN_MISSING:
@@ -212,7 +213,7 @@ class _ChunkCachePatchMixin:
         tiles = 0.0
         for mip, _cx, _cy, _chunk, ix0, iy0, ix1, iy1 in targets:
             tiles += (ix1 - ix0) * (iy1 - iy0) / self.mip_tile_px(mip) ** 2
-        return tiles >= self.POOL_MIN_PATCH_TILE_AREA
+        return tiles >= (self.POOL_MIN_PATCH_TILE_AREA if min_tiles is None else min_tiles)
 
     def _pooled_patch(self, targets: list) -> int:
         """Composites `targets` (_patch_targets() slices) on the chunk pool
@@ -430,15 +431,18 @@ class _ChunkCachePatchMixin:
                     per_chunk[(cx, cy)] = _union_bbox(per_chunk.get((cx, cy)), clipped)
         return [self._level_bbox_to_reference(mip, box) for _key, box in sorted(per_chunk.items())]
 
-    def patch_composite_rects(self, rects, levels=None, rebuild_levels=None, terrain_current: bool = False) -> None:
+    def patch_composite_rects(
+        self, rects, levels=None, rebuild_levels=None, terrain_current: bool = False, pool_min_tiles: float | None = None
+    ) -> None:
         """patch_composite() for each rect in `rects` (REFERENCE canvas
         pixels): one _composite_rect() per rect-chunk intersection, written
         into the cached chunk in place. For a batch unit edit whose union bbox
         is mostly pixels that did not change (TASK-031.61 C1:
-        ViewerWindow._repaint_unit_edit_split() passes chunk_rects()).
+        ViewerWindow._repaint_unit_edit_split() passes chunk_rects()), and
+        for a scattered terrain-only patch (patch_terrain_rects()).
 
         Runs no unit or elevation source work: the caller's invalidate_units()
-        did, and this relies on that call's _mutation_epoch bump to void a
+        or patch_terrain_rects() did, and this relies on that call's _mutation_epoch bump to void a
         margin-warm chunk job prepared before the edit (install_chunk()). A
         caller with no such bump behind it must not use this.
 
@@ -459,13 +463,36 @@ class _ChunkCachePatchMixin:
 
         Every rect's slices are walked first and composited as one set, so a
         chunk pool takes them in one fan-out (TASK-031.67: undo 1's rects are
-        one chunk each, so a fan-out per rect would never reach two jobs)."""
+        one chunk each, so a fan-out per rect would never reach two jobs).
+        pool_min_tiles replaces the pool's tile-area floor (_pools_patch())."""
         live = [rect for rect in rects if rect[2] > rect[0] and rect[3] > rect[1]]
         if not terrain_current:
             for rect in live:
                 self._refresh_terrain_ids(rect)
         targets = [target for rect in live for target in self._patch_targets(rect, levels, rebuild_levels)]
-        self._composite_patch_targets(targets)
+        self._composite_patch_targets(targets, pool_min_tiles)
+
+    def patch_terrain_rects(self, rects, levels, rebuild_levels=None, pool_min_tiles: float | None = None) -> None:
+        """patch() of a terrain-only edit (no elevation moved) for each rect
+        in `rects` (REFERENCE canvas pixels) instead of their union, for
+        Stepped's scattered terrain undo (ViewerWindow._patch_terrain_rects()).
+
+        Bumps _mutation_epoch, which patch_composite_rects() requires of its
+        caller, and runs the source refresh patch_sources() runs for an empty
+        elevation set, without its mirror re-read over the union. Every other
+        resident level drops its chunks under each rect (never
+        invalidate_region(), which clears Sloped's pick planes), then
+        patch_composite_rects() re-reads the mirrors per rect before
+        compositing any.
+
+        pool_min_tiles as in patch_composite_rects(). The viewer passes 0 when
+        the union it replaces is past the pool's floor: composited serially
+        the rects lost to that pooled union by 12-30 ms (2026-12-07,
+        old-allies at 1:1, the rows in ViewerWindow._patch_terrain_rects())."""
+        self._mutation_epoch += 1
+        self._refresh_source_caches(set(), splice_levels=rebuild_levels)
+        self._evict_rects(rects, [mip for mip in self.resident_levels() if mip not in levels])
+        self.patch_composite_rects(rects, levels, rebuild_levels, pool_min_tiles=pool_min_tiles)
 
     def invalidate_region(self, bbox: tuple[int, int, int, int], levels=None, terrain_changed: bool = True) -> None:
         """Evicts every cached chunk, at every RESIDENT mip level (only those

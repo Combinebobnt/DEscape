@@ -126,8 +126,8 @@ def prefetch_level_sprites(
 
 def _hints(scenario, unit_filter: UnitFilter) -> tuple[dict[str, list[tuple]], float]:
     """{file_name: [dispatch args]} in the walk's first-need order, plus the
-    ms of the wall overrides' computation (moved cost: memoized per unit
-    generation, so the walk's own call reuses it). Mirrors
+    ms of the wall overrides' computation (moved cost: the walk's own call
+    reuses the same state). Mirrors
     render_sprites._resolve_unit_sprite() -> unit_sprites.sprite_pieces_for() and
     garrison_flag_pieces_for(): the same filter, bounds, rotation, art,
     pieces and seeds, at the iso zero point."""

@@ -13,7 +13,8 @@ import copy
 
 from descape import settings, settings_file
 
-# The Settings tabs, by the labels settings_file.PORTABLE_KEYS files their keys under.
+# The Settings tabs that own keys, by the labels settings_file.PORTABLE_KEYS files them under.
+# Game (TASK-778) owns none: its folders apply on their own buttons, so its Reset is greyed.
 TABS = ("General", "Mods", "Appearance", "Tools", "Saving", "Keybinds", "Advanced")
 # Keys a tab sets that stay on this machine, so PORTABLE_KEYS leaves them out.
 _LOCAL_TAB_KEYS = {"xwayland_on_wayland": "General", "autosave_dir": "Saving"}

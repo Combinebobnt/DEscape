@@ -1,9 +1,9 @@
 # tests/
 
-pytest suite migrating `tools/verify_*.py`'s 44 checks into real pytest
-tests. Currently mid-migration: Ordering steps 0-3 are done, step 4
-onward is not started. See `tests/migration_manifest.py`'s own docstring
-for the 44-check inventory and its `family`/`tier` bookkeeping.
+The pytest suite: how to run it, its tiers, fixtures and harness. What to
+test and at which tier is `TEST_STRATEGY.md`. The suite also still carries the
+migration of `tools/verify_*.py`'s checks into real pytest tests, partway
+through phase 3 (Migration status, at the end).
 
 ## Running
 
@@ -20,6 +20,7 @@ bash tools/ci_parity.sh [tag]                       # same suite as CI's Linux l
 ./run_full_tests.sh                                 # full suite: quick plus slow plus the FULL examples/ corpus, in parallel -- 35-50 min on 4 workers
 ./run_full_tests.sh --maxprocesses 4                # same, on a machine with less RAM
 ./run_full_tests.sh --scenario-dir=/path/to/other/examples
+AOE2DE_INSTALL_PATH=/path/to/AoE2DE ./run_full_tests.sh   # full suite plus the install-backed items (TEST_STRATEGY.md)
 
 .venv/bin/python3 -m pytest -m corpus -k "viewer_pick or copy_paste"   # scoped: corpus items on the corpus subset
 ```
@@ -143,7 +144,7 @@ assuming the full corpus needs re-running.
 |---|---|---|
 | _(none)_ | synthetic + fixture-based tests | quick suite |
 | `corpus` | needs the real `examples/` corpus | full suite (`--corpus-full`); `-m corpus` alone runs the corpus subset `CORPUS_SUBSET_NAMES` |
-| `slow` | full-render comparisons, O(pixels) sweeps | full suite |
+| `slow` | full-render comparisons, O(pixels) sweeps, tool self-tests, refactor goldens (`TEST_STRATEGY.md`) | full suite |
 | `quick_keep(**params)` | a param combination a thinned sweep keeps quick (below) | every combination no keep names becomes `slow` |
 | `half_tile_px` | render oracles that can use smaller tiles | 32 px base tiles on small maps, quick items only |
 | `default_tile_px(reason)` | an oracle that needs its usual chunk or mip geometry | overrides `half_tile_px` for the marked item |
@@ -214,10 +215,13 @@ runs the quick suite only, so a thinned combination runs on Linux, locally,
 in `run_full_tests` alone; the `test_terrain_blend_render.py` backend sweeps
 keep one numpy and one native combination each. Thin a test only when it
 costs 8 s or more summed across its params, and only while the quick suite
-runs over 15 min wall or 60 CPU-min of summed item time (`--junitxml`) on 4
-workers at a load average under 10. It ran 12:43 and 49.6 CPU-min there on
-2026-11-22, and 20:34 and 81 CPU-min at load 15-21: past 4 busy CPUs,
-other processes' load stretches every item, so compare runs at similar load.
+is over its budget (`TEST_STRATEGY.md`, "Budgets"), measured with
+`--junitxml` for summed item time. It ran 12:43 and 49.6 CPU-min on
+2026-11-22 at load 6-8, and 20:34 and 81 CPU-min at load 15-21: past 4 busy
+CPUs, other processes' load stretches every item, so compare runs at similar
+load. A second round on 2026-12-12, after a run of 19:03 and 75 CPU-min with
+the load rising from 4 to 29, thinned 24 more sweeps (135 items, about
+170 s) to their cheaper combination.
 
 A `pytest_terminal_summary` hook in `conftest.py` prints how much of the
 run was deselected/skipped, so an empty `examples/` or a default `-m` run
@@ -551,9 +555,10 @@ the check itself.
 Test logic against synthetic data, or a file from `tests/fixtures/` (copied
 to `tmp_path` before anything writes to it), in the quick suite. Mark a test `gui` only for the part
 that needs a live `ViewerWindow`, and `corpus` only when it needs the real
-scenario corpus. Rule of thumb: a check
-belongs in the quick suite unless it needs the real corpus or takes more
-than a second (then `slow`, full suite only). A test that reads the test map
+scenario corpus. Which tier a test belongs in, and whether a change owes
+one at all, is `TEST_STRATEGY.md`'s Admission section: the lowest layer that
+sees the failure, and `slow` for a new item over a second on a surface it
+does not list as rigorous, for tool self-tests and for refactor goldens. A test that reads the test map
 is marked `test_map` whatever its runtime, so `-m test_map` selects it (see Tiers).
 A corpus test that asserts counts or rates measured on `examples/` calls
 `conftest.require_reference_corpus(request.config)` first, so it skips when
@@ -608,15 +613,17 @@ that loads another checkout refuses one without `testkit/render_family.py`.
   keep every `check_*` function untouched; only the extracted function and
   its `main()` wiring were removed. `migration_manifest.py`'s
   `generate_reference_pngs` entry now records `tool:tools/gen_iso_reference_pngs.py`
-  as its `migrated_test_nodeid` -- the only entry filled in so far.
+  as its `migrated_test_nodeid`.
 - Phase 3 (the real per-script test migrations, step 5 onward) is underway:
   2 of 11 scripts fully migrated and deleted (`verify_roundtrip.py`,
-  `verify_write_path.py`), 9 not started. Each script migration is its own
+  `verify_write_path.py`, whose entries carry their migrated tests' node
+  ids), 9 not started. Each script migration is its own
   session's work, not a batch -- see the corpus-tier runtime note above for
   why. Per-script review tracking (commit hashes, review dates) isn't part
   of the public repo, a deliberate call; this section is the migration as
   a whole.
-- `conftest.py`'s `load_verify_module` already tolerates a verify script
-  being deleted (skips with a named reason rather than erroring) -- this
-  covers the step 8/9 window where some scripts are gone and others
-  aren't, so no further adapter change is needed once deletions start.
+- `test_legacy_adapter.py` does not collect an entry whose script is
+  deleted: its migrated test covers it. Collection stops with an error if
+  that entry's `migrated_test_nodeid` names no test, so a deleted script
+  cannot leave its check uncovered. `conftest.py`'s `load_verify_module`
+  still skips with a named reason for a script it cannot find.

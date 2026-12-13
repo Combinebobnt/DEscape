@@ -456,6 +456,8 @@ def _onto_map(window) -> None:
 @pytest.mark.gui
 @pytest.mark.parametrize("scale", [CROSSING_SCALE, 0.9])
 @pytest.mark.parametrize("viewport_height", [None, 1345, 1357, 1370])
+@pytest.mark.quick_keep(viewport_height=None, scale=CROSSING_SCALE)
+@pytest.mark.quick_keep(viewport_height=1370, scale=0.9)
 def test_a_placeholder_frame_registers_with_the_refined_one(monkeypatch, viewport_height, scale) -> None:
     """T2c: same path as a forced draw of F, byte for byte; and against the
     refined frame the best alignment is (0, 0). The view is scrolled onto the

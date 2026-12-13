@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Writes build/unit_state_pair/alive.aoe2scenario and states.aoe2scenario,
 a before/after pair for checking what the AoE2:DE editor and a test game do
-with each Unit State, which DEscape draws faded for every state but Alive.
+with each Unit State, which DEscape draws faded for every state but Alive
+and Almost Alive.
 
 Through the real write path, from descape/templates/blank_120x120.aoe2scenario
 (the AoE2 template, loaded through batch_api.load() so AoE2's game data is

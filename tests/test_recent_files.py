@@ -42,12 +42,35 @@ def test_add_recent_file_moves_a_repeat_to_front_without_duplicating(tmp_path) -
 
 
 def test_add_recent_file_caps_at_max(tmp_path) -> None:
-    for i in range(settings.MAX_RECENT_FILES + 5):
+    cap = settings.get_max_recent_files()
+    assert cap == settings.RECENT_FILES_DEFAULT
+    for i in range(cap + 5):
         settings.add_recent_file(tmp_path / f"{i}.aoe2scenario")
     files = settings.get_recent_files()
-    assert len(files) == settings.MAX_RECENT_FILES
+    assert len(files) == cap
     # Newest survive, oldest are evicted.
-    assert files[0] == str(tmp_path / f"{settings.MAX_RECENT_FILES + 4}.aoe2scenario")
+    assert files[0] == str(tmp_path / f"{cap + 4}.aoe2scenario")
+
+
+def test_lowering_the_cap_shortens_the_list_at_once(tmp_path) -> None:
+    for i in range(6):
+        settings.add_recent_file(tmp_path / f"{i}.aoe2scenario")
+    settings.set_max_recent_files(3)
+    assert settings.get_recent_files() == [str(tmp_path / f"{i}.aoe2scenario") for i in (5, 4, 3)]
+    settings.set_max_recent_files(10)
+    assert len(settings.get_recent_files()) == 6, "nothing is lost before the next open"
+    settings.set_max_recent_files(2)
+    settings.add_recent_file(tmp_path / "new.aoe2scenario")
+    settings.set_max_recent_files(10)
+    assert settings.get_recent_files() == [str(tmp_path / "new.aoe2scenario"), str(tmp_path / "5.aoe2scenario")]
+
+
+def test_max_recent_files_clamps_and_survives_a_reread(tmp_path) -> None:
+    settings.set_max_recent_files(settings.RECENT_FILES_MAX + 7)
+    assert settings.get_max_recent_files() == settings.RECENT_FILES_MAX
+    settings.set_max_recent_files(0)
+    settings._max_recent_files = None
+    assert settings.get_max_recent_files() == settings.RECENT_FILES_MIN
 
 
 def test_clear_recent_files(tmp_path) -> None:

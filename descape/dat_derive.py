@@ -26,14 +26,24 @@ exe's `--derive-dat` (packaging/entry_frozen.py), both through main().
 main() reports progress on stdout (GH #359), one progress_line() per step,
 which the viewer reads back with parse_progress_line(); the generators' own
 prints share the stream and parse to None.
+
+Every derive parse goes through _parse(). genieutils-py 0.1.2 reads anything
+older than VER 7.7 as 7.7, which misreads a VER 7.2-7.6 data mod, so
+_old_layout_readers() re-shapes such a file's Type50, Creatable and Tech records
+into the 7.7 layout (absent fields at their defaults, two Tech ids widened) and
+hands them to genieutils' own readers. The gates follow Tapsa/genieutils (AGE's
+reader), where VER 7.2 is GV_C15 and 7.7 is GV_C20. A file older than VER 7.2
+is refused, and a parse that does not end at the buffer's last byte raises.
 """
 
 from __future__ import annotations
 
+import contextlib
 import functools
 import hashlib
 import importlib.util
 import runpy
+import struct
 import sys
 import zlib
 from dataclasses import dataclass
@@ -149,7 +159,7 @@ def derive(
     def parse_once(cls, input_file):
         key = str(Path(input_file).resolve())
         if key not in memo:
-            memo[key] = real_parse.__func__(cls, input_file)
+            memo[key] = _parse(Path(input_file))
         return memo[key]
 
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -205,15 +215,158 @@ def _tools_helper(tools: Path):
 
 def parse_unit_ids(dat: Path, parsed: dict | None = None) -> set[int]:
     """unit_ids() of `dat`, through the same memo as derive()."""
-    from genieutils.datfile import DatFile
-
     key = str(Path(dat).resolve())
     if parsed is not None and key in parsed:
         return unit_ids(parsed[key])
-    data = DatFile.parse(str(dat))
+    data = _parse(Path(dat))
     if parsed is not None:
         parsed[key] = data
     return unit_ids(data)
+
+
+OLDEST_READABLE = "VER 7.2"
+# genieutils-py 0.1.2's 7.7 Creatable body, the layout an older one is re-shaped into.
+ADAPTED_CREATABLE_FORMAT = "<hhbffbblhhhffhhffffbfffllbh"
+# Type50's fixed tail after defense_terrain_bonus, as 0.1.2 reads it below VER 8.4.
+_TYPE50_TAIL_77 = "<ffffhhbhfffbffhhhfff"
+# Tech.from_bytes_84 up to its two language ids: 6 required techs, 3 costs, 4 i16.
+_TECH_HEAD = 12 + 3 * 5 + 8
+# After the ids: research time, effect, type, icon (i16), button (i8), help, tree, hotkey (i32).
+_TECH_MIDDLE = 21
+
+
+def _parse(dat: Path):
+    """DatFile.parse for a derive: VER 7.2-7.6 through _old_layout_readers(),
+    older refused, and the parse must end at the decompressed buffer's last byte."""
+    from genieutils.common import ByteHandler
+    from genieutils.datfile import DatFile
+
+    data = zlib.decompress(Path(dat).read_bytes(), wbits=-15)
+    tag = bytes(data[:8]).rstrip(b"\0").decode("ascii", "replace")
+    number = _version_number(tag)
+    if number is not None and number < (7, 2):
+        raise DeriveError(f"this .dat is {tag}; DEscape reads {OLDEST_READABLE} and later")
+    handler = ByteHandler(memoryview(data))
+    if number is not None and number < (7, 7):
+        with _old_layout_readers():
+            parsed = DatFile.from_bytes(handler)
+    else:
+        parsed = DatFile.from_bytes(handler)
+    if handler.offset != len(data):
+        raise DeriveError(f"{tag} .dat misread: the parse stopped at byte {handler.offset} of {len(data)}")
+    return parsed
+
+
+def _version_number(tag: str) -> tuple[int, ...] | None:
+    """(7, 2) for "VER 7.2"; None for anything not shaped like a version tag."""
+    parts = tag.removeprefix("VER ").split(".") if tag.startswith("VER ") else []
+    return tuple(int(part) for part in parts) if parts and all(part.isdigit() for part in parts) else None
+
+
+def _check_adapted_readers() -> None:
+    from genieutils import tech, unit
+
+    from descape import dat_cache
+
+    intact = (
+        getattr(unit, "CREATABLE_FORMAT", None) == ADAPTED_CREATABLE_FORMAT
+        and "from_bytes_78" in unit.Creatable.__dict__
+        and "from_bytes_84" in tech.Tech.__dict__
+        and "from_bytes" in unit.Type50.__dict__
+    )
+    if not intact:
+        version = dat_cache.genieutils_version() or "(unknown version)"
+        raise DeriveError(f"genieutils-py {version} changed a reader DEscape adapts for VER 7.2-7.6")
+
+
+def _reshaped(content, new_length: int, inserts: list[tuple[int, bytes]]) -> bytes:
+    """Consumes an old record's bytes from `content` and returns them with each
+    (offset in the new layout, default bytes) insert spliced in."""
+    old = bytes(content.consume_range(new_length - sum(len(fill) for _offset, fill in inserts)))
+    out, pos = bytearray(), 0
+    for offset, fill in sorted(inserts):
+        take = offset - len(out)
+        out += old[pos : pos + take] + fill
+        pos += take
+    out += old[pos:]
+    return bytes(out)
+
+
+def _read_as_77(reader, cls, record: bytes):
+    """Runs a 0.1.2 reader on a 7.7-shaped record, which it must consume whole."""
+    from genieutils.common import ByteHandler
+    from genieutils.versions import Version
+
+    sub = ByteHandler(memoryview(record))
+    sub.version = Version.VER_77
+    result = reader(cls, sub)
+    if sub.offset != len(record):
+        raise DeriveError(f"{cls.__name__} misread: {sub.offset} of {len(record)} bytes")
+    return result
+
+
+@contextlib.contextmanager
+def _old_layout_readers():
+    """Swaps genieutils' Type50, Creatable (pre-7.8) and Tech readers for ones
+    that read a VER 7.2-7.6 record; restored on exit, raise or not."""
+    from genieutils import tech, unit
+    from genieutils.versions import Version
+
+    _check_adapted_readers()
+    saved = {
+        (unit.Type50, "from_bytes"): unit.Type50.__dict__["from_bytes"],
+        (unit.Creatable, "from_bytes_78"): unit.Creatable.__dict__["from_bytes_78"],
+        (tech.Tech, "from_bytes_84"): tech.Tech.__dict__["from_bytes_84"],
+    }
+    real_type50, real_creatable, real_tech = (method.__func__ for method in saved.values())
+
+    def type50(cls, content):
+        if content.version >= Version.VER_77:
+            return real_type50(cls, content)
+        start = content.offset
+        content.read_int_16()
+        content.consume_range(4 * content.read_int_16())
+        content.consume_range(4 * content.read_int_16())
+        content.read_int_16()
+        head = bytes(content.content[start : content.offset])
+        tail_length = struct.calcsize(_TYPE50_TAIL_77)
+        inserts = [(tail_length - 4, struct.pack("<f", 0.0))]  # blast_damage: GV_C20 (VER 7.7)
+        if content.version < Version.VER_73:
+            inserts.append((0, struct.pack("<f", 0.0)))  # bonus_damage_resistance: GV_C16 (VER 7.3)
+        return _read_as_77(real_type50, cls, head + _reshaped(content, tail_length, inserts))
+
+    def creatable(cls, content):
+        if content.version >= Version.VER_77:
+            return real_creatable(cls, content)
+        costs = bytes(content.consume_range(3 * struct.calcsize(unit.RESOURCE_COST_FORMAT)))
+        inserts = []
+        if content.version < Version.VER_74:  # hero_glow_graphic: GV_C17 (VER 7.4)
+            inserts.append((struct.calcsize("<hhbffbblhh"), struct.pack("<h", -1)))
+        if content.version < Version.VER_73:  # charge fields: GV_C16 (VER 7.3)
+            inserts.append((struct.calcsize("<hhbffbblhhh"), struct.pack("<ffhh", 0.0, 0.0, 0, 0)))
+        if content.version < Version.VER_76:  # conversion modifiers: GV_C19 (VER 7.6)
+            inserts.append((struct.calcsize("<hhbffbblhhhffhh"), struct.pack("<fff", 0.0, 0.0, 0.0)))
+        body = _reshaped(content, struct.calcsize(ADAPTED_CREATABLE_FORMAT), inserts)
+        return _read_as_77(real_creatable, cls, costs + body)
+
+    def tech_record(cls, content):
+        if content.version >= Version.VER_75:
+            return real_tech(cls, content)
+        head = bytes(content.consume_range(_TECH_HEAD))
+        name, description = struct.unpack("<hh", content.consume_range(4))  # i32 from GV_C18 (VER 7.5)
+        middle = bytes(content.consume_range(_TECH_MIDDLE))
+        (length,) = struct.unpack_from("<H", content.content, content.offset + 2)  # after the 0x0A60 marker
+        rest = bytes(content.consume_range(4 + length + 1))
+        return _read_as_77(real_tech, cls, head + struct.pack("<ii", name, description) + middle + rest)
+
+    try:
+        unit.Type50.from_bytes = classmethod(type50)
+        unit.Creatable.from_bytes_78 = classmethod(creatable)
+        tech.Tech.from_bytes_84 = classmethod(tech_record)
+        yield
+    finally:
+        for (owner, name), method in saved.items():
+            setattr(owner, name, method)
 
 
 def dat_version(dat: Path) -> str | None:
@@ -228,8 +381,8 @@ def dat_version(dat: Path) -> str | None:
 
 
 def failure_message(exc: BaseException, dat: Path) -> str:
-    """One line for a failed derive. genieutils fails an older .dat (VER 7.2
-    mods) with a bare AssertionError, so an empty message names the format instead."""
+    """One line for a failed derive. genieutils fails a .dat it misreads with a
+    bare AssertionError, so an empty message names the format instead."""
     text = str(exc).strip()
     if text:
         return f"{type(exc).__name__}: {text}"

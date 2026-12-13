@@ -14,6 +14,10 @@ for the ones unit_variant calls cyclable -- see `conditional` below.
 Capture Flag and Unit State (GH #186) are CHOICE rows: a fixed list of raw
 values with the in-game editor's own labels. Unit State is in every file,
 Capture Flag only where the file stores it: see `requires_codec_field`.
+
+Caption (GH #283) is a STRING row: a one-line text box for the unit's
+`caption_string`, stored from 1.55. A caption holding a line break is shown
+but not editable, so the one-line box can never flatten it.
 """
 
 from __future__ import annotations
@@ -28,6 +32,7 @@ FACING = "facing"
 PLAYER = "player"
 TEXT = "text"
 CHOICE = "choice"
+STRING = "string"
 
 # Raw values are AoE2ScenarioParser's CaptureFlag and ObjectState enums
 # (tests/test_unit_fields.py pins the two equal); labels are the game's own,
@@ -40,8 +45,8 @@ CAPTURE_FLAG_CHOICES: tuple[tuple[int, str], ...] = (
     (2, "Convert Multiple Times"),
     (3, "Convert Never (Gaia Aggressive)"),
 )
-# The game's list also starts with a "Default" entry (id 31353). Its stored
-# byte has not been measured, so it is not offered here.
+# The game's list also starts with a "Default" entry (id 31353). It stores 2,
+# the same byte as Alive (measured 2026-12-11), so it needs no entry here.
 UNIT_STATE_CHOICES: tuple[tuple[int, str], ...] = (
     (0, "Foundation"),
     (1, "Almost Alive"),
@@ -59,7 +64,7 @@ UNIT_STATE_CHOICES: tuple[tuple[int, str], ...] = (
 class UnitFieldSpec:
     field_id: str
     label: str
-    kind: str  # FLOAT | FACING | PLAYER | TEXT | CHOICE
+    kind: str  # FLOAT | FACING | PLAYER | TEXT | CHOICE | STRING
     editable: bool
     minimum: float | None = None  # FLOAT only
     maximum: float | None = None  # FLOAT only
@@ -104,6 +109,8 @@ FIELDS: tuple[UnitFieldSpec, ...] = (
         choices=CAPTURE_FLAG_CHOICES, requires_codec_field="capture_flag",
     ),
     UnitFieldSpec("status", "Unit State", CHOICE, editable=True, choices=UNIT_STATE_CHOICES),
+    # GH #283: the in-game editor's per-unit caption, stored from 1.55.
+    UnitFieldSpec("caption_string", "Caption", STRING, editable=True, requires_codec_field="caption_string"),
     UnitFieldSpec("reference_id", "Reference ID", TEXT, editable=False),
     # Age of Empires (1997) files store no garrison: TASK-515.
     UnitFieldSpec("garrisoned_in_id", "Garrisoned in", TEXT, editable=False, requires_codec_field="garrisoned_in_id"),

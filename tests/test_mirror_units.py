@@ -1261,6 +1261,23 @@ def test_a_de_bridge_end_reversed_in_place_keeps_its_const_and_is_reported():
     assert plan.reoriented == [piece]
 
 
+def test_a_square_de_bridge_end_under_my_keeps_its_const_and_turns_its_frame():
+    """TASK-722: 1839 frame 2 (inward -y) under my, which reverses y, becomes frame 3 (inward +y)."""
+    piece = _at(1839, 4, rotation=2.0)
+    plan = _plan([piece], mode_id=4)
+    (image,) = plan.images
+    assert (image.element, image.unit_const, image.rotation) == ("my", 1839, 3.0)
+    assert plan.reoriented == [piece] and plan.unsquare_spans == []
+
+
+def test_the_ab_broken_1x1_keeps_its_frame_and_is_not_reoriented():
+    piece = _at(1843, 4, rotation=2.0)
+    plan = _plan([piece], mode_id=4)
+    (image,) = plan.images
+    assert (image.unit_const, image.rotation) == (1843, 2.0)
+    assert plan.reoriented == []
+
+
 def test_a_bridge_only_mirror_reports_objects_not_gates():
     plan = _plan([_at(A_TOP, 6), _at(A_MIDDLE, 6, nth=60)], mode_id=6)
     assert plan.gates == []
@@ -1304,3 +1321,108 @@ def test_two_images_on_one_spot_as_different_siblings_never_both_land(overlaps):
     assert len(positions) == len(set(positions)), [(i.element, i.unit_const, i.x, i.y) for i in plan.images]
     assert plan.straddling == [bridge]
     assert any(o.element == "r2" and o.unit_const == A_BOTTOM for o in plan.overlapping)
+
+
+# --- TASK-589: a gate's corner pieces follow it -------------------------------------
+
+
+def _gate_with_pieces(gate: int, low_x: int, low_y: int) -> tuple[FakeUnit, list[FakeUnit]]:
+    """`gate` at low corner (low_x, low_y) with a corner piece at each end tile's centre."""
+    from descape import gate_orientation, placement_rules
+
+    unit = FakeUnit(gate, *render_units.span_anchor(low_x, low_y, *tile_span(gate, render_units.NON_BUILDING_SPAN)))
+    ends = placement_rules.end_tiles(gate, unit.x, unit.y)
+    return unit, [FakeUnit(gate_orientation.corner_piece(gate), tx + 0.5, ty + 0.5) for tx, ty in ends]
+
+
+def _assert_pieces_follow(plan, gate: FakeUnit, pieces: list[FakeUnit]) -> int:
+    """Every image of `gate`, in either list, has one image of each piece in
+    the same list as corner_piece() of it on its own end tiles, re-paired; no
+    other piece image exists, and no report names a piece. Returns the gate's
+    image count."""
+    from descape import gate_orientation, placement_rules
+
+    lists = (plan.images,) if plan.overlaps == OVERLAPS_PLACE else (plan.images, plan.overlapping)
+    gate_count = piece_count = 0
+    for images in lists:
+        piece_images = [i for i in images if any(i.source is p for p in pieces)]
+        piece_count += len(piece_images)
+        for image in (i for i in images if i.source is gate):
+            gate_count += 1
+            mine = [p for p in piece_images if p.element == image.element]
+            assert sorted(id(p.source) for p in mine) == sorted(map(id, pieces)), image.element
+            assert {p.unit_const for p in mine} == {gate_orientation.corner_piece(image.unit_const)}, image.element
+            assert {(int(p.x), int(p.y)) for p in mine} == set(
+                placement_rules.end_tiles(image.unit_const, image.x, image.y)
+            ), image.element
+            rows = [(image.unit_const, image.x, image.y)] + [(p.unit_const, p.x, p.y) for p in mine]
+            assert placement_rules.corner_pairs(rows) == {1: 0, 2: 0}
+            assert {p.player for p in mine} == {image.player}
+    assert piece_count == len(pieces) * gate_count
+    reported = plan.gates + plan.straddling + plan.unsquare_spans + [unit for unit, _tile in plan.overlap_blockers]
+    assert not any(r is p for r in reported for p in pieces)
+    return gate_count
+
+
+@pytest.mark.parametrize("mode_id", range(1, 10))
+@pytest.mark.parametrize("gate_const", [88, 659])
+def test_a_mirrored_gates_corner_pieces_take_its_image_corner_on_its_ends(mode_id, gate_const):
+    """Every D4 mode, a straight B and a diagonal C gate wholly in the source slice."""
+    low_x, low_y = _source_tiles(mode_id, margin=4)[0]
+    gate, pieces = _gate_with_pieces(gate_const, low_x, low_y)
+    plan = _plan([gate, *pieces], mode_id=mode_id)
+    assert plan.gates in ([], [gate])
+    assert _assert_pieces_follow(plan, gate, pieces) == len(MODE_BY_ID[mode_id].group) - 1
+
+
+def _edge_gate(mode_id: int, gate_in_source: bool) -> tuple[FakeUnit, list[FakeUnit]]:
+    """A B gate whose anchor tile is (or is not) in the source slice and one of whose end tiles is on the other side."""
+    from descape import placement_rules
+
+    source = plan_mirror(FakeMapManager(), mode_id, 0, False, False).source_indices
+    for ty in range(8, N - 8):
+        for tx in range(8, N - 8):
+            gate, pieces = _gate_with_pieces(88, tx, ty)
+            anchor_in = int(gate.y) * N + int(gate.x) in source
+            ends_in = {ey * N + ex in source for ex, ey in placement_rules.end_tiles(88, gate.x, gate.y)}
+            if anchor_in == gate_in_source and ends_in == {True, False}:
+                return gate, pieces
+    raise AssertionError(f"no slice-edge gate in mode {mode_id}")
+
+
+@pytest.mark.parametrize("overlaps", OVERLAP_POLICIES)
+@pytest.mark.parametrize("mode_id", [1, 5, 6])
+def test_a_gate_across_a_slice_edge_keeps_its_pieces_in_its_own_class(mode_id, overlaps):
+    """A source gate's piece across the edge is imaged with it, not removed;
+    a removed gate's source-side piece is removed too, with no image."""
+    gate, pieces = _edge_gate(mode_id, gate_in_source=True)
+    plan = _plan([gate, *pieces], mode_id=mode_id, overlaps=overlaps)
+    assert not any(r is p for r in plan.removals for p in pieces)
+    _assert_pieces_follow(plan, gate, pieces)
+
+    gate, pieces = _edge_gate(mode_id, gate_in_source=False)
+    plan = _plan([gate, *pieces], mode_id=mode_id, overlaps=overlaps)
+    assert sum(1 for r in plan.removals if r is gate or any(r is p for p in pieces)) == 3
+    assert not any(i.source is p for i in plan.images + plan.overlapping for p in pieces)
+
+
+def test_a_gate_on_the_axis_images_no_piece_and_reports_no_straddle():
+    """A D gate symmetric under `d`, its anchor in the source slice, maps onto itself: its pieces, one each side of the axis, stay put."""
+    gate, pieces = _gate_with_pieces(667, 30, 30)
+    source = plan_mirror(FakeMapManager(), 2, 0, False, False).source_indices
+    assert int(gate.y) * N + int(gate.x) in source
+    assert {int(p.y) * N + int(p.x) in source for p in pieces} == {True, False}
+    plan = _plan([gate, *pieces], mode_id=2)
+    assert plan.images == [] and plan.overlapping == [] and plan.removals == []
+    assert plan.straddling == [] and not plan.blocked
+
+
+@pytest.mark.parametrize("mode_id", [10, 11, 12])
+@pytest.mark.parametrize("gate_const", [88, 659])
+def test_an_angular_mirror_lands_each_piece_on_its_gate_images_own_end(mode_id, gate_const):
+    """Off the lattice a piece snaps to the gate image's end tile nearer its
+    rotated point, so pieces from opposite ends land on opposite ends."""
+    px, py = _wedge_point(16, mode_id)
+    gate, pieces = _gate_with_pieces(gate_const, int(px) - 2, int(py) - 2)
+    plan, _tiles = _angular_plan([gate, *pieces], mode_id=mode_id)
+    assert _assert_pieces_follow(plan, gate, pieces) > 0

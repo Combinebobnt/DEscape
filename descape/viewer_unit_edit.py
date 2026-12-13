@@ -6,9 +6,8 @@ import dataclasses
 from collections.abc import Sequence
 from contextlib import contextmanager
 
-import numpy as np
-
 from descape import (
+    gc_hold,
     perf_trace,
     render_cache_splice,
     unit_pick,
@@ -19,7 +18,12 @@ from descape.edit_history import (
     TileDiffRecord,
     UnitDiffRecord,
 )
-from descape.render_bbox import dirty_screen_bbox_iso, dirty_screen_bbox_sloped, dirty_screen_bboxes_iso_grouped
+from descape.render_bbox import (
+    dirty_screen_bbox_iso,
+    dirty_screen_bbox_sloped,
+    dirty_screen_bboxes_iso_grouped,
+    tile_index_blocks,
+)
 from descape.render_cache_splice import REACH_FALLBACK, UnitSplice
 from descape.render_paint import flat_tile_rects, tile_pixels_for_map
 from descape.render_units import unit_occupied_tiles, unit_own_tile_index
@@ -46,6 +50,23 @@ _TIGHT_PATCH_AREA_RATIO = {"stepped": 0.3, "sloped": 1.0}
 # --rect-ratio: see _patch_area_exceeds_viewport().
 _RECT_PATCH_AREA_RATIO = 0.25
 _UNIT_RECT_BLOCK_TILES = 16
+
+# Stepped only: a scattered terrain-only patch's per-chunk rects in place of its union bbox.
+# Measured and explained in _patch_terrain_rects().
+_TERRAIN_RECT_MIN_RATIO = 0.3
+_TERRAIN_RECT_GAIN = 0.5
+
+
+def _bbox_minus(outer: tuple[int, int, int, int], inner: tuple[int, int, int, int]) -> list[tuple[int, int, int, int]]:
+    """`outer` less `inner` as up to four disjoint rects (bands above and
+    below, then left and right of the overlap); [outer] when they miss."""
+    x0, y0, x1, y1 = outer
+    ix0, iy0 = max(x0, inner[0]), max(y0, inner[1])
+    ix1, iy1 = min(x1, inner[2]), min(y1, inner[3])
+    if ix0 >= ix1 or iy0 >= iy1:
+        return [outer]
+    rects = [(x0, y0, x1, iy0), (x0, iy1, x1, y1), (x0, iy0, ix0, iy1), (ix1, iy0, x1, iy1)]
+    return [r for r in rects if r[0] < r[2] and r[1] < r[3]]
 
 
 @dataclasses.dataclass
@@ -75,6 +96,7 @@ class _ViewerUnitEditMixin:
     # operations before the raising one landed, and rolling those back to the
     # begin snapshot rather than committing a partial record is correct (TASK-503).
 
+    @gc_hold.held
     @contextmanager
     def _unit_edit(
         self,
@@ -84,6 +106,7 @@ class _ViewerUnitEditMixin:
         splices: list | None = None,
         fields_only: bool = False,
         drag: _RotationDrag | None = None,
+        batch: bool = False,
     ):
         """Open one recorded unit edit, and close it whatever happens.
 
@@ -108,8 +131,10 @@ class _ViewerUnitEditMixin:
         entering with a non-None `splices` and leaving it empty means the
         caller forgot to record the very edit it declared, which would
         silently skip the cache/index refresh this whole mechanism exists to
-        do). A gate orientation cycle that clears or reshapes walls
-        (GH #339) goes wholesale instead: its removals shift list indices.
+        do). A multi-unit membership edit passes the batch _membership_splices()
+        builds after its mutations instead (TASK-031.44). A gate orientation
+        cycle that clears or reshapes walls (GH #339) goes wholesale: it mixes
+        removals with const changes, which no splice shape covers.
 
         fields_only (Batch D's D6): passed straight through to
         UnitEditModel.begin_unit_edit(). True for every splice-eligible
@@ -123,6 +148,10 @@ class _ViewerUnitEditMixin:
         drag (TASK-548): a compass spoke, a fields_only edit folded into the
         drag's record (_fold_drag_record) rather than pushed on its own, with
         no status line of its own: the drag logs one at its release.
+
+        batch (TASK-031.44): a multi-unit membership edit (a wall run, a
+        2+ Delete), whose splices go through _if_spliceable() and whose bbox
+        _after_unit_mutation() may evict rather than patch.
 
         terrain_current: no caller of this method writes a tile, so the tail
         is told the terrain mirrors are current (_after_unit_mutation()),
@@ -145,29 +174,48 @@ class _ViewerUnitEditMixin:
                 model.commit_unit_edit(label, self.edit_history)
             else:
                 self._fold_drag_record(drag, model.commit_unit_edit(label, self.edit_history, push=False))
+            changed = splices
             if splices is not None:
                 assert splices, "a splice-tracking _unit_edit exited with no UnitSplice recorded"
+                if batch:
+                    changed = self._if_spliceable(splices)
             # An open Erase stroke's Terrain Overlay writes are not in the terrain mirrors yet.
-            self._after_unit_mutation(splices, terrain_current=self._erase is None)
+            self._after_unit_mutation(changed, batch=batch, terrain_current=self._erase is None)
             self._update_title()
             self._update_edit_actions()
             if drag is None:
                 self._log_status(label)
 
-    def _roll_back_tool_edit(self, model: UnitEditModel, tile_record: TileDiffRecord | None = None) -> None:
+    def _roll_back_tool_edit(
+        self, model: UnitEditModel, tile_record: TileDiffRecord | None = None, pending=None
+    ) -> None:
         """A one-shot tool edit that raised before its commit (TASK-503): puts
         back `tile_record`'s unpushed tiles and the open unit edit, then
         repaints wholesale, as a history jump does. Called from an `except`
         that re-raises, so a raise here propagates chained to the original.
-        Strokes, trigger edits and Replace commit what landed instead."""
-        kinds, dirty = {"unit"}, []
+        Strokes, trigger edits and Replace commit what landed instead.
+
+        `pending`, a paste step's deferred rewind (TASK-031.30), folds into the
+        one refresh: its caches still hold the rewound units, so a non-empty
+        E runs the wholesale unit step before the tile patch."""
+        kinds, dirty, elev_changed = {"unit"}, [], set()
+        if pending is not None and not pending.done:
+            pending.done = True
+            kinds |= pending.kinds
+            elev_changed = set(pending.elev_changed)
+        else:
+            pending = None
         try:
             if tile_record is not None:
                 kinds.add("tile")
+                if pending is not None:
+                    elev_changed |= self._elevation_changed_tiles(tile_record)
                 dirty = tile_record.undo(self.scenario.map_manager.terrain, None)
             model.rollback_unit_edit()
         finally:
-            self._refresh_after_history_move(kinds, dirty)
+            if pending is not None:
+                dirty = sorted(set(dirty) | set(pending.dirty))
+            self._refresh_after_history_move(kinds, dirty, elev_changed=elev_changed)
 
     def _fold_drag_record(self, drag: _RotationDrag, record: UnitDiffRecord) -> None:
         """A compass spoke's unpushed record: folded into the drag's own if that
@@ -190,6 +238,37 @@ class _ViewerUnitEditMixin:
         own_tile = (int(unit.x), int(unit.y))
         tiles = tuple(unit_occupied_tiles(unit, mm.map_width, mm.map_height) or ())
         return own_tile, tiles
+
+    def _membership_splices(self, removed: list[UnitSplice], added, rewritten) -> list[UnitSplice]:
+        """A membership edit's splices, built after its mutations
+        (TASK-031.44): `removed`, splices the caller already built, kept as
+        they are and first (removals at index -1 or pre-edit; Paste passes its
+        add splices here), then each (player_id, unit) of `added` in list order per
+        player, then a same-tile splice per `rewritten` unit (a wall a planner
+        reshaped). Indices are post-edit, from the own-tile index; a unit in
+        two of the lists is spliced once. A removal-only batch never builds
+        the own-tile index (stale after an undo, ~61 ms on Dos Pilas)."""
+        own_index = unit_own_tile_index(self.scenario) if added or rewritten else {}
+
+        def splice(unit, player_id: int, add: bool) -> UnitSplice:
+            where = render_cache_splice._locate(own_index, unit)
+            if where is None:
+                where = player_id, self._unit_list_index(player_id, unit)
+            own, tiles = self._unit_footprint(unit)
+            return UnitSplice(where[0], where[1], unit, None if add else own, own, () if add else tiles, tiles)
+
+        seen = {id(s.unit) for s in removed}
+        adds = []
+        for player_id, unit in added:
+            if id(unit) not in seen:
+                seen.add(id(unit))
+                adds.append(splice(unit, player_id, True))
+        out = list(removed) + sorted(adds, key=lambda s: (s.player_id, s.index))
+        for unit in rewritten:
+            if id(unit) not in seen:
+                seen.add(id(unit))
+                out.append(splice(unit, int(unit.player), False))
+        return out
 
     def _unit_list_index(self, player_id: int, unit) -> int:
         """`unit`'s position in scenario.unit_manager.units[player_id] --
@@ -227,8 +306,9 @@ class _ViewerUnitEditMixin:
         self.map_view.forget_removed_units()
 
     def _patch_unit_index_for_splices(self, splices) -> None:
-        """An undo or redo's pick index update (TASK-764): patched from its
-        splices, rebuilt when the patch can't (or there is no index yet)."""
+        """A membership edit's pick index update (TASK-764, and the forward wall
+        paths since TASK-031.44): patched from its splices, rebuilt when the
+        patch can't (or there is no index yet)."""
         index = self.map_view._unit_index
         if index is not None and unit_pick.patch_index_for_splices(self.scenario, index, splices, self._unit_filter):
             self.map_view.forget_removed_units()
@@ -289,6 +369,7 @@ class _ViewerUnitEditMixin:
         terrain_current: bool = False,
         terrain_tiles=None,
         pre_stale_levels=frozenset(),
+        scoped: tuple | None = None,
     ) -> None:
         """Shared invalidation tail for every unit mutation, whether driven
         by a tool (_unit_edit's own commit, above) or by undo/redo
@@ -347,13 +428,19 @@ class _ViewerUnitEditMixin:
         an index patch, i.e. the Convert stroke's final call.
 
         batch: a _if_spliceable() caller (Draw's stroke end, membership
-        undo/redo), whose bbox may be evicted rather than patched; see
+        undo/redo, a wall run, a 2+ Delete, the Eraser's release, a units-only
+        Paste), whose bbox may be evicted rather than patched; see
         _patch_unit_edit_cache().
 
         sources_refreshed: the wholesale branch's caller already ran its own
         invalidate_units() before its tile patch (Paste Region, and undo/redo's
         sources-first branch), so it is skipped here; the whole-canvas
-        eviction pair is kept.
+        eviction pair is kept unless `scoped` repaints instead.
+
+        scoped (TASK-031.29): with sources_refreshed, the arguments of
+        _repaint_after_sources_first(), which repaints what the tile patch did
+        not cover in place of the whole-canvas pair; the pair stays when it
+        cannot scope. Only _sources_first_refresh() passes it.
 
         terrain_bbox: with `changed`, a terrain bbox whose sources are
         refreshed but which is not yet composited (TASK-031.61 A4, see
@@ -388,7 +475,7 @@ class _ViewerUnitEditMixin:
                 self._patch_unit_edit_cache(
                     changed, batch, terrain_bbox, terrain_current, terrain_tiles, pre_stale_levels=pre_stale_levels
                 )
-            else:
+            elif scoped is None or not self._repaint_after_sources_first(*scoped):
                 if not sources_refreshed:
                     with perf_trace.phase("unit_sources"):
                         self._cache.invalidate_units(changed)
@@ -403,6 +490,8 @@ class _ViewerUnitEditMixin:
         with perf_trace.phase("unit_refs"):
             self._patch_unit_ref_index(changed)
         if defer_index:
+            # A guard: no outline plan runs before the stroke end's rebuild today, but units did change.
+            self.map_view.note_units_changed()
             return
         with perf_trace.phase("unit_refs"):
             self._on_unit_references_moved()
@@ -432,7 +521,7 @@ class _ViewerUnitEditMixin:
             # The index was patched in place, so nothing derived from it --
             # the stacks, the footprint outlines -- was recomputed.
             with perf_trace.phase("unit_stacks"):
-                self.map_view.refresh_after_index_patch()
+                self.map_view.refresh_after_index_patch(changed)
         with perf_trace.phase("selection_view"):
             self._refresh_selection_view()
         # TASK-327: a just-placed unit turns the still ghost refused at once, as in the game.
@@ -450,9 +539,9 @@ class _ViewerUnitEditMixin:
         canvas the way the wholesale branch does.
 
         invalidate_units(changed) may still fall back to a full source
-        rebuild internally for one or more entries (Stepped/Sloped: an added
-        or removed wall/connector const, or a shared-tile component past its
-        cap -- see render_cache._splice_plan()) -- that only changes how the SOURCE data got
+        rebuild internally for one or more entries (Stepped/Sloped: a
+        wall/connector whose owner changed as it moved, or a shared-tile
+        component past its cap -- see render_cache._splice_plan()) -- that only changes how the SOURCE data got
         refreshed, not how much of the canvas needs recompositing, since
         nothing but this edit's own unit(s) actually changed. A batch that
         flips the file's wall radian verdict never reaches here:
@@ -479,10 +568,9 @@ class _ViewerUnitEditMixin:
         row table it reads, and the post read comes after it.
 
         Today's reach-padded bbox is kept whenever the tight one can't be
-        trusted (render_cache_splice.REACH_FALLBACK): a moved or placed wall,
-        connector or rotation-variant const, whose neighbours' art changes too
-        and which today's 700 px pad covers (a Convert of one moves nothing
-        and is sized tight), or a visible level holding no resident chunks.
+        trusted (render_cache_splice.REACH_FALLBACK): a visible level holding
+        no resident chunks. A wall, connector or rotation-variant const is
+        sized tight over its reshaped neighbours too (TASK-031.43).
         With sprites off it is already exact. It goes through the same split
         (_repaint_unit_edit_split()): the visible level patches or evicts it,
         every other resident level evicts it, so a level a wholesale source
@@ -673,6 +761,93 @@ class _ViewerUnitEditMixin:
             )
         self.map_view.invalidate_region(terrain_bbox)
 
+    def _sources_first_refresh(self, splices: list[UnitSplice] | None, dirty: list[int], bumps: bool) -> None:
+        """Stepped/Sloped's unit sources BEFORE the tile patch, then the unit
+        repaint, for Paste Region with tiles and undo/redo's sources-first
+        branch (_refresh_after_history_move()). An empty or None `splices`
+        refreshes the sources wholesale. `bumps`: the patch will bump the gen
+        anyway, so the level splice is skipped (_elevation_bumps_anyway()).
+
+        The repaint is scoped (TASK-031.29, _repaint_after_sources_first())
+        unless the splices are wholesale, flip the wall radian verdict
+        (read here, before invalidate_units() re-stamps it) or the tile patch
+        took a full branch; those keep the whole-canvas pair. The pre-patch
+        elevations are copied for the unit bbox, which _apply_dirty() writes
+        over. A `repaint=` trace token names the path."""
+        assert self._render_style != "flat", "Flat has no elevation array or tight ratio: its callers go wholesale"
+        cache = self._cache
+        if cache is None:
+            self._apply_dirty(dirty)
+            self._after_unit_mutation(sources_refreshed=True)
+            return
+        # One list for both calls: invalidate_units() stamps the host flips.
+        changed = splices + self._flag_flip_splices(splices) if splices else None
+        reason = "no_splices" if changed is None else "flip" if cache.wall_verdict_flipped(changed) else None
+        with perf_trace.phase("unit_sources"):
+            cache.invalidate_units(changed, splice_levels=not bumps)
+        elevations = None if reason else self._iso_elevations.copy()
+        patched: list = []
+        if self._apply_dirty(dirty, patched=patched) and reason is None:
+            reason = "full"
+        if reason is not None:
+            with perf_trace.phase(f"repaint=canvas:{reason}"):
+                pass
+            self._after_unit_mutation(sources_refreshed=True)
+            return
+        # The history caller's rule: an open Erase stroke's writes are not in the mirrors yet.
+        terrain_current = self._erase is None
+        self._after_unit_mutation(
+            sources_refreshed=True, scoped=(changed, patched[0] if patched else None, elevations, terrain_current)
+        )
+
+    def _repaint_after_sources_first(
+        self, changed: list[UnitSplice], terrain_bbox: tuple[int, int, int, int] | None, elevations,
+        terrain_current: bool,
+    ) -> bool:
+        """_sources_first_refresh()'s unit repaint, in place of the whole-canvas
+        pair: False, having repainted nothing, with no viewport target or no
+        unit bbox. The tile patch already composited `terrain_bbox` (None
+        when it patched per-chunk rects or nothing) at the visible levels.
+
+        Repaints the reach-padded unit bbox of `changed`, its removed units'
+        old tiles included, measured on `elevations` (the pre-patch copy): a
+        tile's old-to-new height sweep only happens while the array still
+        holds the old height, and a removed unit's sprite stood at it. At the
+        visible levels only that bbox less `terrain_bbox` composites (or is
+        evicted past _TIGHT_PATCH_AREA_RATIO of the view); every other
+        resident level evicts the bbox, _apply_dirty() having evicted
+        `terrain_bbox` there. A gen bump drops no composited chunk, so the
+        chunks outside both stay resident."""
+        target = self.map_view.viewport_chunk_target()
+        if target is None:
+            with perf_trace.phase("repaint=canvas:no_target"):
+                pass
+            return False
+        with perf_trace.phase("unit_bbox"):
+            reach, _ = self._unit_tiles_bbox(changed, REACH_FALLBACK, REACH_FALLBACK, elevations=elevations)
+        if reach is None:
+            with perf_trace.phase("repaint=canvas:no_bbox"):
+                pass
+            return False
+        cache = self._cache
+        levels = self._visible_levels(target)
+        visible = (target[0],)
+        rects = [reach] if terrain_bbox is None else _bbox_minus(reach, terrain_bbox)
+        others = [mip for mip in cache.resident_levels() if mip not in levels]
+        tight = _TIGHT_PATCH_AREA_RATIO[self._render_style]
+        with perf_trace.phase("unit_patch"):
+            if others:
+                cache.invalidate_region(reach, levels=others, terrain_changed=not terrain_current)
+            if self._patch_area_exceeds_viewport(reach, levels=visible, rects=rects, ratio=tight):
+                for rect in rects:
+                    cache.invalidate_region(rect, levels=levels, terrain_changed=not terrain_current)
+            elif rects:
+                cache.patch_composite_rects(rects, levels=levels, rebuild_levels=visible, terrain_current=terrain_current)
+        with perf_trace.phase("repaint=scoped"):
+            pass
+        self.map_view.invalidate_region(reach)
+        return True
+
     def _visible_levels(self, target) -> tuple[int, ...] | None:
         """The levels a terrain patch composites in place (TASK-031.73), the
         rest evicting under its bbox: None with no viewport target (every
@@ -797,18 +972,9 @@ class _ViewerUnitEditMixin:
 
         None, for the caller to evict as before, when a bbox call declines
         (see _patch_unit_edit_cache()'s own defensive branch)."""
-        size = _UNIT_RECT_BLOCK_TILES
         width = self.scenario.map_manager.map_width
-        terrain_by_block: dict = {}
-        if terrain_tiles is not None and len(terrain_tiles):
-            idx = np.fromiter(terrain_tiles, dtype=np.int64, count=len(terrain_tiles))
-            columns = width // size + 1
-            keys = (idx // width // size) * columns + (idx % width) // size
-            order = np.argsort(keys, kind="stable")
-            idx, keys = idx[order], keys[order]
-            starts = np.flatnonzero(np.diff(keys, prepend=keys[0] - 1))
-            for key, tiles in zip(keys[starts].tolist(), np.split(idx, starts[1:]), strict=True):
-                terrain_by_block[(key % columns, key // columns)] = tiles.tolist()
+        terrain_by_block = tile_index_blocks(terrain_tiles if terrain_tiles is not None else (), width,
+                                             _UNIT_RECT_BLOCK_TILES)
         rects = []
         # (splices, before, after, terrain tile indices) per rect that has a tile term.
         jobs: list = []
@@ -843,7 +1009,51 @@ class _ViewerUnitEditMixin:
             rects.append(rect)
         return self._cache.chunk_rects(rects, visible_mip)
 
-    def _patch_area_exceeds_viewport(self, bbox: tuple[int, int, int, int], levels, rects=None) -> bool:
+    def _patch_terrain_rects(self, dirty_indices, bbox: tuple[int, int, int, int], target) -> bool:
+        """Stepped's terrain-only patch of a scattered edit or undo by
+        per-chunk rects instead of its union bbox, for _apply_dirty_render():
+        True when it patched, False for the caller to patch(bbox) as before.
+        Only for an edit that moved no elevation and has no deferred unit
+        step, with a viewport target, the caller having sized bbox.
+
+        Past _TERRAIN_RECT_MIN_RATIO of the visible area, the dirty tiles are
+        split into _UNIT_RECT_BLOCK_TILES blocks, sized in one pass
+        (dirty_screen_bboxes_iso_grouped(), which dilates each block by one
+        tile as the union call does) and clipped per chunk
+        (cache.chunk_rects()). They replace the union only when they price at
+        most _TERRAIN_RECT_GAIN of its area.
+
+        Measured 2026-12-07 on old-allies, sprites and blending on
+        (tools/bench_stroke_end.py --strokes rows --rows 4 --brush 9 --trees
+        off --terrains 0,6, its undos): at 1:1 the union covered the whole
+        view and patched in 47-58 ms where the rects priced 0.28-0.32 of it,
+        sized in 5-6 ms. At fit zoom the union was 0.49 of the view and the
+        rects 0.52-0.53 of it, so fit zoom keeps patch(bbox). A brush step
+        (about 350 tiles) stays under the min ratio at 1:1 and fit, paying
+        no sizing; closer zooms were not measured."""
+        mip, cx0, cy0, cx1, cy1 = target
+        visible = (cx1 - cx0 + 1) * (cy1 - cy0 + 1) * self._cache.chunk_px**2
+        union = self._cache.patch_area(bbox, levels=(mip,))
+        if union <= _TERRAIN_RECT_MIN_RATIO * visible:
+            return False
+        blocks = tile_index_blocks(dirty_indices, self.scenario.map_manager.map_width, _UNIT_RECT_BLOCK_TILES)
+        boxes = dirty_screen_bboxes_iso_grouped(
+            self.scenario, list(blocks.values()), self._iso_elevations, self._iso_proj,
+            flatten_elevations=(self._terrain_style == "flat"),
+        )
+        if boxes is None or any(box is None for box in boxes):
+            return False
+        rects = self._cache.chunk_rects(boxes, mip)
+        if sum(self._cache.patch_area(rect, levels=(mip,)) for rect in rects) > _TERRAIN_RECT_GAIN * union:
+            return False
+        # The rects pool whatever their area only where the union they replace would have pooled.
+        pooled = union / self._cache.mip_tile_px(mip) ** 2 >= self._cache.POOL_MIN_PATCH_TILE_AREA
+        self._cache.patch_terrain_rects(
+            rects, levels=self._visible_levels(target), rebuild_levels=(mip,), pool_min_tiles=0 if pooled else None
+        )
+        return True
+
+    def _patch_area_exceeds_viewport(self, bbox: tuple[int, int, int, int], levels, rects=None, ratio=None) -> bool:
         """Whether patch(bbox, levels=levels) would recomposite more than
         _TIGHT_PATCH_AREA_RATIO of the visible chunks' area. Past that,
         patching eagerly costs more than evicting the bbox's chunks and
@@ -856,7 +1066,9 @@ class _ViewerUnitEditMixin:
         priced instead, against _RECT_PATCH_AREA_RATIO: whether
         cache.patch_composite_rects(rects) would recomposite more than that.
         Past it the split evicts the bbox as before. That eviction is not
-        free of the rects: they were sized to be priced.
+        free of the rects: they were sized to be priced. `ratio` replaces
+        _RECT_PATCH_AREA_RATIO there: the sources-first repaint prices its
+        difference rects at the tight ratio (TASK-031.29).
 
         Measured 2026-09-27 on old-allies and Joan 1, sprites on
         (tools/bench_stroke_end.py --area-ratio): the split patches cheaper
@@ -909,7 +1121,7 @@ class _ViewerUnitEditMixin:
         visible = (cx1 - cx0 + 1) * (cy1 - cy0 + 1) * self._cache.chunk_px**2
         if rects is not None:
             area = sum(self._cache.patch_area(rect, levels=levels) for rect in rects)
-            return area > _RECT_PATCH_AREA_RATIO * visible
+            return area > (_RECT_PATCH_AREA_RATIO if ratio is None else ratio) * visible
         return self._cache.patch_area(bbox, levels=levels) > _TIGHT_PATCH_AREA_RATIO[self._render_style] * visible
 
     def _unit_edit_bbox(
@@ -929,12 +1141,16 @@ class _ViewerUnitEditMixin:
         return self._unit_tiles_bbox(changed, pre, post)
 
     def _unit_tiles_bbox(
-        self, changed: list[UnitSplice], pre, post, terrain_tiles=()
+        self, changed: list[UnitSplice], pre, post, terrain_tiles=(), elevations=None
     ) -> tuple[tuple[int, int, int, int] | None, set]:
         """_unit_edit_bbox()'s body, which also sizes one block of a batch
         (_unit_edit_chunk_rects()): terrain_tiles are tile indices that go
         into the same dirty set as `changed`'s footprints, so one
-        dirty_screen_bbox_*() call dilates and sweeps both."""
+        dirty_screen_bbox_*() call dilates and sweeps both. `elevations`: an
+        array to sweep and write in place of the shared one (a copy taken
+        before a tile patch, _repaint_after_sources_first())."""
+        if elevations is None:
+            elevations = self._iso_elevations
         tight = pre is not REACH_FALLBACK and post is not REACH_FALLBACK
         with_sprites = self._cache.sprites_enabled and not tight
         old_tiles = {t for s in changed for t in s.old_tiles}
@@ -945,14 +1161,14 @@ class _ViewerUnitEditMixin:
         elevation_changed: set = set()
         if self._render_style == "stepped":
             bbox = dirty_screen_bbox_iso(
-                self.scenario, dirty_indices, self._iso_elevations, self._iso_proj, with_units=True,
+                self.scenario, dirty_indices, elevations, self._iso_proj, with_units=True,
                 with_sprites=with_sprites, elevation_changed=elevation_changed,
                 flatten_elevations=(self._terrain_style == "flat"), extra_anchor_tiles=old_tiles,
                 units_changed=True,
             )
         else:
             bbox = dirty_screen_bbox_sloped(
-                self.scenario, dirty_indices, self._iso_elevations, self._iso_proj, with_units=True,
+                self.scenario, dirty_indices, elevations, self._iso_proj, with_units=True,
                 with_sprites=with_sprites, elevation_changed=elevation_changed,
                 extra_anchor_tiles=old_tiles, units_changed=True,
             )

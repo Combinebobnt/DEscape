@@ -212,6 +212,8 @@ def _full(cache, mip: int) -> np.ndarray:
 @pytest.mark.half_tile_px
 @pytest.mark.parametrize("backend", ["numpy", "native"])
 @pytest.mark.parametrize("style", ["stepped", "sloped"])
+@pytest.mark.quick_keep(style="stepped", backend="numpy")
+@pytest.mark.quick_keep(style="sloped", backend="native")
 def test_an_over_cap_patch_and_its_undo_redo_render_like_a_fresh_cache(style, backend, request, monkeypatch):
     """Elevate, undo and redo past the splice cap: each bumps the gen and every
     level rebuilds from its retained memo, re-anchoring and resolving nothing,

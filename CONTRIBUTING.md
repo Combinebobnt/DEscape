@@ -46,8 +46,8 @@ Python 3.11. The native renderer is optional (README, "Faster renderer").
   `tests/test_lint.py`.
 - `bash tools/ci_parity.sh` reproduces CI's environment on Linux/macOS, if you
   want to rule out something your machine has and CI won't.
-- New behavior comes with a quick-suite test. `tests/README.md`, "Adding a
-  test", says which marker a test needs.
+- New behavior comes with a test, tiered by `tests/TEST_STRATEGY.md`.
+  `tests/README.md`, "Adding a test", says which marker a test needs.
 - A change to something the user guide describes updates its topic in
   `descape/help/` in the same PR, and a new menu item, mode or tool gets a
   line in its topic. `tests/test_help_guide.py` checks the guide's style,

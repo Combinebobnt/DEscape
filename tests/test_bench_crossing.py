@@ -4,9 +4,14 @@ from __future__ import annotations
 
 import json
 
+import pytest
+
 from testkit import render_family
 from tools import bench_crossing as bc
 from tools import bench_gui_zoom as bz
+
+# A tool's own test: full suite only (tests/TEST_STRATEGY.md, Admission).
+pytestmark = pytest.mark.slow
 
 
 def _click(idx, t, mip, resid=0.8, accepted=True, resident=True) -> bz.Click:

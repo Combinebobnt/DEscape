@@ -7,6 +7,7 @@ import os
 import shutil
 import subprocess
 import sys
+import time
 import zlib
 from pathlib import Path
 
@@ -192,6 +193,7 @@ def test_a_failed_derive_never_lands_under_the_key(tmp_path, install, mod_dat, f
     with pytest.raises(RuntimeError):
         dat_cache.build_entry(mod_dat, install, tmp_path / "cache" / key)
     assert not (tmp_path / "cache" / key).exists() and dat_cache.lookup(key, tmp_path / "cache") is None
+    assert not any(".partial-" in p.name for p in (tmp_path / "cache").iterdir()), "a failed build removes its staging"
 
 
 def test_the_second_of_two_builds_uses_the_first_entry(tmp_path, install, mod_dat, fake_derive, monkeypatch):
@@ -211,6 +213,120 @@ def test_an_incomplete_folder_under_the_key_is_set_aside(tmp_path, install, mod_
     entry = dat_cache.build_entry(mod_dat, install, tmp_path / "cache" / key)
     assert dat_cache.lookup(key, tmp_path / "cache") == entry
     assert any(p.name.startswith(f"{key}.stale-") for p in (tmp_path / "cache").iterdir())
+
+
+DAY = 24 * 3600
+HEX = "0123456789abcdef" * 2
+
+
+def _age(path: Path, seconds: float) -> None:
+    stamp = int((time.time() - seconds) * 1e9)
+    os.utime(path, ns=(stamp, stamp))
+
+
+def _entry_dir(root: Path, key: str, age: float) -> Path:
+    folder = root / key
+    folder.mkdir(parents=True)
+    (folder / dat_cache.META_NAME).write_text("{}")
+    _age(folder / dat_cache.META_NAME, age)
+    _age(folder, age)
+    return folder
+
+
+def test_the_sweep_drops_old_staging_and_keeps_fresh(tmp_path):
+    root = tmp_path / "cache"
+    old = [root / f"{HEX}.partial-12-0badf00d", root / f"{HEX}.stale-34-deadbeef"]
+    fresh = [root / f"{HEX}.partial-56-00c0ffee", root / f"{HEX}.stale-78-0000abcd"]
+    for path in old + fresh:
+        path.mkdir(parents=True)
+        (path / "unit_stats.json").write_text("{")
+    for path in old:
+        _age(path, dat_cache.STAGING_MAX_AGE + 60)
+    assert sorted(dat_cache.sweep(root)) == sorted(old)
+    assert not any(p.exists() for p in old) and all(p.is_dir() for p in fresh)
+
+
+def test_the_sweep_drops_unused_entries_and_install_ids(tmp_path):
+    root = tmp_path / "cache"
+    old = _entry_dir(root, "a" * 32, dat_cache.ENTRY_MAX_AGE + DAY)
+    used = _entry_dir(root, "b" * 32, DAY)
+    kept = _entry_dir(root, "c" * 32, dat_cache.ENTRY_MAX_AGE + DAY)
+    ids = root / dat_cache.INSTALL_IDS_DIR
+    ids.mkdir()
+    old_ids, new_ids = ids / f"{'d' * 32}.json", ids / f"{'e' * 32}.json"
+    old_tmp, new_tmp = ids / f"{'d' * 32}.json.tmp-9-12345678", ids / f"{'e' * 32}.json.tmp-9-87654321"
+    for path in (old_ids, new_ids, old_tmp, new_tmp):
+        path.write_text("{}")
+    _age(old_ids, dat_cache.ENTRY_MAX_AGE + DAY)
+    _age(old_tmp, dat_cache.STAGING_MAX_AGE + 60)
+    removed = dat_cache.sweep(root, keep=kept.name)
+    assert sorted(removed) == sorted([old, old_ids, old_tmp])
+    assert used.is_dir() and kept.is_dir() and new_ids.is_file() and new_tmp.is_file() and ids.is_dir()
+
+
+def test_a_lookup_marks_an_entry_used_and_a_miss_touches_nothing(tmp_path, install, mod_dat, fake_derive):
+    key = _key(mod_dat, install)
+    root = tmp_path / "cache"
+    entry = dat_cache.build_entry(mod_dat, install, root / key)
+    _age(entry.path / dat_cache.META_NAME, dat_cache.ENTRY_MAX_AGE + DAY)
+    _age(entry.path, dat_cache.ENTRY_MAX_AGE + DAY)
+    before = entry.path.stat().st_mtime_ns
+    assert dat_cache.lookup("f" * 32, root) is None
+    assert entry.path.stat().st_mtime_ns == before and not (root / ("f" * 32)).exists()
+    assert dat_cache.lookup(key, root) == entry
+    assert key not in {p.name for p in dat_cache.sweep(root)}
+    assert dat_cache.lookup(key, root) == entry
+
+
+def test_the_sweep_leaves_foreign_names_symlinks_and_the_outside_alone(tmp_path):
+    root = tmp_path / "cache"
+    root.mkdir()
+    outside = _entry_dir(tmp_path / "outside", "1" * 32, dat_cache.ENTRY_MAX_AGE + DAY)
+    foreign_dir, foreign_file = root / "my notes", root / f"{'2' * 32}.txt"
+    foreign_dir.mkdir()
+    foreign_file.write_text("mine")
+    upper = root / ("A" * 32)
+    upper.mkdir()
+    for path in (foreign_dir, foreign_file, upper):
+        _age(path, dat_cache.ENTRY_MAX_AGE + DAY)
+    link = root / ("3" * 32)
+    try:
+        os.symlink(outside, link, target_is_directory=True)
+    except OSError:
+        link = None
+    assert dat_cache.sweep(root) == []
+    assert foreign_dir.is_dir() and foreign_file.is_file() and upper.is_dir()
+    assert (outside / dat_cache.META_NAME).is_file()
+    if link is not None:
+        assert link.is_symlink()
+
+
+def test_a_refused_root_is_swept_of_nothing(tmp_path):
+    root = tmp_path / "mods" / "subscribed" / "cache"
+    assert dat_cache.write_refusal(root) is not None
+    old = _entry_dir(root, "a" * 32, dat_cache.ENTRY_MAX_AGE + DAY)
+    assert dat_cache.sweep(root) == [] and old.is_dir()
+
+
+def test_a_failing_sweep_never_fails_the_build(tmp_path, install, mod_dat, fake_derive, monkeypatch):
+    root = tmp_path / "cache"
+    _entry_dir(root, "a" * 32, dat_cache.ENTRY_MAX_AGE + DAY)
+
+    def broken(path, is_dir):
+        raise PermissionError(path)
+
+    monkeypatch.setattr(dat_cache, "_discard", broken)
+    key = _key(mod_dat, install)
+    entry = dat_cache.build_entry(mod_dat, install, root / key)
+    assert dat_cache.lookup(key, root) == entry and (root / ("a" * 32)).is_dir()
+
+
+def test_a_build_sweeps_the_cache_it_wrote_to(tmp_path, install, mod_dat, fake_derive):
+    root = tmp_path / "cache"
+    old = _entry_dir(root, "a" * 32, dat_cache.ENTRY_MAX_AGE + DAY)
+    key = _key(mod_dat, install)
+    dat_cache.build_entry(mod_dat, install, root / key)
+    assert not old.exists() and (root / key).is_dir()
 
 
 def test_the_key_covers_every_input_but_the_mod_path(tmp_path, install, mod_dat, monkeypatch):
@@ -287,13 +403,13 @@ def test_a_progress_line_reads_back_and_nothing_else_does():
 
 
 def test_a_bare_parser_failure_names_the_dat_format(tmp_path):
-    """genieutils fails a VER 7.2 .dat with an empty AssertionError; the viewer shows this line instead."""
+    """genieutils fails a .dat it misreads with an empty AssertionError; the viewer shows this line instead."""
     deflate = zlib.compressobj(wbits=-15)
     dat = tmp_path / "old.dat"
-    dat.write_bytes(deflate.compress(b"VER 7.2\0" + bytes(64)) + deflate.flush())
-    assert dat_derive.dat_version(dat) == "VER 7.2"
+    dat.write_bytes(deflate.compress(b"VER 7.1\0" + bytes(64)) + deflate.flush())
+    assert dat_derive.dat_version(dat) == "VER 7.1"
     assert dat_derive.failure_message(AssertionError(), dat) == (
-        "genieutils-py cannot read this .dat (VER 7.2, AssertionError)"
+        "genieutils-py cannot read this .dat (VER 7.1, AssertionError)"
     )
     assert dat_derive.failure_message(ValueError("bad tail"), dat) == "ValueError: bad tail"
     (tmp_path / "junk.dat").write_bytes(b"not deflate")

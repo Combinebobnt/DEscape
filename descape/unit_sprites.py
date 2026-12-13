@@ -73,6 +73,7 @@ import numpy as np
 
 from descape import (
     asset_source,
+    civ_art,
     composite_backend,
     debug_log,
     editor_markers,
@@ -870,8 +871,6 @@ def _art_excluded(unit_const: int) -> bool:
     composites other than town centres, walls and gates, i.e. the
     architecture-neutral pastures. Walls and gates vary by art only; their const-keyed logic (wall
     connectivity, gate siblings) is civ-invariant, which the generator asserts.
-    The sailing ships (GH #20) carry pieces too and land here harmlessly: they
-    are not buildings, so neither building_art table has an entry for them.
     A `delta_pieces` composite is one graphic's own draw list (classic .slp
     art), which each civ's art carries its own of: never excluded."""
     entry = graphic_map().get(unit_const)
@@ -889,15 +888,16 @@ def resolve_entry(
     player starting at `age` has fired upgrade it to (`tech_civ`'s own row
     where its civ differs from the generic one, TASK-205), in that civ's art
     if it has its own, else in the Gaia table. A Satrapy TC, which no age tech
-    upgrades, draws its age's annexes from `age_art` instead (Slice 2).
-    Only the drawn entry changes: every caller still keys rotation, variant,
-    footprint and wall/gate logic on the placed const, which the generator's
-    invariant asserts make safe. A directly placed age target (463) is never
-    remapped, and a non-building const is in neither table, so it falls
-    straight through to graphic_map()."""
+    upgrades, draws its age's annexes from `age_art` instead (Slice 2). A unit
+    in `unit_groups` draws its group's civ's `unit_art` (TASK-140). Only the
+    drawn entry changes: every caller still keys rotation, variant, footprint
+    and wall/gate logic on the placed const, which the generator's invariant
+    asserts make safe. A directly placed age target (463) is never remapped."""
+    art = building_art()
+    if (group := art.unit_groups.get(unit_const)) is not None:  # before _art_excluded(), which holds the sailing ships
+        return art.unit_art.get(civ_art.unit_art_civ(group, art_civ, tech_civ), {}).get(unit_const) or graphic_map().get(unit_const)
     if _art_excluded(unit_const):
         return graphic_map().get(unit_const)
-    art = building_art()
     age = min(age, art.max_age)
     by_age = art.civ_upgrades.get(tech_civ, {}).get(unit_const)
     if by_age is None:
@@ -2760,7 +2760,7 @@ def sprite_pieces_for(
 
     `art` as sprite_for()'s.
 
-    `alpha` below 1.0 (Translucent Walls, GH #35, and a non-Alive Unit
+    `alpha` below 1.0 (Translucent Walls, GH #35, and a ghosted Unit
     State's fade, unit_state.py) returns sprite_fade.faded_pieces() instead:
     one flattened piece at (0, 0), or a slotted composite's pieces each cut by
     the later ones, or [] if it fails. The caller decides which units get it.
@@ -3089,7 +3089,7 @@ def icon_for(
     (_art_key()), not the const, so one owner's art is never served to
     another's (GH #48).
 
-    `alpha` below 1.0 (a non-Alive Unit State, render_flat) is the alpha-1
+    `alpha` below 1.0 (a ghosted Unit State, render_flat) is the alpha-1
     icon with round(a * alpha), cached beside it; a marker ignores it."""
     if footprint_w <= 0 or footprint_h <= 0:
         return None

@@ -1,4 +1,4 @@
-"""Unit headers from Age of Empires: Definitive Edition's `VER 4.5` empires.dat, by pattern scan.
+"""Unit headers and terrain names from Age of Empires: Definitive Edition's `VER 4.5` empires.dat, by pattern scan.
 
 Not a full parser: a 4.5 unit record stores its debug name as a DE string
 (`60 0a`, u16 length, text) followed by its own id as s16, and the record
@@ -24,6 +24,10 @@ _MAGIC = b"VER 4.5"
 _NAME_OFFSET = 146
 _TYPES = frozenset({10, 20, 25, 30, 40, 50, 60, 70, 80, 90})
 _STRING_LINE = re.compile(r'(\d+),\s*"(.*)"\s*$')
+# A terrain record's fixed bytes between its texture string and the next record's name.
+_TERRAIN_GAP = 520
+# AoE:DE places terrain ids up to 37 (Forest Oasis).
+_MIN_TERRAINS = 38
 
 
 def units(dat_path: Path) -> dict[int, dict]:
@@ -51,6 +55,38 @@ def units(dat_path: Path) -> dict[int, dict]:
         unit_type, cls, sid, code = headers.most_common(1)[0][0]
         out[uid] = {"type": unit_type, "class": cls, "string_id": sid, "code": code}
     return out
+
+
+def _de_string(data: bytes, at: int) -> tuple[str, int] | None:
+    """The DE string (`60 0a`, u16 length, text) at `at` and the offset past it, else None."""
+    if data[at : at + 2] != b"\x60\x0a" or at + 4 > len(data):
+        return None
+    (length,) = struct.unpack_from("<H", data, at + 2)
+    end = at + 4 + length
+    return (data[at + 4 : end].decode("latin-1"), end) if end <= len(data) else None
+
+
+def terrains(dat_path: Path) -> list[str]:
+    """Terrain names by id. A 4.5 terrain record holds its name and texture as two
+    adjacent DE strings, and the next record's name follows the texture by
+    _TERRAIN_GAP bytes; the longest such chain is the terrain table (96 records,
+    the unused ones unnamed). Names are stripped (the classic ones are space-padded)."""
+    data = zlib.decompress(Path(dat_path).read_bytes(), -15)
+    if not data.startswith(_MAGIC):
+        raise ValueError(f"{dat_path} is not a {_MAGIC.decode()} dat (starts {data[:8]!r})")
+    best: list[str] = []
+    seen: set[int] = set()
+    for match in re.finditer(rb"\x60\x0a", data):
+        at, chain = match.start(), []
+        while at not in seen and (name := _de_string(data, at)) and (texture := _de_string(data, name[1])):
+            seen.add(at)
+            chain.append(name[0].strip())
+            at = texture[1] + _TERRAIN_GAP
+        if len(chain) > len(best):
+            best = chain
+    if len(best) < _MIN_TERRAINS:
+        raise ValueError(f"{dat_path}: no terrain table found (longest chain {len(best)})")
+    return best
 
 
 def strings(path: Path) -> dict[int, str]:

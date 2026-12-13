@@ -46,7 +46,7 @@ DESCAPE_CEILINGS = {
     "viewer_options.py": 1700,  # baseline 2026-11-13
     "viewer_region.py": 1900,  # baseline 2026-11-13
     "viewer_triggers.py": 1900,  # baseline 2026-11-13
-    "viewer_file.py": 1550,  # 2026-11-26: TASK-520 per-family legacy locks, Save As filter and backup rule beside save()
+    "viewer_file.py": 1600,  # 2026-12-07: TASK-610 first-parse runner keeps an open edit's gc hold; it owns that boundary
     "viewer_unit_move.py": 1600,  # 2026-11-25: TASK-531/532 gate corner piece carries; the drag turn's carry belongs beside _move_group()
 }
 

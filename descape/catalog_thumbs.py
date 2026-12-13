@@ -216,7 +216,7 @@ class ThumbLoader(QObject):
     """Portrait-first thumbnails, sprite fallback, None when neither exists
     (the consumer draws its own fallback). `ready(const, px, icon, civ)` fires
     once per resolved request, civ already folded; cached() answers a memo hit
-    without one. The sprite ignores civ (GH #284).
+    without one. The sprite ignores civ, though a placed unit's draws it.
 
     One loader serves the panel's list, both cards and the Favorite Objects
     window. Each `client` (the list, each card, the window) has its own pending

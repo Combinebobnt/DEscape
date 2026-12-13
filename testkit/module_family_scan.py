@@ -174,10 +174,10 @@ def _fix_for(fix: Fix, module_name: str) -> str:
     return fix if isinstance(fix, str) else fix(module_name)
 
 
-def _string_findings(tree: ast.AST, family: tuple[str, ...], fix: Fix) -> list[tuple[int, str]]:
-    bare = {id(s.value) for s in ast.walk(tree) if isinstance(s, ast.Expr) and isinstance(s.value, ast.Constant)}
+def _string_findings(nodes: list[ast.AST], family: tuple[str, ...], fix: Fix) -> list[tuple[int, str]]:
+    bare = {id(s.value) for s in nodes if isinstance(s, ast.Expr) and isinstance(s.value, ast.Constant)}
     found = []
-    for node in ast.walk(tree):
+    for node in nodes:
         if isinstance(node, ast.JoinedStr) and node.values and isinstance(node.values[0], ast.Constant):
             text = node.values[0].value
         elif isinstance(node, ast.Constant) and isinstance(node.value, str) and id(node) not in bare:
@@ -265,9 +265,27 @@ def scan_source(
 ) -> list[tuple[int, str]]:
     """Every raw module-dict access through a family alias in `source`, as (line, message)."""
     tree = ast.parse(source)
-    found = [] if reads_only else _string_findings(tree, family, fix)
+    return _scan_tree(tree, list(ast.walk(tree)), family, defines, extra_aliases, fix=fix, package=package,
+                      reads_only=reads_only, bare_values=bare_values, bare_fix=bare_fix)
+
+
+def _scan_tree(
+    tree: ast.Module,
+    nodes: list[ast.AST],
+    family: tuple[str, ...],
+    defines: Callable[[str], frozenset[str]],
+    extra_aliases: dict[str, str] | None,
+    *,
+    fix: Fix,
+    package: str | None,
+    reads_only: bool,
+    bare_values: bool,
+    bare_fix: str,
+) -> list[tuple[int, str]]:
+    """`scan_source()` on a parsed tree; `nodes` is `ast.walk(tree)`, walked once and shared by every family."""
+    found = [] if reads_only else _string_findings(nodes, family, fix)
     # A load that is the object of an attribute read is how a module is meant to be used.
-    attribute_objects = {id(n.value) for n in ast.walk(tree) if isinstance(n, ast.Attribute)}
+    attribute_objects = {id(n.value) for n in nodes if isinstance(n, ast.Attribute)}
     reported: set[int] = set()
 
     for scope in alias_scopes(tree, family, extra_aliases, package=package):
@@ -335,20 +353,35 @@ def package_of(root: Path, path: Path) -> str | None:
     return ".".join(parent.relative_to(root).parts)
 
 
+def names_a_family_module(source: str, family: tuple[str, ...]) -> bool:
+    """Whether `source` holds any family module's last name part. Every alias the scan follows and
+    every string target it reports spells that part out, so a file without one has no finding."""
+    return any(module_name.rsplit(".", 1)[-1] in source for module_name in family)
+
+
 def scan_files(
     root: Path,
     files: Iterable[Path],
-    family: tuple[str, ...],
+    family: tuple[str, ...] | list[tuple[str, ...]],
     defines: Callable[[str], frozenset[str]] = module_defines,
     hand_listed: dict[str, dict[str, str]] | None = None,
     **options,
 ) -> list[str]:
-    """`scan_source()` over `files`, as `rel:line: message` lines."""
+    """`scan_source()` over `files`, as `rel:line: message` lines. A list of families scans each
+    file once for all of them."""
+    families = family if isinstance(family, list) else [family]
+    options = {"fix": VIEWER_FIX, "reads_only": False, "bare_values": False, "bare_fix": ""} | options
     problems = []
     for path in files:
         rel = path.relative_to(root).as_posix()
         source = path.read_text(encoding="utf-8")
         extra = (hand_listed or {}).get(rel)
-        for line, message in scan_source(source, family, defines, extra, package=package_of(root, path), **options):
-            problems.append(f"{rel}:{line}: {message}")
+        wanted = [f for f in families if extra or names_a_family_module(source, f)]
+        if not wanted:
+            continue
+        tree = ast.parse(source)
+        nodes = list(ast.walk(tree))
+        for one in wanted:
+            for line, message in _scan_tree(tree, nodes, one, defines, extra, package=package_of(root, path), **options):
+                problems.append(f"{rel}:{line}: {message}")
     return problems

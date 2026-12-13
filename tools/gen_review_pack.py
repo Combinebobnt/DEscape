@@ -26,11 +26,12 @@ texture continuity) renders a real examples/ map with the real install's
 textures, so it needs both; shadow_band needs neither. So does sloped_mip
 (TASK-031.60's Sloped mip ladder), which stitches its frames from
 SlopedChunkCache.render_rect() at the coarser levels, sprites included. So does
-ground_borders (TASK-143's terrain blending), over two examples/ maps.
+ground_borders (TASK-143's terrain blending on TASK-595's atlas masks), over
+two examples/ maps and a dirt patch built in memory.
 particle_doodads (TASK-454's Smoke and Flames) needs only the install: a synthetic
 flat scene, written to an `objects/` directory so its paths stay neutral.
 native_tier (TASK-599's 96 px level) needs both, and writes to `zoom_levels/`.
-unit_state (units in a Unit State other than Alive, drawn faded) needs both, writes
+unit_state (units in a ghosted Unit State, drawn faded) needs both, writes
 to `map_objects/`, and lives in review_pack_unit_state.py.
 
 Off-engine throughout (descape.render_iso.composite_rect_iso, no PyQt5), unlike
@@ -65,6 +66,7 @@ import review_pack_unit_state as unit_state_pack
 
 from descape import (
     asset_source,
+    blend_atlas,
     native_composite,
     render_flat,
     render_iso,
@@ -78,6 +80,7 @@ from descape import (
 from descape import iso_geometry as ig
 from descape.scenario_io import BLANK_TEMPLATE_PATH, load_map_and_units
 from descape.view_layers import LayerState
+from testkit import blend_models
 from testkit import review_pack as rp
 from testkit.render_family import RENDER, patch, render_global, set_render_global
 
@@ -177,8 +180,8 @@ def _render_rect(scenario, proj, box) -> np.ndarray:
     is byte-identical to the same region of a full-canvas one -- so cropping
     at render time rather than after costs nothing in fidelity and takes the
     pack from a 7680x4320 canvas per frame to a few hundred pixels square.
-    That is the difference between a --check the default tier can afford and
-    one it cannot.
+    That is the difference between a --check a test run can afford and one it
+    cannot.
     """
     mm = scenario.map_manager
     elevations = np.zeros((mm.map_height, mm.map_width), dtype=np.int64)
@@ -2025,17 +2028,22 @@ def _sloped_mip_spec() -> rp.PackSpec:
         rp.Check(
             id="objects_on_ground",
             question=(
-                "These frames show buildings, trees and other objects standing on sloping ground. First, in "
-                "your own words, describe how each kind of object meets the ground under it: where its base "
-                "is, and what ground shows around that base.\n\n"
-                "Then the closed question. Does any object look detached from the ground it stands on: "
-                "floating clear above it with ground or a gap showing under its base, or sitting well away "
-                "from the patch of ground it plainly belongs to, so it reads as pasted onto the wrong place? "
-                "NOT detached: (1) a tall object reaching up over the ground and objects behind it, which every "
-                "tall object does; (2) dark shadows beside objects; (3) objects too small to tell where their "
-                "base is.\n\n"
-                "Answer DETACHED if at least one object looks detached, SEATED if every judgeable object sits on "
-                "its ground."
+                "These frames show buildings and other objects standing on sloping ground. Each scene appears "
+                "twice, as a frame ending _a and its twin ending _b: the same patch of ground at the same size, "
+                "the _b frame zoomed further out and so blockier. First, in your own words, describe how each "
+                "kind of object meets the ground under it in each frame: where its base is, and what ground, "
+                "fields or plateau edge show around that base.\n\n"
+                "Then the closed question. Compare each _b frame with its _a twin, object by object. Does every "
+                "object stand on the same patch of ground in both frames, in the same place against the fields, "
+                "the plateau's edge and the other ground features around it? Or does any object in either frame "
+                "look detached: floating clear above its ground with ground or a gap showing under its base, or "
+                "standing on a different patch of ground than its twin does, so it reads as pasted onto the wrong "
+                "place, even where the ground it now stands on would look plausible on its own? NOT detached: (1) "
+                "a tall object reaching up over the ground and objects behind it, which every tall object does; "
+                "(2) dark shadows beside objects; (3) the _b frame being blockier or less detailed than its twin; "
+                "(4) objects too small to tell where their base is.\n\n"
+                "Answer DETACHED if at least one object looks detached or stands on a different patch than its "
+                "twin, SEATED if every judgeable object sits on the same ground in both frames."
             ),
             frames=("farms_a", "farms_b", "buildings_a", "buildings_b"),
             answers=("DETACHED", "SEATED", "CANNOT-TELL"),
@@ -3085,6 +3093,7 @@ BORDER_TILE_PX = 64
 # frame id -> (map, style, centre tile, crop px, blending on). river: grass, sand, water, shallows and
 # broken road meeting at elevation 0 with no layered tile. island: C2_ElCid_coop_6's island shore,
 # elevation 1 throughout, 53% of its tiles layered. forest_floor: oak forest floor no blend reaches.
+# patch: _border_patch_scenario()'s Dirt 1 field in Grass 1, built in memory (TASK-595).
 _BORDER_FRAMES = {
     "river": ("river", "stepped", (54, 192), (640, 400), True),
     "river_plain": ("river", "stepped", (54, 192), (640, 400), False),
@@ -3092,23 +3101,77 @@ _BORDER_FRAMES = {
     "island_overhead": ("island", "flat", (125, 91), (704, 448), True),
     "island_shore": ("island", "stepped", (125, 91), (720, 400), True),
     "island_shore_overhead": ("island", "flat", (125, 91), (704, 448), True),
+    "patch": ("patch", "stepped", (60, 61), (720, 420), True),
+    "patch_plain": ("patch", "stepped", (60, 61), (720, 420), False),
+    "earth_field": ("layer_dirt", "stepped", (60, 61), (720, 420), True),
+    "grass_field": ("layer_grass", "stepped", (60, 61), (720, 420), True),
     "forest_floor": ("river", "stepped", (405, 123), (384, 240), True),
 }
 # Rendered with every tile's layer cleared, so their edges are neighbour transitions alone.
 _BORDER_NO_LAYERS = ("island_shore", "island_shore_overhead")
+# Rendered for --check's overhead seam bounds only, never shown to a reviewer.
+_BORDER_CHECK_ONLY = ("island_shore_overhead",)
 _BORDER_SPECIFICITY = "forest_floor"
-_BORDER_BLENDED = ("river", "island_angled", "island_overhead", *_BORDER_NO_LAYERS)
+_BORDER_BLENDED = ("river", "island_angled", "island_overhead", *_BORDER_NO_LAYERS, "patch")
+# GH #13's layered patches (TASK-605), built in memory: no one-tile-plain pin reaches them.
+_BORDER_LAYER_FRAMES = ("earth_field", "grass_field")
+# The frames that keep their layers; a layer inject must reach exactly these.
+_BORDER_LAYERED = ("island_angled", "island_overhead", *_BORDER_LAYER_FRAMES)
+# map key -> (base terrain, layer terrain): Dirt 3 on Dirt 1 (GH #13's pair, the layer ranking
+# higher) and Dirt 1 on Grass 1 (the layer ranking lower), the corpus's two commonest land pairs.
+_BORDER_LAYER_PAIRS = {"layer_dirt": (6, 3), "layer_grass": (0, 6)}
+# Layered tiles as offsets from the frames' centre tile: one tile, a 2x2 block, a 3x3 ring round a
+# plain cell, and an L, no two touching.
+_BORDER_LAYER_SHAPE = (
+    (-3, -1),
+    (1, -3), (2, -3), (1, -2), (2, -2),
+    (-2, 1), (-1, 1), (0, 1), (-2, 2), (0, 2), (-2, 3), (-1, 3), (0, 3),
+    (2, 0), (3, 0), (3, 1), (3, 2),
+)
 # The spread checks' expected answers rest on these orders (terrain ids: water 1, sand 2, grass 0,
-# broken road 25, and the dirt 6, 11 and 3 that ring the road in the river frame).
-_BORDER_PRIORITY_ORDERS = ((1, 2), (2, 0), (25, 6), (25, 11), (25, 3))
+# broken road 25, and the dirt 6, 11 and 3 that ring the road in the river frame; grass over the
+# patch's dirt 6).
+_BORDER_PRIORITY_ORDERS = ((1, 2), (2, 0), (25, 6), (25, 11), (25, 3), (0, 6))
+_PATCH_GRASS, _PATCH_DIRT = 0, 6
 
 _BORDER_SCENE: dict[str, tuple] = {}
 
 
+def _border_patch_scenario():
+    """A Dirt 1 field in Grass 1 at elevation 0, no layers: straight sides, two stepped corners,
+    two lone grass cells inside and an arm two cells wide (GH #13's dirt patch in grass)."""
+    scenario = load_map_and_units(str(BLANK_TEMPLATE_PATH))
+    dirt = {(x, y) for x in range(55, 63) for y in range(58, 65)}
+    dirt -= {(55, 58), (56, 58), (55, 59), (61, 64), (62, 64), (62, 63)}
+    dirt -= {(57, 61), (60, 62)}
+    dirt |= {(x, y) for x in range(63, 67) for y in (60, 61)}
+    for tile in scenario.map_manager.terrain:
+        tile.elevation = 0
+        tile.terrain_id = _PATCH_DIRT if (tile.x, tile.y) in dirt else _PATCH_GRASS
+        tile.layer = -1
+    return scenario
+
+
+def _border_layer_scenario(base: int, layer: int):
+    """`base` everywhere at elevation 0, with `layer` on _BORDER_LAYER_SHAPE's tiles round (60, 61)."""
+    scenario = load_map_and_units(str(BLANK_TEMPLATE_PATH))
+    layered = {(60 + dx, 61 + dy) for dx, dy in _BORDER_LAYER_SHAPE}
+    for tile in scenario.map_manager.terrain:
+        tile.elevation = 0
+        tile.terrain_id = base
+        tile.layer = layer if (tile.x, tile.y) in layered else -1
+    return scenario
+
+
 def _border_scene(map_key: str):
-    """(scenario, elevations), loaded once per map."""
+    """(scenario, elevations), loaded or built once per map."""
     if map_key not in _BORDER_SCENE:
-        scenario = load_map_and_units(str(BORDER_MAPS[map_key]))
+        if map_key == "patch":
+            scenario = _border_patch_scenario()
+        elif map_key in _BORDER_LAYER_PAIRS:
+            scenario = _border_layer_scenario(*_BORDER_LAYER_PAIRS[map_key])
+        else:
+            scenario = load_map_and_units(str(BORDER_MAPS[map_key]))
         mm = scenario.map_manager
         elevations = np.zeros((mm.map_height, mm.map_width), dtype=np.int64)
         for tile in mm.terrain:
@@ -3172,7 +3235,7 @@ def _layers_cleared(scenario, on: bool):
 
 # The tile one-tile-plain draws plainly per map, pinned (TASK-763): a ranked pick drifted between tied
 # tiles. Each must be unlayered, keyed, and border an outranking ground that contrasts with it.
-_ONE_TILE_PLAIN = {"river": (53, 190), "island": (126, 93)}
+_ONE_TILE_PLAIN = {"river": (53, 190), "island": (126, 93), "patch": (59, 58)}
 # Round 4's (53, 194) at 62 drew no hard edge; round 3's (55, 194) at 88 did.
 BORDER_ONE_TILE_CONTRAST_MIN = 75.0
 
@@ -3185,23 +3248,31 @@ def _plain_mean_rgb(tile) -> np.ndarray:
 
 
 def _one_tile_contrast(map_key: str, xy: tuple[int, int]) -> tuple[float, tuple[int, int] | None]:
-    """Of the tile's edge neighbours of a different, higher-priority terrain (the only ones that bleed
-    into it), the largest summed |mean RGB| difference between its plain block and theirs."""
+    """Of the tile's edge neighbours of a different, higher-priority effective terrain (the only ones
+    that bleed into it, terrain_blend.effective_ids()), the largest summed |mean RGB| difference
+    between its plain block and theirs."""
     scenario, _elevations = _border_scene(map_key)
     mm = scenario.map_manager
     x, y = xy
-    tile = mm.terrain[y * mm.map_width + x]
     table = terrain_blend.BLEND_TABLE
-    own_prio = table[tile.terrain_id].priority if tile.terrain_id in table else None
+
+    def effective(t) -> int:
+        layer = t.layer
+        return layer if layer >= 0 and layer != t.terrain_id and layer in table else t.terrain_id
+
+    tile = mm.terrain[y * mm.map_width + x]
+    own = effective(tile)
+    own_prio = table[own].priority if own in table else None
     own_rgb = _plain_mean_rgb(tile)
     best: tuple[float, tuple[int, int] | None] = (0.0, None)
     for nx, ny in ((x - 1, y), (x + 1, y), (x, y - 1), (x, y + 1)):
         if not (0 <= nx < mm.map_width and 0 <= ny < mm.map_height):
             continue
         n = mm.terrain[ny * mm.map_width + nx]
-        if n.terrain_id == tile.terrain_id or n.terrain_id not in table or own_prio is None:
+        n_eff = effective(n)
+        if n_eff == own or n_eff not in table or own_prio is None:
             continue
-        if table[n.terrain_id].priority <= own_prio:
+        if table[n_eff].priority <= own_prio:
             continue
         contrast = float(np.abs(_plain_mean_rgb(n) - own_rgb).sum())
         if contrast > best[0]:
@@ -3267,6 +3338,22 @@ class _BorderInject:
         elif self.name == "seam-conform-off":
             # TASK-284's defect: each blendomatic tile's own non-bleeding edges, so same-terrain neighbours step.
             self._patch(terrain_blend, "conform_edges", lambda alpha, _tile: alpha)
+        elif self.name == "cell-shift":
+            # Every neighbour's atlas cell read one cell along +x: another shape than the game draws there.
+            def shifted(cell):
+                return ((cell[0] + 1) % blend_atlas.GRID, cell[1])
+
+            self._patch(blend_atlas, "CORNER_CELL", {bit: shifted(c) for bit, c in blend_atlas.CORNER_CELL.items()})
+            self._patch(
+                blend_atlas, "EDGE_CELLS",
+                {bit: tuple(shifted(c) for c in cells) for bit, cells in blend_atlas.EDGE_CELLS.items()},
+            )
+        elif self.name == "blendomatic":
+            # The masks before TASK-595: blendomatic_x1.dat's, faded and conformed.
+            self._patch(blend_atlas, "modes", _no_atlas_modes())
+        elif self.name == "layer-base-rank":
+            # The model before TASK-605: layers rank and bleed as nothing, each tile's own layer drawn inside it.
+            self._patch(terrain_blend, "influences", blend_models.base_rank_influences(terrain_blend.influences))
         terrain_blend.clear_caches()
         return self
 
@@ -3276,17 +3363,47 @@ class _BorderInject:
         terrain_blend.clear_caches()
 
 
+# The blind runs' injects, on the atlas masks an install draws with.
 BORDER_INJECTS = {
-    "blend-off": None, "polarity-flip": None, "priority-reversed": None, "edge-residue": None, "one-tile-plain": "one-tile",
-    "seam-conform-off": None,
+    "blend-off": None, "polarity-flip": None, "priority-reversed": None, "one-tile-plain": "one-tile",
+    "cell-shift": None, "blendomatic": None, "layer-base-rank": None,
 }
 BORDER_COARSE_INJECT = "blend-off"
+# Injects that change only how layers blend, so they reach only _BORDER_LAYERED.
+BORDER_LAYER_INJECTS = ("layer-base-rank",)
+# --check only, on the blendomatic masks: each breaks one of that path's seam bounds.
+BORDER_FALLBACK_INJECTS = ("edge-residue", "seam-conform-off")
+
+
+def _no_atlas_modes():
+    """A blend_atlas.modes stand-in with no atlas; blend_atlas.clear_caches() calls its cache_clear()."""
+    import functools
+
+    return functools.lru_cache(maxsize=1)(frozenset)
+
+
+@contextmanager
+def _blendomatic_blends():
+    """Switches DE's terrain/blends atlases off for the block, so it draws and measures the
+    blendomatic masks a setup without them takes: the zero residue and same-terrain seam bounds
+    and the edge-residue and seam-conform-off injects are that path's (an atlas cell is served
+    as the game draws it, with the game's own small seam step)."""
+    import pytest
+
+    mp = pytest.MonkeyPatch()
+    patch(mp, blend_atlas, "modes", _no_atlas_modes())
+    terrain_blend.clear_caches()
+    try:
+        yield
+    finally:
+        mp.undo()
+        terrain_blend.clear_caches()
 
 
 def _border_frame_images(inject: str | None) -> dict[str, np.ndarray]:
     plain_tiles = {}
     if inject == "one-tile-plain":
-        plain_tiles = {id(_border_scene(m)[0]): _ONE_TILE_PLAIN[m] for m in BORDER_MAPS}
+        plain_tiles = {id(_border_scene(m)[0]): xy for m, xy in _ONE_TILE_PLAIN.items()}
     with _BorderInject(inject, plain_tiles):
         return {
             fid: _border_render(fid, blend=on and inject != "blend-off")
@@ -3304,8 +3421,19 @@ def _ground_borders_spec() -> rp.PackSpec:
     clean answer is SOFT once same-terrain seams conform, with blend-off, polarity-flip,
     one-tile-plain and seam-conform-off (its localized control) as its matching injects. Round 5
     (TASK-763): river_transitions' detached clause covers only water, sand, grass and the shallows,
-    and one-tile-plain's tiles are pinned."""
+    and one-tile-plain's tiles are pinned. Round 6 (TASK-595): every frame draws DE's terrain/blends
+    atlas masks, a dirt patch in grass joins with patch_edges and spread_patch, cell-shift and
+    blendomatic replace edge-residue and seam-conform-off, which stay --check's on the blendomatic
+    masks. No look check separates atlas masks from blendomatic's: both are soft, and which matches
+    the game is a capture measurement. Round 7: island_shore is asked of the angled frame alone.
+    The atlas masks keep the game's small same-terrain step, which the overhead frame showed as a
+    straight cell edge (round 6, clean 3/3 HARD); the game has no overhead view, so that frame
+    left the pack and its step stays a --check bound. Round 8 (TASK-605): a layered tile blends as
+    its layer terrain; field_patches asks GH #13's own shape on two in-memory fields of layered
+    patches, with layer-base-rank (the model before it) as its matching inject."""
     captions = {
+        "earth_field": "Angled view: a stretch of orange-brown bare earth.",
+        "grass_field": "Angled view: a stretch of grassland.",
         "river": (
             "Angled view: a river with sandy banks running through grassland, shallow water with plants at the "
             "top, and a stretch of broken paved road on the right."
@@ -3317,11 +3445,18 @@ def _ground_borders_spec() -> rp.PackSpec:
         "island_angled": "Angled view: a sandy island shore and the water around it, including shallows with plants.",
         "island_overhead": "The same island shore seen straight from above; here each map cell is a square.",
         "island_shore": "Angled view: an island shore and the water around it.",
-        "island_shore_overhead": "The shore frame's ground seen straight from above; here each map cell is a square.",
         "forest_floor": "Angled view of a stretch of forest floor; the trees themselves are not drawn.",
+        "patch": (
+            "Angled view: an area of orange-brown bare earth lying in grassland, with a narrow arm of earth "
+            "reaching out of it and a few cells of grass enclosed in it."
+        ),
+        "patch_plain": (
+            "The same ground as the patch frame, but with every map cell drawn plainly and wholly in its own "
+            "single kind of ground."
+        ),
     }
     frames = tuple(rp.Frame(fid, f"{fid}.png", "raw" if on else "control", caption=captions[fid])
-                   for fid, (*_rest, on) in _BORDER_FRAMES.items())
+                   for fid, (*_rest, on) in _BORDER_FRAMES.items() if fid not in _BORDER_CHECK_ONLY)
     texture_features = (
         "features inside one ground's own texture, such as the individual paving stones of the road and the bare "
         "earth between them, ripples and darker or lighter areas in the water, or the plants in the shallows"
@@ -3331,21 +3466,22 @@ def _ground_borders_spec() -> rp.PackSpec:
         "plants in the shallows, or rocks"
     )
 
-    def spread(check_id: str, a: str, b: str, where: str, a_word: str, b_word: str) -> rp.Check:
+    def spread(check_id: str, a: str, b: str, where: str, a_word: str, b_word: str, scene: str = "river") -> rp.Check:
+        plain = "plain-cells frame" if scene == "river" else f"plain-cells {scene} frame"
         return rp.Check(
             id=check_id,
             question=(
-                f"Compare the river frame with the plain-cells frame. In the plain-cells frame every map cell is "
+                f"Compare the {scene} frame with the {plain}. In the {plain} every map cell is "
                 f"drawn wholly in its own ground, so each border there runs exactly along the cell grid. Look at "
                 f"{where}. First, in your own words, describe how that border's position and shape differ between "
                 f"the two frames.\n\n"
-                f"Then the closed question. Relative to where that border runs in the plain-cells frame, which "
-                f"ground reaches across it in the river frame: does the {a} extend out over cells that are plain "
-                f"{b} in the plain-cells frame, or does the {b} extend over cells that are plain {a} there?\n\n"
-                f"Answer {a_word}-SPREADS or {b_word}-SPREADS, or NEITHER if the border sits where the plain-cells "
-                f"frame has it."
+                f"Then the closed question. Relative to where that border runs in the {plain}, which "
+                f"ground reaches across it in the {scene} frame: does the {a} extend out over cells that are plain "
+                f"{b} in the {plain}, or does the {b} extend over cells that are plain {a} there?\n\n"
+                f"Answer {a_word}-SPREADS or {b_word}-SPREADS, or NEITHER if the border sits where the {plain} "
+                f"has it."
             ),
-            frames=("river", "river_plain"),
+            frames=(scene, f"{scene}_plain"),
             answers=(f"{a_word}-SPREADS", f"{b_word}-SPREADS", "NEITHER", "CANNOT-TELL"),
         )
 
@@ -3399,19 +3535,19 @@ def _ground_borders_spec() -> rp.PackSpec:
         rp.Check(
             id="island_shore",
             question=(
-                "The shore frame and the shore overhead frame show one stretch of ground: land meeting water, and "
-                "kinds of water meeting each other. First, in your own words, describe how each pair of grounds "
-                "meets: what the meeting line looks like, how wide any transition between them is, and whether "
-                "its shape follows the cell grid.\n\n"
+                "The shore frame shows a stretch of ground: land meeting water, and kinds of water meeting each "
+                "other. The ground is a grid of diamond-shaped map cells; no grid lines are drawn. First, in your "
+                "own words, describe how each pair of grounds meets: what the meeting line looks like, how wide "
+                "any transition between them is, and whether its shape follows the cell grid.\n\n"
                 "Then the closed question. Is any place where two different grounds meet drawn as a hard, sharp "
-                "edge that follows the straight cell edges (in the angled frame a zigzag or staircase of "
-                "diamond-cell edges, in the overhead frame straight horizontal and vertical square-cell edges), "
-                f"even for a single cell? NOT such an edge: (1) the frames' own edges; (2) {island_features}; (3) a "
-                "sharp edge that wanders irregularly rather than following the straight cell edges.\n\n"
+                "edge that follows the straight cell edges, so the grid's zigzag or staircase of diamond-cell "
+                f"edges shows along that line, even for a single cell? NOT such an edge: (1) the frame's own "
+                f"edges; (2) {island_features}; (3) a sharp edge that wanders irregularly rather than following "
+                "the straight cell edges.\n\n"
                 "Answer HARD if at least one such edge is visible, SOFT if every meeting line is a gradual "
                 "transition."
             ),
-            frames=("island_shore", "island_shore_overhead"),
+            frames=("island_shore",),
             answers=("HARD", "SOFT", "CANNOT-TELL"),
         ),
         rp.Check(
@@ -3428,6 +3564,46 @@ def _ground_borders_spec() -> rp.PackSpec:
                 "but none does, or NO-PATCHES if there are no such patches."
             ),
             frames=("island_angled", "island_overhead"),
+            answers=("GRID-OUTLINES", "SOFT-OUTLINES", "NO-PATCHES", "CANNOT-TELL"),
+        ),
+        rp.Check(
+            id="patch_edges",
+            question=(
+                "The patch frame shows orange-brown bare earth lying in grassland. The ground is a grid of "
+                "diamond-shaped map cells; no grid lines are drawn. The plain-cells patch frame shows the same "
+                "ground with every cell drawn wholly in its own ground, so every outline there runs exactly along "
+                "the cell grid. First, in your own words, describe the earth's outline in the patch frame: around "
+                "its outside, along its narrow arm, and around the grass cells enclosed in it.\n\n"
+                "Then the closed question. In the patch frame, is any part of the line where earth and grass meet "
+                "drawn as a hard, sharp edge: one ground stopping dead against the other along a straight cell "
+                "edge, as every outline does in the plain-cells patch frame, even for a single cell? NOT such an "
+                "edge: (1) the frame's own edges; (2) blotches, specks and darker or lighter areas inside one "
+                "ground's own texture; (3) a gradual transition from one ground to the other, even where its "
+                "overall course runs straight.\n\n"
+                "Answer HARD if at least one such edge is visible in the patch frame, SOFT if every part of the "
+                "meeting line there is a gradual transition."
+            ),
+            frames=("patch", "patch_plain"),
+            answers=("HARD", "SOFT", "CANNOT-TELL"),
+        ),
+        spread("spread_patch", "grass", "earth", "where the orange-brown earth meets the grassland around it",
+               "GRASS", "EARTH", scene="patch"),
+        rp.Check(
+            id="field_patches",
+            question=(
+                "The earth-field and grass-field frames each show one ground, perhaps with patches of another, "
+                "different-looking ground lying in it. The ground is a grid of diamond-shaped map cells; no grid "
+                "lines are drawn. First, in your own words, describe any such patches in each frame: how many you "
+                "see, their shapes, and what their outlines look like.\n\n"
+                "Then the closed question. Does any patch, in either frame, have a hard, sharp outline that follows "
+                "the straight cell edges, so a diamond, or a zigzag or staircase of diamond-cell edges, shows along "
+                "it, even for a single cell? NOT such an outline: (1) the frame's own edges; (2) blotches, specks "
+                "and darker or lighter areas inside one ground's own texture; (3) an outline that fades gradually "
+                "from one ground to the other or wanders irregularly, even where its overall course runs straight.\n\n"
+                "Answer GRID-OUTLINES if at least one patch has such an outline, SOFT-OUTLINES if patches exist but "
+                "none does, or NO-PATCHES if neither frame shows a patch."
+            ),
+            frames=_BORDER_LAYER_FRAMES,
             answers=("GRID-OUTLINES", "SOFT-OUTLINES", "NO-PATCHES", "CANNOT-TELL"),
         ),
         rp.Check(
@@ -3467,6 +3643,8 @@ def _border_prerequisites() -> str | None:
         return "needs a configured AoE2:DE install for the terrain textures"
     if not render_paint.blend_effective():
         return "needs the install's blendomatic_x1.dat, or blending never engages"
+    if len(blend_atlas.modes()) != len(blend_atlas.FILES):
+        return "needs the install's terrain/blends atlases, the masks under review"
     return None
 
 
@@ -3487,7 +3665,7 @@ def _border_interior_failures() -> tuple[list[str], str]:
     byte-identical with blending off, and some keyed tiles change. Both maps (the river's
     tiles rendered overhead for this, not a frame)."""
     failures, shown = [], []
-    for frame_id in ("river", "island_overhead"):
+    for frame_id in ("river", "island_overhead", "patch"):
         on, off = _border_render(frame_id, True, "flat"), _border_render(frame_id, False, "flat")
         scenario = _border_scene(_BORDER_FRAMES[frame_id][0])[0]
         blocks = _border_tile_blocks(frame_id, "flat")
@@ -3529,7 +3707,7 @@ def _border_seam_residues(frame_id: str, blend: bool = True) -> list[tuple[float
 
     out = []
     for (x, y), key in keys.items():
-        if key is None or key[1] >= 0 or len({e[0] for e in key[2]}) != 1:
+        if key is None or key[1] >= 0 or len({e[:2] for e in key[2]}) != 1 or key[2][0][1] >= 0:
             continue
         n_tid = key[2][0][0]
         for (dx, dy), line in edge_px.items():
@@ -3557,13 +3735,14 @@ def _edge_line_composed(own_tid: int, key, line, offset: tuple[int, int], texel_
     ox, oy = offset
     tp = BORDER_TILE_PX
 
-    def texels(tid: int) -> np.ndarray:
-        return asset_source.terrain_texture_at(tid, size)[oy : oy + tp, ox : ox + tp][texel_line].astype(np.int64)
+    def texels(tid: int, layer: int = -1) -> np.ndarray:
+        tex = asset_source.terrain_texture_at(tid, size) if layer < 0 else terrain_blend.layered_texture_at(tid, layer, size)
+        return tex[oy : oy + tp, ox : ox + tp][texel_line].astype(np.int64)
 
     out = texels(own_tid)
-    for n_tid, mode, tile in key[2] if key else ():
+    for n_tid, n_layer, mode, tile in key[2] if key else ():
         alpha = asset_source.get_blend_mask(mode, tile, tp)[line].astype(np.int64)[:, None]
-        out = (out * alpha + texels(n_tid) * (128 - alpha) + 64) >> 7
+        out = (out * alpha + texels(n_tid, n_layer) * (128 - alpha) + 64) >> 7
     return out.sum(axis=-1)
 
 
@@ -3607,24 +3786,87 @@ def _same_terrain_seam_steps(frame_id: str) -> list[tuple[float, int, tuple[int,
     return out
 
 
-def _over_allowance(steps) -> tuple | None:
-    """The pair furthest over its rounding allowance, or None when every pair is within it."""
-    worst = max(steps, key=lambda s: s[0] - s[1], default=None)
+def _over_allowance(steps, step_max: float | None = None) -> tuple | None:
+    """The pair furthest over its allowance (`step_max`, or its own rounding allowance), or None when
+    every pair is within it; the pair comes back with the allowance it was held to."""
+    held = [(s[0], s[1] if step_max is None else step_max, *s[2:]) for s in steps]
+    worst = max(held, key=lambda s: s[0] - s[1], default=None)
     return worst if worst is not None and worst[0] > worst[1] else None
 
 
-_BORDER_SEAM_FRAMES = ("river", "island_overhead", "island_shore_overhead")
+_BORDER_SEAM_FRAMES = ("river", "island_overhead", "island_shore_overhead", "patch")
+# An atlas cell keeps a little of its own ground at a bleeding edge, and two cells step where they
+# meet (land-on-land captures carry that step). Measured maxima 12.6 and 26.3 summed RGB. These catch
+# only a gross mask error: a wrong edge phase stays inside them (measured 22.2 and 28.9 at most).
+BORDER_ATLAS_RESIDUE_MAX = 14.0
+BORDER_ATLAS_SEAM_STEP_MAX = 28.0
+
+
+def _border_seam_failures(masks: str, residue_max: float, step_max: float | None) -> list[str]:
+    """Both seam bounds over _BORDER_SEAM_FRAMES on the masks now in use, their maxima printed.
+    `step_max` None holds a same-terrain pair to its compose rounding."""
+    failures, seams_shown, same_shown = [], [], []
+    for frame_id in _BORDER_SEAM_FRAMES:
+        residues = _border_seam_residues(frame_id)
+        worst = max(residues, default=None)
+        if not residues:
+            failures.append(f"{frame_id}: no single-neighbour bleeding edge to measure")
+        elif worst[0] > residue_max:
+            failures.append(
+                f"{frame_id} ({masks}): tile {worst[1]}'s edge toward {worst[2]} keeps {worst[0]:.1f} summed RGB of "
+                f"its own ground, over {residue_max}"
+            )
+        seams_shown.append(f"{frame_id} {len(residues)} edges, max {worst[0] if worst else 0:.1f}")
+        steps = _same_terrain_seam_steps(frame_id)
+        if not steps:
+            failures.append(f"{frame_id}: no blended same-terrain pair to measure")
+        elif over := _over_allowance(steps, step_max):
+            step, allowance, tile, n = over
+            failures.append(
+                f"{frame_id} ({masks}): same-terrain tiles {tile} and {n} disagree by {step:.1f} summed RGB along "
+                f"their shared edge, over the allowance of {allowance}"
+            )
+        same_shown.append(f"{frame_id} {len(steps)} pairs, max {max((s[0] for s in steps), default=0):.1f}")
+    print(f"bleeding-edge residue (overhead, {masks}): {', '.join(seams_shown)}")
+    print(f"same-terrain seams, mask-isolated (overhead, {masks}): {', '.join(same_shown)}")
+    return failures
+
+
+def _border_reach(name: str, clean: dict, failures: list[str]) -> tuple[dict, dict]:
+    """One inject's (changed px, largest component) per frame it touched against `clean`, printed,
+    and its per-frame masks; a frame of its own it misses or another frame it reaches is a failure.
+    Its own: the layered frames for a layer inject, the pinned maps' blended frames for a bounded one
+    (one-tile-plain), else every blended frame."""
+    injected = _border_frame_images(name)
+    if name in BORDER_LAYER_INJECTS:
+        own = _BORDER_LAYERED
+    else:
+        own = _BORDER_BLENDED if BORDER_INJECTS.get(name) else (*_BORDER_BLENDED, *_BORDER_LAYER_FRAMES)
+    touched, masks = {}, {}
+    for frame_id in _BORDER_FRAMES:
+        masks[frame_id] = mask = rp.changed_pixels(clean[frame_id], injected[frame_id])
+        if changed := int(np.count_nonzero(mask)):
+            touched[frame_id] = (changed, rp.largest_component_px(mask))
+    if missed := [fid for fid in own if fid not in touched]:
+        failures.append(f"inject {name}: changed nothing in {', '.join(missed)}")
+    if stray := sorted(set(touched) - set(own)):
+        failures.append(f"inject {name}: reached {', '.join(stray)}, outside its own frames")
+    shown = ", ".join(f"{fid} {px}px/{comp}max" for fid, (px, comp) in sorted(touched.items()))
+    print(f"reach: {name} -> {shown or 'nothing'}")
+    return touched, masks
 
 
 def _check_ground_borders() -> None:
-    """--check for ground_borders: spec coupling, frame band, blending engaged, the spread checks'
-    priority orders, interior tiles unchanged (overhead, per tile), every single-neighbour bleeding
-    edge wholly the neighbour's (overhead), same-terrain neighbours' masks agreeing along their shared
-    edge within rounding (overhead), each inject's reach (printed), neither the control nor the
-    specificity frame reached by any inject, every coarse-class inject reaching every blended frame,
-    one-tile-plain bounded to one tile's area per style under blend-off's delta, each one-tile-plain
-    pin still an unlayered keyed tile contrasting with an outranking neighbour, seam-conform-off
-    breaking the same-terrain bound and edge-residue still breaking the residue bound."""
+    """--check for ground_borders, on the atlas masks: spec coupling, frame band, blending engaged,
+    the spread checks' priority orders, interior tiles unchanged (overhead, per tile), every
+    single-neighbour bleeding edge the neighbour's and same-terrain neighbours' masks agreeing along
+    their shared edge, both within the atlas's own step (overhead), each inject's reach (printed),
+    neither a plain-cells frame nor the specificity frame reached by any inject, every inject
+    reaching exactly its own frames (_border_reach()), one-tile-plain bounded to one tile's area per
+    style under blend-off's delta, each one-tile-plain pin still an unlayered keyed tile contrasting with an
+    outranking neighbour, and cell-shift breaking both atlas seam bounds. Then, with the atlases
+    switched off, the blendomatic masks: both seam bounds at zero and rounding, seam-conform-off
+    breaking the same-terrain bound and edge-residue the residue bound."""
     reason = _border_prerequisites()
     if reason:
         raise SystemExit(f"ground_borders: {reason}")
@@ -3649,32 +3891,7 @@ def _check_ground_borders() -> None:
     interior, interior_shown = _border_interior_failures()
     failures += interior
     print(f"interior (overhead tiles): {interior_shown}")
-    seams_shown = []
-    for frame_id in _BORDER_SEAM_FRAMES:
-        residues = _border_seam_residues(frame_id)
-        worst = max(residues, default=None)
-        if not residues:
-            failures.append(f"{frame_id}: no single-neighbour bleeding edge to measure")
-        elif worst[0] > BORDER_SEAM_RESIDUE_MAX:
-            failures.append(
-                f"{frame_id}: tile {worst[1]}'s edge toward {worst[2]} keeps {worst[0]:.1f} summed RGB of its own "
-                f"ground, over {BORDER_SEAM_RESIDUE_MAX}"
-            )
-        seams_shown.append(f"{frame_id} {len(residues)} edges, max {worst[0] if worst else 0:.1f}")
-    print(f"bleeding-edge residue (overhead): {', '.join(seams_shown)}")
-    same_shown = []
-    for frame_id in _BORDER_SEAM_FRAMES:
-        steps = _same_terrain_seam_steps(frame_id)
-        if not steps:
-            failures.append(f"{frame_id}: no blended same-terrain pair to measure")
-        elif over := _over_allowance(steps):
-            step, allowance, tile, n = over
-            failures.append(
-                f"{frame_id}: same-terrain tiles {tile} and {n} disagree by {step:.1f} summed RGB along their shared "
-                f"edge, over the {allowance} rounding allowance"
-            )
-        same_shown.append(f"{frame_id} {len(steps)} pairs, max {max((s[0] for s in steps), default=0):.1f}")
-    print(f"same-terrain seams, mask-isolated (overhead): {', '.join(same_shown)}")
+    failures += _border_seam_failures("atlas", BORDER_ATLAS_RESIDUE_MAX, BORDER_ATLAS_SEAM_STEP_MAX)
 
     # One tile's own pixels per style: a 64 px square overhead, a 1024 px diamond angled.
     tile_area = {"flat": BORDER_TILE_PX**2, "stepped": len(ig.diamond_indices(BORDER_TILE_PX)[0])}
@@ -3684,22 +3901,10 @@ def _check_ground_borders() -> None:
     }
     reach: dict[str, dict[str, tuple[int, int]]] = {}
     for name, bound in BORDER_INJECTS.items():
-        injected = _border_frame_images(name)
-        touched = {}
-        for frame_id in _BORDER_FRAMES:
-            mask = rp.changed_pixels(clean[frame_id], injected[frame_id])
-            changed = int(np.count_nonzero(mask))
-            if changed:
-                touched[frame_id] = (changed, rp.largest_component_px(mask))
-            if bound and frame_id in _BORDER_BLENDED:
-                failures += one_tile[frame_id].failures(mask, f"inject {name} on {frame_id}")
-        if missed := [fid for fid in _BORDER_BLENDED if fid not in touched]:
-            failures.append(f"inject {name}: changed nothing in {', '.join(missed)}")
-        if stray := sorted(set(touched) - set(_BORDER_BLENDED)):
-            failures.append(f"inject {name}: reached {', '.join(stray)}, outside the blended frames")
-        reach[name] = touched
-        shown = ", ".join(f"{fid} {px}px/{comp}max" for fid, (px, comp) in sorted(touched.items()))
-        print(f"reach: {name} -> {shown or 'nothing'}")
+        reach[name], masks = _border_reach(name, clean, failures)
+        if bound:
+            for frame_id in _BORDER_BLENDED:
+                failures += one_tile[frame_id].failures(masks[frame_id], f"inject {name} on {frame_id}")
     pins_shown = []
     for map_key, (px, py) in _ONE_TILE_PLAIN.items():
         scenario = _border_scene(map_key)[0]
@@ -3716,18 +3921,42 @@ def _check_ground_borders() -> None:
         pins_shown.append(f"{map_key} {(px, py)} terrain {tid}, neighbour {neighbour} contrast {contrast:.0f}")
     print(f"one-tile-plain tiles: {'; '.join(pins_shown)}")
 
-    # Each seam bound's own inject must break it, and conform_edges must not hide edge-residue.
-    with _BorderInject("seam-conform-off"):
-        broken = {fid: _over_allowance(_same_terrain_seam_steps(fid)) for fid in _BORDER_SEAM_FRAMES}
+    def shown_over(broken: dict) -> str:
+        return ", ".join(f"{fid} {over[0]:.1f}" if over else f"{fid} within" for fid, over in broken.items())
+
+    def worst_residue() -> dict[str, float]:
+        return {fid: max(_border_seam_residues(fid), default=(0.0,))[0] for fid in _BORDER_SEAM_FRAMES}
+
+    # A wrong atlas cell must break both atlas bounds, or they would pass any mask.
+    with _BorderInject("cell-shift"):
+        broken = {
+            fid: _over_allowance(_same_terrain_seam_steps(fid), BORDER_ATLAS_SEAM_STEP_MAX)
+            for fid in _BORDER_SEAM_FRAMES
+        }
+        residue = worst_residue()
     if not any(broken.values()):
-        failures.append("inject seam-conform-off: every same-terrain seam stays within its rounding allowance")
-    shown = ", ".join(f"{fid} {over[0]:.1f}" if over else f"{fid} within" for fid, over in broken.items())
-    print(f"seam-conform-off, worst same-terrain seam over its allowance: {shown}")
-    with _BorderInject("edge-residue"):
-        residue = {fid: max(_border_seam_residues(fid), default=(0.0,))[0] for fid in _BORDER_SEAM_FRAMES}
-    if not any(r > BORDER_SEAM_RESIDUE_MAX for r in residue.values()):
-        failures.append(f"inject edge-residue: no bleeding edge keeps more than {BORDER_SEAM_RESIDUE_MAX}")
-    print(f"edge-residue, worst bleeding-edge residue: {', '.join(f'{f} {r:.1f}' for f, r in residue.items())}")
+        failures.append(f"inject cell-shift: every same-terrain seam stays within {BORDER_ATLAS_SEAM_STEP_MAX}")
+    if not any(r > BORDER_ATLAS_RESIDUE_MAX for r in residue.values()):
+        failures.append(f"inject cell-shift: no bleeding edge keeps more than {BORDER_ATLAS_RESIDUE_MAX}")
+    print(f"cell-shift, worst same-terrain seam over the atlas allowance: {shown_over(broken)}")
+    print(f"cell-shift, worst bleeding-edge residue: {', '.join(f'{f} {r:.1f}' for f, r in residue.items())}")
+
+    # The blendomatic masks a setup without the atlases draws: exact bounds, each with its own inject.
+    with _blendomatic_blends():
+        failures += _border_seam_failures("blendomatic", BORDER_SEAM_RESIDUE_MAX, None)
+        fallback_clean = _border_frame_images(None)
+        for name in BORDER_FALLBACK_INJECTS:
+            _border_reach(name, fallback_clean, failures)
+        with _BorderInject("seam-conform-off"):
+            broken = {fid: _over_allowance(_same_terrain_seam_steps(fid)) for fid in _BORDER_SEAM_FRAMES}
+        if not any(broken.values()):
+            failures.append("inject seam-conform-off: every same-terrain seam stays within its rounding allowance")
+        print(f"seam-conform-off, worst same-terrain seam over its allowance: {shown_over(broken)}")
+        with _BorderInject("edge-residue"):
+            residue = worst_residue()
+        if not any(r > BORDER_SEAM_RESIDUE_MAX for r in residue.values()):
+            failures.append(f"inject edge-residue: no bleeding edge keeps more than {BORDER_SEAM_RESIDUE_MAX}")
+        print(f"edge-residue, worst bleeding-edge residue: {', '.join(f'{f} {r:.1f}' for f, r in residue.items())}")
 
     coarse = reach[BORDER_COARSE_INJECT]
     for name, bound in BORDER_INJECTS.items():
@@ -3746,12 +3975,14 @@ def _check_ground_borders() -> None:
         raise SystemExit(f"{len(failures)} check(s) failed")
     print(
         f"OK: ground_borders frames couple to its checks and land in {rp.MIN_LONG_EDGE}-{rp.MAX_LONG_EDGE} px; "
-        f"unkeyed overhead tiles are unchanged by blending; every single-neighbour bleeding edge is wholly the "
-        f"neighbour's; same-terrain neighbours agree along their shared edge within rounding; all "
-        f"{len(BORDER_INJECTS)} injects bite every blended frame and none reaches {_BORDER_SPECIFICITY} or the "
-        f"plain-cells control; one-tile-plain stays within one tile's area and each pin contrasts at least "
-        f"{BORDER_ONE_TILE_CONTRAST_MIN:.0f} with an outranking neighbour; seam-conform-off and edge-residue "
-        f"each break their own seam bound"
+        f"unkeyed overhead tiles are unchanged by blending; bleeding edges and same-terrain seams stay within "
+        f"the atlas's own step, and cell-shift breaks both bounds; all {len(BORDER_INJECTS)} injects bite their "
+        f"own frames (layer-base-rank the layered ones, one-tile-plain its pinned maps) and none reaches "
+        f"{_BORDER_SPECIFICITY} or a "
+        f"plain-cells frame; one-tile-plain stays within one tile's area and each pin contrasts at least "
+        f"{BORDER_ONE_TILE_CONTRAST_MIN:.0f} with an outranking neighbour; on the blendomatic masks every "
+        f"bleeding edge is wholly the neighbour's and same-terrain neighbours agree within rounding, and "
+        f"seam-conform-off and edge-residue each break their own bound"
     )
 
 
@@ -4084,7 +4315,8 @@ def _check_garrison_flags() -> None:
 # so a real-map crop hides the very base and silhouette the checks ask about
 # (measured 2026-10-31: its two Smokes keep 43% and 5% of their ink visible).
 # Every object stands on one sand tile in plain grass, so the tile is the
-# reference a base check needs. A fresh Stepped IsoChunkCache at 64 px tiles.
+# reference a base check needs. Drawn with the blendomatic masks, the path a
+# setup without DE's atlases takes: the atlas masks fade a lone tile out whole. A fresh Stepped IsoChunkCache at 64 px tiles.
 
 _PARTICLE_SMOKE = 1308
 _PARTICLE_FIRES = (1333, 1334, 1335, 1336)  # small, medium, large, large mirrored
@@ -4221,6 +4453,7 @@ def _particle_scene() -> dict[str, object]:
     return _PARTICLE_SCENE
 
 
+@_blendomatic_blends()
 def _particle_frame_images(inject: str | None) -> dict[str, np.ndarray]:
     from descape.render_cache import IsoChunkCache
     from descape.unit_filter import UnitFilter
@@ -4425,6 +4658,7 @@ def _particle_prerequisites() -> str | None:
     return None
 
 
+@_blendomatic_blends()
 def _check_particle_doodads() -> None:
     """--check for particle_doodads: spec coupling, frame band, reviewer text free of leaks; a second
     clean render identical; each inject reaches exactly its PARTICLE_REACH frames, the specificity frame

@@ -364,6 +364,14 @@ class _ChunkCacheBase(_ChunkCacheMipMixin, _ChunkCacheUnitsMixin, _ChunkCachePat
         pack yet. Never builds a level or pack."""
         return False
 
+    def pack_cold(self, mip: int) -> bool:
+        """Whether resident level `mip`'s next chunk would build its unit pack
+        first; the margin warm then builds it as its own step. Never builds."""
+        return False
+
+    def build_pack(self, mip: int) -> None:
+        """Builds level `mip`'s unit pack, as its next chunk would (pack_cold())."""
+
     def derive_opening_pack(self, mip: int) -> None:
         """Derives level `mip`'s whole unit pack once, before a cold paint
         covering every real chunk fetches any (TASK-031.79)."""

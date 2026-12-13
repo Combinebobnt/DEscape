@@ -49,6 +49,16 @@ class _FakeCache:
         # With a _Clock, each get_chunk advances it by cost_ms[(cx, cy)] (default 1ms).
         self._clock = clock
         self.cost_ms: dict[tuple[int, int], float] = {}
+        # Mips whose unit pack is cold; build_pack() warms one, a chunk there builds it inline.
+        self.cold_packs: set[int] = set()
+        self.calls: list[tuple] = []
+
+    def pack_cold(self, mip: int) -> bool:
+        return mip in self.cold_packs and mip in self._resident_mips
+
+    def build_pack(self, mip: int) -> None:
+        self.calls.append(("pack", mip))
+        self.cold_packs.discard(mip)
 
     def canvas_dims(self, mip: int = 0):
         return self._canvas_dims[mip]
@@ -73,6 +83,8 @@ class _FakeCache:
         if self._clock is not None:
             self._clock.t += self.cost_ms.get((cx, cy), 1.0) / 1000.0
         self.get_chunk_calls.append(key)
+        self.calls.append(("chunk", *key))
+        self.cold_packs.discard(mip)
         self._cache.add(key)
         return key
 
@@ -404,6 +416,54 @@ def test_budgeted_tick_warms_several_chunks_while_the_next_still_fits(clock) -> 
     assert len(cache.get_chunk_calls) == 6
 
 
+@pytest.mark.usefixtures("one_chunk_ticks")
+def test_a_cold_pack_is_built_as_its_own_step_before_the_next_chunk() -> None:
+    """TASK-031.102 D1c: the pack build is one unit with no chunk in it; the
+    next unit takes the chunk with the pack already warm."""
+    cache = _FakeCache({0: (20 * 512, 20 * 512)}, resident_mips={0})
+    cache.cold_packs.add(0)
+    warmer = margin_warm.MarginWarmer()
+    warmer.start(cache, 0, [(0, 0), (1, 0)])
+
+    assert warmer.tick() is True
+    assert cache.calls == [("pack", 0)]
+    assert warmer.tick() is True
+    assert cache.calls == [("pack", 0), ("chunk", 0, 0, 0)]
+    assert warmer.tick() is False
+    assert cache.calls[-1] == ("chunk", 0, 1, 0)
+
+
+def test_a_failed_pack_build_falls_through_to_the_chunk_in_the_same_tick(clock, monkeypatch) -> None:
+    cache = _FakeCache({0: (20 * 512, 20 * 512)}, resident_mips={0}, clock=clock)
+    cache.cold_packs.add(0)
+    monkeypatch.setattr(cache, "build_pack", lambda mip: (_ for _ in ()).throw(RuntimeError("boom")))
+    warmer = margin_warm.MarginWarmer()
+    warmer.start(cache, 0, [(0, 0)])
+
+    assert warmer.tick() is False
+    assert cache.get_chunk_calls == [(0, 0, 0)], "a failing pack build must not starve the chunk"
+
+
+def test_pack_cold_on_a_real_cache_is_true_once_and_never_builds(_sprite_install, monkeypatch) -> None:
+    from descape import composite_backend
+
+    if composite_backend.native is None:
+        pytest.skip("native composite backend not built")
+    scenario = _scenario([[Unit(6.5, 6.5, CONST)]])
+    iso = _iso_cache(scenario)
+    assert not iso.pack_cold(1), "a non-resident level must never report a cold pack"
+    _warm(iso, [1]).run_to_completion()
+    assert iso.is_level_resident(1)
+    iso._levels[1].unit_pack = None
+    gen = iso._levels[1].gen
+    assert iso.pack_cold(1)
+    assert iso._levels[1].unit_pack is None and iso._levels[1].gen == gen
+    iso.build_pack(1)
+    assert iso._levels[1].unit_pack is not None and not iso.pack_cold(1)
+    flat = _flat_cache(scenario)
+    assert not flat.pack_cold(0)
+
+
 def test_budgeted_tick_stops_when_the_slowest_chunk_so_far_would_overrun(clock) -> None:
     cache = _FakeCache({0: (20 * 512, 20 * 512)}, resident_mips={0}, clock=clock)
     cache.cost_ms[(0, 0)] = 5.0
@@ -668,8 +728,9 @@ def test_no_deadline_defers_with_the_held_interval(input_clock, monkeypatch) -> 
 
 
 def test_a_deadline_that_turns_to_none_keeps_deferring_with_the_held_interval(input_clock, monkeypatch) -> None:
-    """r3's defect: a level that stops being pending must not run its cold
-    chunk at the old deadline; the provider's None makes the defer unbounded."""
+    """r3's defect: a level that stops being pending on a primed cache must not
+    run its cold chunk at the old deadline; the provider's None makes the defer
+    unbounded (top-down Flat keeps it instead, TASK-031.105)."""
     cache = _cold_cache(input_clock)
     warmer = margin_warm.MarginWarmer()
     seen = _interval_spy(warmer, monkeypatch)
@@ -724,6 +785,61 @@ def test_cancel_clears_the_deadline(input_clock) -> None:
     level_warm.note_input()
     assert warmer.tick() is True, "a start with no deadline kept the cancelled one"
     assert cache.get_chunk_calls == []
+
+
+class _FakeTimer:
+    def __init__(self, active: bool) -> None:
+        self.active, self.interval = active, margin_warm.MarginWarmer.HELD_INTERVAL_MS
+
+    def isActive(self) -> bool:
+        return self.active
+
+    def setInterval(self, ms: int) -> None:
+        self.interval = ms
+
+    def start(self) -> None:
+        self.active = True
+
+    def stop(self) -> None:
+        self.active = False
+
+
+def test_start_and_wake_drop_a_deferral_backoff(input_clock) -> None:
+    """TASK-031.105: a new entry's first tick, and a woken one, run at 0 ms, not
+    the last deferral's backoff; wake() leaves an idle warmer alone."""
+    cache = _cold_cache(input_clock)
+    warmer = margin_warm.MarginWarmer()
+    timer = warmer._timer = _FakeTimer(active=True)
+    warmer.wake()
+    assert timer.interval == margin_warm.MarginWarmer.HELD_INTERVAL_MS, "wake() touched an idle warmer"
+    warmer.start(cache, 0, [(0, 0)])
+    assert timer.interval == 0, "a new entry inherited the backoff"
+    level_warm.note_input()
+    warmer.tick()
+    assert timer.interval == margin_warm.MarginWarmer.HELD_INTERVAL_MS, "vacuous: the tick did not back off"
+    warmer.wake()
+    assert timer.interval == 0, "wake() kept the backoff"
+    warmer.cancel()
+
+
+def test_deadline_runs_count_only_a_run_past_the_deadline(input_clock, monkeypatch) -> None:
+    """TASK-031.105: deadline_runs moves on a tick that runs past its deadline,
+    not on a deferring tick."""
+    monkeypatch.setattr(margin_warm, "deadline_runs", 0)
+    events: list = []
+    monkeypatch.setattr(margin_warm.perf_trace, "level_event", lambda kind, mip, ms, *a, **k: events.append((kind, mip)))
+    cache = _cold_cache(input_clock)
+    warmer = margin_warm.MarginWarmer()
+    provider = _Deadline(input_clock.t + 0.1)
+    warmer.start(cache, 0, [(0, 0), (1, 0)], defer_deadline=provider)
+    level_warm.note_input()
+    warmer.tick()
+    assert (margin_warm.deadline_runs, events, cache.get_chunk_calls) == (0, [], [])
+    input_clock.t += 0.2
+    level_warm.note_input()
+    warmer.tick()
+    assert cache.get_chunk_calls, "vacuous: nothing ran past the deadline"
+    assert (margin_warm.deadline_runs, events) == (1, [("deadline-run", 0)])
 
 
 def test_a_deferral_reaches_the_perf_view_line(input_clock, monkeypatch) -> None:
@@ -917,6 +1033,21 @@ def test_run_to_completion_requeues_chunks_already_in_flight(inline_pool) -> Non
     assert sorted(cache.get_chunk_calls) == [(0, 0, 0), (0, 1, 0), (0, 2, 0)]
     assert cache.installed == [], "an abandoned result installed after the synchronous drain"
     assert not warmer.is_active
+
+
+def test_owed_chunks_are_in_flight_then_queued_and_empty_after_cancel(inline_pool) -> None:
+    """TASK-031.104: what a cancel drops, in the order a return entry resumes it."""
+    cache = _JobCache({0: (20 * 512, 20 * 512)}, resident_mips={0})
+    warmer = margin_warm.MarginWarmer()
+    chunks = [(0, 0), (1, 0), (2, 0), (3, 0)]
+    warmer.start(cache, 0, chunks)
+    warmer.tick()
+    flying = list(warmer._in_flight)
+    assert flying and warmer._queue, "vacuous: need chunks both in flight and queued"
+    assert warmer.owed_chunks() == flying + warmer._queue
+    assert sorted(warmer.owed_chunks()) == chunks
+    warmer.cancel()
+    assert warmer.owed_chunks() == []
 
 
 def test_no_workers_keeps_every_chunk_synchronous(inline_pool, monkeypatch, clock) -> None:

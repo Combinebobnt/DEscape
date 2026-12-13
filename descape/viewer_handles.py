@@ -13,7 +13,7 @@ region callback, as a Select drag's release does.
 
 from __future__ import annotations
 
-from descape import debug_log, group_spread, placement_rules, region_transform
+from descape import debug_log, gc_hold, group_spread, placement_rules, region_transform
 from descape.mirror_tools import compose
 from descape.render_units import unit_at, unit_tile_bounds
 from descape.scatter_dialog import units_region
@@ -186,6 +186,7 @@ class _ViewerHandlesMixin:
         with self._macro_unit_op("spread", box=list(spec.rect), to=list(rect)):
             self._spread_group(spec.rect, rect)
 
+    @gc_hold.editing()
     def _spread_group(self, old, rect) -> None:
         lock = self.game_data_lock_reason()
         if lock is not None:

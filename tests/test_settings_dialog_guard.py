@@ -128,6 +128,13 @@ def test_every_control_on_a_tab_writes_only_its_keys_and_cancel_restores_them(ti
     assert _config() == opened
 
 
+def test_the_game_tab_writes_no_dialog_key(dialog_window) -> None:
+    """TASK-778: Game is not in TABS, so nothing else checks it; its folders apply on their own buttons."""
+    dialog, _window = dialog_window
+    opened = _config()
+    assert not _driven_keys(dialog, "Game", opened)
+
+
 @pytest.mark.parametrize("title", settings_snapshot.TABS)
 def test_a_reset_page_still_edits_and_cancel_undoes_both(title, dialog_window) -> None:
     """Reset rebuilds the page (Tools refreshes in place); the old page's widgets are
@@ -152,6 +159,7 @@ def test_a_reset_page_still_edits_and_cancel_undoes_both(title, dialog_window) -
 _SETTER_KEYS: dict[str, tuple[str, ...]] = {
     "set_zoom_centered_on_cursor": ("zoom_centered_on_cursor",),
     "set_trigger_rename_double_click": ("trigger_rename_double_click",),
+    "set_max_recent_files": ("max_recent_files",),
     "set_xwayland_on_wayland": ("xwayland_on_wayland",),
     "set_mod_art_excluded": ("mod_art_excluded",),
     "set_mod_art_included": ("mod_art_included",),
@@ -203,7 +211,7 @@ _SETTER_KEYS: dict[str, tuple[str, ...]] = {
 # The dialog's whole modules, and the window methods it calls that write settings.
 _MODULES = (
     "descape/settings_dialog.py", "descape/settings_dialog_apply.py", "descape/settings_elev_rows.py",
-    "descape/tool_defaults_page.py",
+    "descape/tool_defaults_page.py", "descape/settings_game_tab.py",
 )
 _WINDOW_METHODS = {
     "descape/viewer_file.py": ("set_game_data", "apply_game_data"),

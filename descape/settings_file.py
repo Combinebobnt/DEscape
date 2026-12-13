@@ -71,6 +71,7 @@ PORTABLE_KEYS: dict[str, tuple[str, str]] = {
     "zoom_centered_on_cursor": (_GENERAL, "Mouse wheel zoom"),
     "trigger_section_headers": (_GENERAL, "Trigger section headers"),
     "trigger_rename_double_click": (_GENERAL, "Double-click a trigger to rename it"),
+    "max_recent_files": (_GENERAL, "Recent files kept"),
     "mod_art_excluded": (_MODS, "Mod art left unticked"),
     "mod_art_included": (_MODS, "Mod art ticked while disabled in game"),
     "data_mod_hide_unchanged": (_MODS, "Hide a data mod's unchanged objects"),

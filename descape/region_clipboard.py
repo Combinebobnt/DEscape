@@ -58,6 +58,7 @@ disabled link, and reading it raises AttributeError instead.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from typing import TYPE_CHECKING
 
 from AoE2ScenarioParser.exceptions.asp_exceptions import UnsupportedAttributeError
 from AoE2ScenarioParser.objects.managers.map_manager import MapManager
@@ -65,6 +66,9 @@ from AoE2ScenarioParser.objects.managers.unit_manager import UnitManager
 
 from descape import game_dataset
 from descape.unit_model import capture_flag_of
+
+if TYPE_CHECKING:
+    from descape.id_map import CopyView
 
 
 @dataclass(frozen=True)
@@ -75,7 +79,7 @@ class RegionUnit:
     dy: float  # relative to the source region's ty0
     z: float
     # Verbatim at copy and paste; only region_transform.transform_block() derives a new one
-    # (AGENTS.md), by the rules plan_in_place() uses for a placed unit turned in place.
+    # (AGENTS.md) as plan_in_place() does; a copy out of an id-mapped document takes its drawn variant (TASK-766).
     rotation: float
     status: int
     initial_animation_frame: int
@@ -109,7 +113,8 @@ class RegionBlock:
     dataset: str = field(default_factory=game_dataset.active)
     # TASK-429: copied from a pre-DE .scn/.scx, whose ids differ from DE's; refused on a DE document.
     legacy: bool = False
-    # TASK-515.08: copied while an id map showed its file, so its consts are neither file's; never saved as a prefab.
+    # TASK-515.08: copied while an id map showed its file. Its consts and tiles are the map's game's
+    # (TASK-766, stamp_fields()); its walls re-derive at paste; never saved as a prefab.
     mapped: bool = False
     # The document (ViewerWindow._doc_id) a Unit Cut took the block from, "" otherwise. Session-only.
     cut_doc_id: str = ""
@@ -139,47 +144,67 @@ def normalize_region(
     return tx0, ty0, tx1, ty1
 
 
+def units_in_rect(unit_manager: UnitManager, tx0: int, ty0: int, tx1: int, ty1: int) -> list:
+    """Every unit anchored in the half-open rectangle, in list order: what copy_region() captures."""
+    return [
+        u
+        for player_units in unit_manager.units
+        for u in player_units
+        if tx0 <= int(u.x) < tx1 and ty0 <= int(u.y) < ty1
+    ]
+
+
 def copy_region(
-    mm: MapManager, unit_manager: UnitManager, tx0: int, ty0: int, tx1: int, ty1: int
+    mm: MapManager, unit_manager: UnitManager, tx0: int, ty0: int, tx1: int, ty1: int, view: CopyView | None = None
 ) -> RegionBlock:
     """Snapshots the half-open tile rectangle [tx0, tx1) x [ty0, ty1).
 
     Indexes mm.terrain directly (mm.terrain[y * mm.map_width + x]), not via
     mm.get_tile(), which raises on a non-square map -- the same reason
     fill_tools.py and ViewerWindow.pick_tile_value already do so.
+
+    With an id map's `view` (TASK-766) the tiles take its terrain rows, its
+    no-row units are left out and each unit takes the view's overrides.
     """
     width, height = tx1 - tx0, ty1 - ty0
+    terrain = view.terrain if view is not None else {}
     terrain_ids = []
     elevations = []
     layers = []
     for y in range(ty0, ty1):
         for x in range(tx0, tx1):
             tile = mm.terrain[y * mm.map_width + x]
-            terrain_ids.append(tile.terrain_id)
+            terrain_ids.append(terrain.get(tile.terrain_id, tile.terrain_id))
             elevations.append(tile.elevation)
-            layers.append(tile.layer)
+            layers.append(terrain.get(tile.layer, tile.layer))
 
-    captured = [
-        u
-        for player_units in unit_manager.units
-        for u in player_units
-        if tx0 <= int(u.x) < tx1 and ty0 <= int(u.y) < ty1
-    ]
+    captured = _kept(units_in_rect(unit_manager, tx0, ty0, tx1, ty1), view)
     return RegionBlock(
         width=width,
         height=height,
         terrain_ids=tuple(terrain_ids),
         elevations=tuple(elevations),
         layers=tuple(layers),
-        units=_region_units(captured, tx0, ty0),
+        units=_region_units(captured, tx0, ty0, view=view),
     )
 
 
-def _region_units(captured, tx0: int, ty0: int, keep_ids: bool = False) -> tuple[RegionUnit, ...]:
+def _kept(units, view: CopyView | None) -> list:
+    """`units` less the view's no-row ones, which keep an id naming another object."""
+    return list(units) if view is None else [u for u in units if id(u) not in view.no_row]
+
+
+def _region_units(
+    captured, tx0: int, ty0: int, keep_ids: bool = False, view: CopyView | None = None
+) -> tuple[RegionUnit, ...]:
     """The RegionUnit of every unit in `captured`, in that order, with dx/dy
     relative to (tx0, ty0) and garrison links resolved to slots in the
     returned tuple: copy_region()'s and copy_units()' shared unit half.
-    `keep_ids` fills cut_reference_id, for a Unit Cut."""
+    `keep_ids` fills cut_reference_id, for a Unit Cut. `view` gives a unit's
+    rotation, frame and status where it holds one."""
+    rotation = view.rotation if view is not None else {}
+    frame = view.frame if view is not None else {}
+    status = view.status if view is not None else {}
     captions = []
     for u in captured:
         try:
@@ -212,9 +237,9 @@ def _region_units(captured, tx0: int, ty0: int, keep_ids: bool = False) -> tuple
                 dx=u.x - tx0,
                 dy=u.y - ty0,
                 z=u.z,
-                rotation=u.rotation,
-                status=u.status,
-                initial_animation_frame=u.initial_animation_frame,
+                rotation=rotation.get(id(u), u.rotation),
+                status=status.get(id(u), u.status),
+                initial_animation_frame=frame.get(id(u), u.initial_animation_frame),
                 caption_string_id=caption_string_id,
                 caption_string=caption_string,
                 garrison_slot=garrison_slot,
@@ -226,7 +251,9 @@ def _region_units(captured, tx0: int, ty0: int, keep_ids: bool = False) -> tuple
     return tuple(units)
 
 
-def copy_units(unit_manager: UnitManager, units, cut_doc_id: str = "") -> RegionBlock | None:
+def copy_units(
+    unit_manager: UnitManager, units, cut_doc_id: str = "", view: CopyView | None = None
+) -> RegionBlock | None:
     """A units-only block of `units` and everything garrisoned inside them,
     transitively (GH #192). None when no passed unit is in the document.
     A Unit Cut passes its document's `cut_doc_id`, and the block then keeps
@@ -239,8 +266,9 @@ def copy_units(unit_manager: UnitManager, units, cut_doc_id: str = "") -> Region
 
     The origin and size are the passed units' anchor-tile bounding box
     alone: an occupant stored on some other tile rides along at its own
-    offset, but cannot shift the group off the paste cursor."""
-    wanted = {id(u) for u in units}
+    offset, but cannot shift the group off the paste cursor. An id map's
+    `view` applies as in copy_region(); None too when it leaves every unit out."""
+    wanted = {id(u) for u in _kept(units, view)}
     chosen = [u for player_units in unit_manager.units for u in player_units if id(u) in wanted]
     if not chosen:
         return None
@@ -259,16 +287,25 @@ def copy_units(unit_manager: UnitManager, units, cut_doc_id: str = "") -> Region
                     taken.add(id(u))
                     holder_refs.add(u.reference_id)
                     grew = True
-    captured = [u for player_units in unit_manager.units for u in player_units if id(u) in taken]
+    captured = _kept((u for player_units in unit_manager.units for u in player_units if id(u) in taken), view)
     return RegionBlock(
         width=tx1 - tx0 + 1,
         height=ty1 - ty0 + 1,
         terrain_ids=(),
         elevations=(),
         layers=(),
-        units=_region_units(captured, tx0, ty0, keep_ids=bool(cut_doc_id)),
+        units=_region_units(captured, tx0, ty0, keep_ids=bool(cut_doc_id), view=view),
         cut_doc_id=cut_doc_id,
     )
+
+
+def stamp_fields(file_dataset: str, legacy: bool, mapped: bool, active: str) -> dict:
+    """A copied region block's game stamp (GH #67, TASK-429): the file's own game
+    and whether it is pre-DE. A block copied through an id map (TASK-766) holds
+    the map's game's ids, so it is that game's (`active`, which the map follows), not legacy."""
+    if mapped:
+        return {"dataset": active, "legacy": False, "mapped": True}
+    return {"dataset": file_dataset, "legacy": legacy, "mapped": False}
 
 
 def reusable_cut_ids(block: RegionBlock, doc_id: str, model) -> dict[int, int]:

@@ -694,6 +694,24 @@ def dirty_screen_bbox_iso(
     )
 
 
+def tile_index_blocks(indices, width: int, size: int) -> dict[tuple[int, int], list[int]]:
+    """Tile indices of a `width`-wide map split into size x size-tile blocks:
+    {(bx, by): indices in that block, in their given order}, for one sized rect
+    per block (dirty_screen_bboxes_iso_grouped())."""
+    if not len(indices):
+        return {}
+    idx = np.fromiter(indices, dtype=np.int64, count=len(indices))
+    columns = width // size + 1
+    keys = (idx // width // size) * columns + (idx % width) // size
+    order = np.argsort(keys, kind="stable")
+    idx, keys = idx[order], keys[order]
+    starts = np.flatnonzero(np.diff(keys, prepend=keys[0] - 1))
+    return {
+        (key % columns, key // columns): tiles.tolist()
+        for key, tiles in zip(keys[starts].tolist(), np.split(idx, starts[1:]), strict=True)
+    }
+
+
 def dirty_screen_bboxes_iso_grouped(
     scenario: LoadedScenario,
     groups,

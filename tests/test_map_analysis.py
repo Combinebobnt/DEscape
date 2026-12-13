@@ -88,6 +88,48 @@ def test_off_map_unit_is_reported_and_edge_unit_is_not() -> None:
     _unit(loaded, 203).x = 0.0
     result = map_analysis.check_off_map_units(loaded)
     assert [f.unit_key for f in result.findings] == [(1, 201)]
+    assert result.findings[0].message.endswith("; the game pulls it onto the map at (0.21, 10.5)")
+
+
+# -- map edge (GH #152) -----------------------------------------------------------
+
+
+def _edge_findings(loaded, **kwargs) -> dict[tuple[int, int], str]:
+    return {f.unit_key: f.message for f in map_analysis.check_edge_units(loaded, **kwargs).findings}
+
+
+def test_the_edge_check_reports_what_the_game_moves_and_nothing_it_leaves() -> None:
+    """Villager and Gold Mine inside their band move; the Archer at its landing point, a Lion
+    inside its clearance but outside its collision, a Stump on the edge line, a Barracks half over
+    the edge, a garrisoned Villager and an off-map Archer are not this check's."""
+    loaded = load_map_and_units(UNITS_FIXTURE)
+    _place(loaded, 301, 83, 0.0, 0.0)
+    _place(loaded, 300, 4, 0.21, 30.5)
+    _place(loaded, 100, 1029, 0.45, 40.5)
+    _place(loaded, 101, 809, 0.0, 50.5)
+    _place(loaded, 102, 66, 60.5, 119.99)
+    _place(loaded, 200, 12, 0.5, 70.5)
+    _unit(loaded, 203).x = 0.0
+    _unit(loaded, 201).x = -0.5
+    findings = _edge_findings(loaded)
+    assert sorted(findings) == [(0, 102), (2, 301)]
+    off_map = map_analysis.check_off_map_units(loaded).findings
+    assert [f.unit_key for f in off_map] == [(1, 201)], "x = -0.5 is off the map, though int() puts it on tile 0"
+    assert findings[(2, 301)].endswith("is too close to the map edge; the game moves it to (0.21, 0.21)")
+    assert findings[(0, 102)].endswith("the game moves it to (60.5, 119.5)")
+
+
+def test_the_edge_check_is_unavailable_without_a_measured_rule_or_under_foreign_data(monkeypatch) -> None:
+    from descape import map_edge
+
+    loaded = load_map_and_units(UNITS_FIXTURE)
+    _place(loaded, 301, 83, 0.0, 0.0)
+    _unit(loaded, 201).x = -3.0
+    assert map_analysis.check_edge_units(loaded, foreign_data="shown with another game's data").unavailable
+    assert "pulls it" not in map_analysis.check_off_map_units(loaded, foreign_data="x").findings[0].message
+    monkeypatch.setitem(map_edge._RULE, "aoe2", None)
+    assert map_analysis.check_edge_units(loaded).unavailable
+    assert "pulls it" not in map_analysis.check_off_map_units(loaded).findings[0].message
 
 
 # -- off-grid buildings and units -----------------------------------------------
@@ -1145,6 +1187,12 @@ def test_shipping_scenarios_have_no_off_grid_building_warning(scenario_path: Pat
 def test_shipping_scenarios_have_no_player_owned_gaia_only_object(scenario_path: Path) -> None:
     loaded = load_map_and_units(scenario_path)
     assert [f.message for f in map_analysis.check_gaia_only_ownership(loaded).findings] == []
+
+
+@pytest.mark.corpus
+def test_shipping_scenarios_have_nothing_the_game_moves_off_the_map_edge(scenario_path: Path) -> None:
+    """GH #152: 0 of 21 examples/ files on 2026-12-13."""
+    assert [f.message for f in map_analysis.check_edge_units(load_map_and_units(scenario_path)).findings] == []
 
 
 @pytest.mark.corpus

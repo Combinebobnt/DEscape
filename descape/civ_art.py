@@ -25,6 +25,10 @@ module derives that triple from the scenario's own player fields. Qt-free.
   `portrait_civ()`): in play AoE2 shows the architecture civ's portrait,
   though its own editor mostly shows the civilization's. Return of Rome
   measured mixed and follows the same rule (user decision).
+- A non-building unit's art (monks, kings, carts, ship sails, the antiquity
+  unit lines, TASK-140) is per civ too, keyed per group by `UNIT_ART_KEY`:
+  every group follows `art_civ`, as measured in AoE2:DE's editor and in play
+  (antiquity unprobed, assumed).
 
 Civilization values are ints below scenario version 1.56 (CivilizationOld,
 equal to the .dat civ index) and str16 tokens such as 'HUN-CIV' from 1.56 on
@@ -175,6 +179,19 @@ def player_art(
                 values.append(None)
         result.append(resolve(*values, game=game))
     return tuple(result)
+
+
+# Per unit_groups group (TASK-140): in-game probe 2026-12-11, editor and Test; antiquity unprobed, assumed.
+UNIT_ART_KEY: dict[str, str] = {
+    "antiquity": "architecture", "flags": "architecture", "regional": "architecture",
+    "sails": "architecture", "scenery": "architecture",
+}
+
+
+def unit_art_civ(group: str, art_civ: int | None, tech_civ: int | None) -> int | None:
+    """The civ whose unit_art row a unit of `group` draws: `art_civ` for an
+    architecture group, `tech_civ` (the civilization) for a civilization one."""
+    return art_civ if UNIT_ART_KEY[group] == "architecture" else tech_civ
 
 
 def portrait_civ(art: Art | None) -> int | None:

@@ -47,7 +47,7 @@ PROCEDURE = """maintainer procedure:
   1. suggest-reference DIR (holding files of the newest known version): re-save the top file, unedited, in the patched editor.
   2. infer NEW_FILES... --reference <that file> <its re-save>; samples may be left out with --reference.
   3. INFERRED: read INFERRED.md in --out. AMBIGUOUS: save one in-game edit of the new feature as a second file, add --diff-pair.
-  4. REFUSED: author the structure by hand, measuring each round with tools/map_structure_divergence.py.
+  4. REFUSED: naming blocks no input has? Add a sample using them. Else author it by hand, measuring with tools/map_structure_divergence.py.
   5. Ship it as a release: copy structure.json into descape/versions/DE/v<version>/ with tests and a PROVENANCE.md."""
 
 

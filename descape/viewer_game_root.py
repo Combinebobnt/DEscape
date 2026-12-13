@@ -80,8 +80,11 @@ def build_root(window, game: games.Game) -> bool:
 def sync_id_map(window) -> None:
     """The open document's consts in the active game's id space (descape/id_map.py), on
     load and after a game data switch, before anything reads them."""
-    if window.scenario is not None:
-        id_map.sync(window.scenario, game_dataset.game())
+    if window.scenario is not None and id_map.sync(window.scenario, game_dataset.game()):
+        model = getattr(window, "unit_edits", None)
+        if model is not None:
+            # A prebuilt model's kept states follow the consts it swapped directly.
+            model.resync_states()
 
 
 def status_lines(window) -> list[str]:
@@ -102,7 +105,8 @@ def status_lines(window) -> list[str]:
         lines += _hand_pick_lines(scenario)
     shown = game_dataset.game()
     if own is not None and getattr(scenario, "id_map", None) is not None:
-        line = f"Its {id_map.source_name(scenario)} objects are matched to {shown.display_name}'s by a table"
+        terrains = " and its terrains" if id_map.drawn_terrain_ids(scenario) is not None else ""
+        line = f"Its {id_map.source_name(scenario)} objects{terrains} are matched to {shown.display_name}'s by a table"
         nearest, unknown = id_map.match_counts(scenario)
         parts = [f"{nearest} show only as the nearest kind"] if nearest else []
         parts += [f"{unknown} are not in the table and keep their stored id"] if unknown else []

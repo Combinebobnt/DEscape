@@ -1376,6 +1376,7 @@ finally:
 
 @pytest.mark.gui
 @pytest.mark.parametrize("scale", ["2", "1.5"])
+@pytest.mark.quick_keep(scale="1.5")
 def test_a_hit_equals_a_direct_paint_at_hidpi(scale):
     """QT_SCALE_FACTOR needs its own process (test_mip_viewer.py's HiDPI
     probe). At DPR 2 every viewport offset lands on whole device pixels, so

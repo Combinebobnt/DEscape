@@ -93,14 +93,16 @@ scope.
     `tests/test_unit_rotation.py`'s corpus test. A script's
     `editor.rotate()` is a caller, under the same guard.
   - *Region turn's unit images* (GH #197): `region_transform.transform_block()`,
-    new units only, the eight D4 elements only; `tests/test_region_transform.py`.
+    new units only, the eight D4 elements only, a gate's paired corner
+    piece taking `corner_piece()` of its gate's image; `tests/test_region_transform.py`.
   - *Selection transform's in-place unit images* (TASK-256):
     `region_transform.plan_in_place()` plus the four setters' own guards,
     a gate's carried corner piece taking `corner_piece()` of its gate's
-    image, a DE bridge piece's frame (TASK-705) written by `set_variant()`;
+    image, a DE bridge piece's frame (TASK-705/722) written by `set_variant()`;
     `tests/test_region_transform.py`.
   - *Map mirroring's unit images*: `mirror_tools.plan_mirror_units()`, new
-    units only, no model guard; `tests/test_mirror_units.py`.
+    units only, no model guard, a gate's paired corner piece taking
+    `corner_piece()` of its gate's image; `tests/test_mirror_units.py`.
   - *Cycle Variant*: `UnitEditModel.set_variant()`, cyclable consts only
     (`descape/unit_variant.py`), never a wall, cliff or gate;
     `tests/test_unit_variant.py`, `tests/test_unit_model.py`. A script's
@@ -131,6 +133,12 @@ scope.
     `UnitEditModel.import_units()`, which refuses a document that had units),
     the rule table only (`unit_rule()`); `tests/test_legacy_convert.py`,
     `tests/test_legacy_convert_oracle.py`.
+  - *Copy from an id-mapped document* (TASK-766): `id_map.copy_view()`, a
+    mapped block's units only: `rotation` the drawn variant where
+    `drawn_variant_overrides()` gives one, `initial_animation_frame` that
+    variant for a frame-follows const; raises outside a view-only legacy
+    document in another game's id space, None with no map applied;
+    `tests/test_mapped_paste.py`.
   - Not an exception: a macro's replay (GH #321, `descape/viewer_macros.py`)
     drives the handlers a hand edit drives, and a call step runs the called
     macro's steps the same way, so each exception above keeps its
@@ -154,8 +162,10 @@ scope.
   and a pre-DE file's trees with the variant AoE2:DE's importer gives them
   (`legacy_import.drawn_rotation_overrides()`, off under a game whose art
   holds the stored variants), and an id-mapped file's one-look objects with
-  a spread variant (`id_map.drawn_variant_overrides()`); those are draw-only too, and
-  no write path may use them.
+  a spread variant (`id_map.drawn_variant_overrides()`) and its terrain
+  (`id_map.drawn_terrain_ids()`); those are draw-only too, and no write path
+  may use them (an Eyedropper pick is the user's input, `docs/WRITE_RULES.md`),
+  except the *Copy from an id-mapped document* exception above.
 - **The three exceptions to "a placed unit's `unit_const` never changes".**
   `UnitEditModel.set_unit_const()`,
   `UnitEditModel.replace_type()` and the id map's `apply()`/`restore()` are
@@ -180,7 +190,7 @@ scope.
     only; callers `batch_api._activate()` and
     `viewer_game_root.sync_id_map()` only, through `id_map.sync()`, plus
     the dev-only `tools/gen_aoe1_id_map_review_pack.py`, which never saves;
-    `tests/test_id_map.py`.
+    `tests/test_id_map.py`. A copy pastes its shown consts through `add()`.
   - Not exceptions: Map mirroring and a pasted region's turn, which `add()`
     new gates and objects.
 - Walls carry shapes, not facings: a wall graphic's five stored frames

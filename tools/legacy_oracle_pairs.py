@@ -9,7 +9,8 @@ real edit models and scenario_write.write_scenario(), and one with all four:
 
 - terrain: an L of one terrain along the upper-left edge, near the west tip
   (tile (0, 0)), its long leg on that edge and its short leg going inward;
-- elevation: a hill of up to two levels near the south tip, through elevation_tools;
+- elevation: a hill of up to two levels near the south tip, or on the flat open
+  land nearest it when water or units are there, through elevation_tools;
 - messages: Hints set to text with cp1252-only characters, Instructions
   to a text of a new length, which also rewrites the header's copy, and one
   field stored empty (no trailing NUL) to text, which is then saved without one;
@@ -55,6 +56,25 @@ def _l_tiles(width: int) -> list[tuple[int, int]]:
     return [(x, 0) for x in range(2, min(12, width))] + [(2, y) for y in range(1, 4)]
 
 
+def _hill_tile(loaded) -> tuple[int, int]:
+    """(4, height - 5), or the tile nearest it centring a flat, dry, unit-free 7x7 block, so the hill shows."""
+    mm = loaded.map_manager
+    start = (4, mm.map_height - 5)
+    units = [(u.x, u.y) for u in loaded.unit_manager.get_all_units()]
+
+    def open_ground(x: int, y: int) -> bool:
+        if any(abs(ux - x - 0.5) < 4.5 and abs(uy - y - 0.5) < 4.5 for ux, uy in units):
+            return False
+        block = [mm.get_tile(x + dx, y + dy) for dx in range(-3, 4) for dy in range(-3, 4)]
+        return len({t.elevation for t in block}) == 1 and not any(batch_api.is_water(t.terrain_id) for t in block)
+
+    tiles = sorted(
+        ((x, y) for x in range(3, mm.map_width - 3) for y in range(3, mm.map_height - 3)),
+        key=lambda t: (t[0] - start[0]) ** 2 + (t[1] - start[1]) ** 2,
+    )
+    return next((t for t in tiles if open_ground(*t)), start)
+
+
 def _edit(loaded, families) -> tuple[dict, list[str]]:
     """Applies each family's edit to `loaded`; returns write_scenario()'s model kwargs and what to look for."""
     mm = loaded.map_manager
@@ -71,12 +91,13 @@ def _edit(loaded, families) -> tuple[dict, list[str]]:
             "10 tiles along the upper-left edge from 2 tiles in, plus 3 tiles inward at its near end"
         )
     if legacy_write.ELEVATION in families:
-        x, y = 4, mm.map_height - 5
+        x, y = _hill_tile(loaded)
         target = min(mm.get_tile(x, y).elevation + HILL, legacy_write.max_elevation(loaded, 0))
         if target <= mm.get_tile(x, y).elevation:
             raise WriteBlockedError(f"tile ({x}, {y}) is already at this band's highest elevation")
         elevation_tools.set_tile_elevation(mm, x, y, target)
-        notes.append(f"elevation: a hill up to level {target} 4 tiles in from the map's south (bottom) tip, tile ({x}, {y})")
+        where = "4 tiles in from" if (x, y) == (4, mm.map_height - 5) else "on the flat open land nearest"
+        notes.append(f"elevation: a hill up to level {target} {where} the map's south (bottom) tip, tile ({x}, {y})")
     if legacy_write.MESSAGES in families:
         if not loaded.messages_write_supported:
             raise WriteBlockedError(f"{loaded.path.name}: its Messages section did not verify")
@@ -128,7 +149,7 @@ def _read_back(path: Path, families, source) -> list[str]:
         if back.map_manager.get_tile(x, y).terrain_id == source.map_manager.get_tile(x, y).terrain_id:
             problems.append("the terrain L did not read back")
     if legacy_write.ELEVATION in families:
-        x, y = 4, back.map_manager.map_height - 5
+        x, y = _hill_tile(source)
         if back.map_manager.get_tile(x, y).elevation <= source.map_manager.get_tile(x, y).elevation:
             problems.append("the hill did not read back")
     if legacy_write.MESSAGES in families:

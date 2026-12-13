@@ -22,6 +22,7 @@ from descape import (
     debug_log,
     diplomacy_fields,
     disables_fields,
+    gc_hold,
     legacy_write,
     option_fields,
     perf_trace,
@@ -354,6 +355,7 @@ class _ViewerOptionsMixin:
         with self._trigger_edit(model, f"Set {spec.label}") as m:
             m.set_exec_order(value)
 
+    @gc_hold.held
     @contextmanager
     def _option_edit(self, model: OptionsEditModel, field_id: str, label: str, pick=None):
         """Shared undo/redo wiring for one OptionsEditModel field edit:
@@ -621,6 +623,7 @@ class _ViewerOptionsMixin:
         self._apply_personality(player_id, key)
         QTimer.singleShot(0, self._repopulate_players)
 
+    @gc_hold.editing()
     def _apply_personality(self, player_id: int, key: str) -> bool:
         """Resolve the picked choice (reading its script and includes now),
         then one OptionsDiffRecord whose value is the choice key, so
@@ -849,6 +852,7 @@ class _ViewerOptionsMixin:
         self._refresh_camera_markers()
         self._regate_swap()  # Swap needs two players (GH #185)
 
+    @gc_hold.editing()
     def set_player_field(self, spec, player_id: int, value: int | str) -> None:
         """PlayersPanel's one callback: the user set `spec` to raw `value`
         for `player_id`. Every Players mode row rides the same
@@ -1096,6 +1100,7 @@ class _ViewerOptionsMixin:
             return
         dialog.exec_()
 
+    @gc_hold.editing()
     def set_disabled_ids(self, changes: Mapping[tuple[str, int], Sequence[int]]) -> None:
         """DisablesDialog's one callback: every list the user changed, in one
         call, applied as ONE undo step.
@@ -1211,6 +1216,7 @@ class _ViewerOptionsMixin:
             return plan.reason, False
         return plan.summary(), True
 
+    @gc_hold.editing()
     def swap_players(self, a: int, b: int, opts: player_swap.SwapOptions) -> bool:
         """Swap P`a` and P`b` as one undo step. Ensures only the models the plan
         writes, and re-plans when one was just built so its overlay is the one applied."""
@@ -1611,6 +1617,7 @@ class _ViewerOptionsMixin:
             self._log_status(f"Message field {field_id} not set: {e}", level=debug_log.WARNING)
             self._repopulate_messages()
 
+    @gc_hold.held
     @contextmanager
     def _messages_edit(self, model: MessagesEditModel, field_id: str, label: str):
         """Shared undo/redo wiring for one MessagesEditModel field edit, the

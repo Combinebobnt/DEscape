@@ -363,6 +363,9 @@ def test_walls_gates_and_cliffs_refuse_and_name_their_tool() -> None:
     cliff = min(unit_kind.cliff_consts())
     assert "Unit Shape" in is_refused_const(STONE_WALL)
     assert all(is_refused_const(c) for c in unit_sprites.wall_family_consts())
+    # The brush returns to the event loop before its flush, so a brushable connector would leave
+    # a reshaped neighbour's old shape on a level rebuilt in between (TASK-031.43).
+    assert all(is_refused_const(c) for c in unit_sprites.wall_connector_consts())
     assert "Place Unit" in is_refused_const(STONE_GATE)
     assert "Cliff tool" in is_refused_const(cliff)
     for const in (OAK, DEER, VILLAGER, HOUSE, FARM, MOUNTAIN):

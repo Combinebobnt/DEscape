@@ -540,3 +540,79 @@ def test_a_rotated_gates_piece_splices_repaint_like_a_fresh_render():
         assert np.array_equal(turned, _rebuilt_canvas(window))
     finally:
         _close(window)
+
+
+# --- TASK-589: a pasted region's turn and Reassign Units keep the pieces their gate's ---------
+
+
+def test_a_pasted_regions_turn_gives_the_pieces_the_turned_gates_corner():
+    from descape import gate_orientation
+    from descape.placement_rules import gate_companions
+
+    window, _gate, _pieces = _pieces_window(box=False)
+    try:
+        window.on_region_selected((25, _ROW, 29, _ROW + 1))
+        window.copy_region()
+        before = {id(u) for units in window.scenario.unit_manager.units for u in units}
+        window.on_hover((25, 30))
+        window.paste_region()
+        assert window._paste_move is not None, _last_status(window)
+
+        def pasted():
+            return [u for u in window.scenario.unit_manager.units[PLAYER] if id(u) not in before]
+
+        first = sorted(_states(pasted()))
+        window.on_region_transform("r")
+        units = pasted()
+        (turned,) = [u for u in units if gate_orientation.is_gate(u.unit_const) and u.unit_const not in (CORNER, CORNER_Y)]
+        assert turned.unit_const == GATE_Y, _last_status(window)
+        new_pieces = [u for u in units if u is not turned and u.unit_const in (CORNER, CORNER_Y)]
+        assert [p.unit_const for p in new_pieces] == [gate_orientation.corner_piece(GATE_Y)] * 2
+        assert sorted(map(id, gate_companions(window.scenario, turned))) == sorted(map(id, new_pieces))
+
+        window.undo()
+        assert sorted(_states(pasted())) == first
+    finally:
+        _close(window)
+
+
+def _set_owner(window, unit, player: int) -> None:
+    entry = window.map_view._unit_index.entry_for_key((PLAYER, unit.reference_id))
+    window.units_panel.show_unit(entry)
+    combo = window.units_panel.unit_field_editors["player"]
+    combo.setCurrentIndex(combo.findData(player))
+
+
+def _owners(window, units) -> list[int]:
+    return [next(p for p, owned in enumerate(window.scenario.unit_manager.units) if any(u is o for o in owned)) for u in units]
+
+
+@pytest.mark.parametrize("with_pieces", [False, True])
+def test_the_owner_field_on_a_gate_takes_its_pieces_in_one_record(with_pieces):
+    window, gate, pieces = _pieces_window(box=False)
+    try:
+        records = len(window.edit_history.records)
+        _select_units(window, [gate, *pieces] if with_pieces else [gate])
+        _set_owner(window, gate, 2)
+        assert _owners(window, [gate, *pieces]) == [2, 2, 2], _last_status(window)
+        assert len(window.edit_history.records) == records + 1
+        expected = "Reassigned 1 units" if with_pieces else "Reassigned unit"
+        assert _last_status(window) == f"{expected} to Player 2 (2 corner pieces)"
+        window.undo()
+        assert _owners(window, [gate, *pieces]) == [PLAYER] * 3
+    finally:
+        _close(window)
+
+
+def test_finds_reassign_on_a_gate_takes_its_pieces():
+    window, gate, pieces = _pieces_window(box=False)
+    try:
+        records = len(window.edit_history.records)
+        window._find_reassign_keys([(PLAYER, gate.reference_id)], PLAYER)
+        assert len(window.edit_history.records) == records, "its own owner: nothing changes"
+        window._find_reassign_keys([(PLAYER, gate.reference_id)], 2)
+        assert _owners(window, [gate, *pieces]) == [2, 2, 2]
+        assert len(window.edit_history.records) == records + 1
+        assert _last_status(window) == "Reassigned 1 units to Player 2 (2 corner pieces)"
+    finally:
+        _close(window)

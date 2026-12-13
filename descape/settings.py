@@ -2461,15 +2461,34 @@ def set_text_box_lines(key: str, lines: int | None) -> None:
     _save_config(config)
 
 
-# File > Open Recent. Most-recently-opened first; capped rather than
-# unbounded so the submenu (and the config file) can't grow forever.
-MAX_RECENT_FILES = 10
+# File > Open Recent. Most-recently-opened first; capped (Settings > General)
+# so the submenu and the config file can't grow forever.
+RECENT_FILES_MIN, RECENT_FILES_MAX, RECENT_FILES_DEFAULT = 1, 50, 10
 
 _recent_files: list[str] | None = None
+_max_recent_files: int | None = None
+
+
+def get_max_recent_files() -> int:
+    global _max_recent_files
+    if _max_recent_files is None:
+        raw = _load_config().get("max_recent_files")
+        value = raw if _is_int(raw) else RECENT_FILES_DEFAULT
+        _max_recent_files = max(RECENT_FILES_MIN, min(RECENT_FILES_MAX, value))
+    return _max_recent_files
+
+
+def set_max_recent_files(value: int) -> None:
+    """Lowering it shortens get_recent_files() at once; the stored list is trimmed at the next open, so Cancel loses nothing."""
+    global _max_recent_files
+    _max_recent_files = max(RECENT_FILES_MIN, min(RECENT_FILES_MAX, int(value)))
+    config = _load_config()
+    config["max_recent_files"] = _max_recent_files
+    _save_config(config)
 
 
 def get_recent_files() -> list[str]:
-    """Up to MAX_RECENT_FILES most-recently-opened scenario paths, most
+    """Up to get_max_recent_files() most-recently-opened scenario paths, most
     recent first. Empty if none yet. Existence isn't checked here -- the
     menu that renders this list filters missing files itself, so this stays
     a pure read of what was persisted."""
@@ -2477,21 +2496,21 @@ def get_recent_files() -> list[str]:
     if _recent_files is None:
         raw = _load_config().get("recent_files", [])
         if isinstance(raw, list):
-            _recent_files = [p for p in raw if isinstance(p, str)][:MAX_RECENT_FILES]
+            _recent_files = [p for p in raw if isinstance(p, str)][:RECENT_FILES_MAX]
         else:
             _recent_files = []
-    return _recent_files
+    return _recent_files[: get_max_recent_files()]
 
 
 def add_recent_file(path: Path) -> None:
     """Moves path to the front of the recent-files list, deduplicating
     against any existing entry for the same path and capping at
-    MAX_RECENT_FILES."""
+    get_max_recent_files()."""
     global _recent_files
     resolved = str(path)
     files = [p for p in get_recent_files() if p != resolved]
     files.insert(0, resolved)
-    _recent_files = files[:MAX_RECENT_FILES]
+    _recent_files = files[: get_max_recent_files()]
     config = _load_config()
     config["recent_files"] = _recent_files
     _save_config(config)

@@ -213,6 +213,7 @@ def test_after_an_elevation_edit_a_pooled_repaint_equals_a_fresh_serial_cache(
 
 
 @pytest.mark.parametrize("kind", ["stepped", "sloped"])
+@pytest.mark.quick_keep(kind="sloped")
 def test_a_pooled_blended_canvas_equals_the_numpy_backends(
     native_kernel, blend_install, pool, kernel_threads, kind,  # noqa: F811
 ):

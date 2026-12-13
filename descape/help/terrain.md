@@ -52,7 +52,7 @@ The mouse wheel's brush size binding and the Increase Tool Value and Decrease To
 The Cliff tool's options pick a Cliff family, a Piece and a Frame, with a preview beside them. Hovering the map shows what a click would place.
 
 - Click to place one piece, centred on the tile.
-- Drag to lay a connected run in the picked family. The drag direction sets which way the cliff face points. Start the drag on an existing cliff to continue it as one wall; the piece it joins is reshaped to fit where the family allows.
+- Drag to lay a connected run in the picked family. A straight run shows the rock face whichever way you drag it, as in the game; a run keeps its face on one side through its turns, so a leg turned the other way can come out as the low back ridge. Start the drag on an existing cliff to continue it as one wall; the piece it joins is reshaped to fit where the family allows.
 - Right-click or right-drag erases cliffs. A run left with one neighbour gets its end cap back.
 - A placed cliff removes the trees under it, in the same undo step. Other objects under it stay.
 
@@ -70,6 +70,8 @@ A selected region shows small square handles on its corners and edges: drag one 
 
 **Edit > Copy Region** copies the region's terrain, elevation and units. **Edit > Paste Region** pastes them at the tile under the cursor, as one undo step. While Select is the tool, the Terrain, Elevation and Units ticks on the Tool Options row choose what a paste writes.
 
+A region copied from an Age of Empires or Age of Empires: Definitive Edition scenario shown with Return of Rome's data pastes only into a Return of Rome scenario, with the terrain and objects it showed; objects with no match are left out, and its walls always take the shape their new neighbours give them.
+
 A region you have just pasted stays live until your next edit:
 
 - Drag inside it with Select to move it.
@@ -77,7 +79,7 @@ A region you have just pasted stays live until your next edit:
 - Drag the round knob above it with Select: the outline shows the turn, snapped to quarter turns, and releasing makes it. Esc or a right click during the drag cancels.
 - **Edit > Flip Selection** mirrors it across its own edges: **Flip West ↔ North** or **Flip West ↔ South** swaps those two corners, and the region keeps its place and shape.
 
-Walls, gates, bridges (except the DE bridge's 1x1 pieces), chains, longhouses, blockers and unit facings turn with the block (a bridge's end pieces stay at its ends), and pasted walls join the walls they land beside. Each move, turn and flip is its own undo step, and undoing one leaves the paste live where it was, selected, so you can keep moving or turning it from there; Redo steps forward the same way.
+Walls, gates, bridges, chains, longhouses, blockers and unit facings turn with the block (a bridge's end pieces stay at its ends, and a gate's corner pieces stay on its ends), and pasted walls join the walls they land beside. Each move, turn and flip is its own undo step, and undoing one leaves the paste live where it was, selected, so you can keep moving or turning it from there; Redo steps forward the same way.
 
 A selected region that you did not just paste is flipped or turned in place: **Edit > Flip Selection** mirrors it, and **Edit > Rotate Selection** (any of its turn entries) turns it a quarter turn, as long as no units are selected in Units mode. Its terrain, its elevation and the units standing on it move together, and the units stay the same units, so triggers that name them still work. A region that is not square turns about its own centre: the tiles it no longer covers keep what they had, and the selection follows the turned rectangle. Ctrl+drag inside the region to move it the same way, and once you have flipped, turned or moved it a plain drag inside moves it too: the tiles it leaves keep their terrain and elevation, and walls it carries join their new neighbours, reshaping the walls beside where they left and landed. Its units stay the same units, and a move onto another unit is refused unless Free placement is ticked. A run of flips, turns and moves is one undo step; press Enter to keep it, or Esc to put the region back as it was. A macro does not record a run of flips and turns that includes a move. The turn or move is refused if part of the region would leave the map, on a map that is not square, or where the file's terrain can't be edited. The mouse wheel's rotate binding still turns only a just-pasted region; the round knob above the region turns it in place too.
 

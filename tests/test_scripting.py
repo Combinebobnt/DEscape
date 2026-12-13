@@ -93,6 +93,7 @@ class Doc:
         model = self.run.model
         if model is not None:
             model._check_alignment()
+            model._check_states(range(9))
             assert not model.has_edits
             # The edit is closed: the next one can open.
             model.begin_unit_edit([0])

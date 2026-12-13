@@ -846,6 +846,36 @@ def test_a_turned_or_flipped_de_bridge_end_takes_its_sibling_and_its_turned_fram
         _close(window)
 
 
+def test_a_turned_square_de_bridge_piece_changes_only_its_frame(monkeypatch):
+    """TASK-722: Rotate Group ↻ (r) on a 1839 end at frame 0 (inward +x) and
+    a 1847 rail at frame 0 (edge -y) gives frames 3 (+y) and 3 (+x), through
+    set_variant() alone; Esc restores both."""
+    from PyQt5.QtCore import Qt
+
+    window = _units_window()
+    try:
+        window.unrestricted_check.setChecked(True)
+        end, rail = _add(window, [(1, 1839, 40.5, 40.5, 0.0, None), (1, 1847, 41.5, 40.5, 0.0, None)])
+        ids = (end.reference_id, rail.reference_id)
+        _select(window, [end, rail])
+        before = _state(window)
+        model = window.unit_edits
+        calls = []
+        for name in ("set_unit_const", "set_variant"):
+            real = getattr(model, name)
+            monkeypatch.setattr(model, name, lambda *a, _n=name, _r=real, **k: (calls.append(_n), _r(*a, **k))[1])
+        window.rotate_group_cw_action.trigger()
+        assert (end.unit_const, end.rotation, rail.unit_const, rail.rotation) == (1839, 3.0, 1847, 3.0)
+        assert (end.reference_id, rail.reference_id) == ids
+        assert calls == ["set_variant", "set_variant"]
+        assert "kept their orientation" not in _last_status(window)
+        _key(window, Qt.Key_Escape)
+        assert _state(window) == before
+    finally:
+        window.unrestricted_check.setChecked(False)
+        _close(window)
+
+
 def test_a_turned_mole_is_counted_as_kept_with_the_status_naming_why():
     """The mole has no transposed sibling (TASK-329), so a quarter turn keeps its
     const and the status log counts it."""

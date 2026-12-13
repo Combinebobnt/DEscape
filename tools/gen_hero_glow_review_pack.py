@@ -160,11 +160,19 @@ def _inject_offset():
 def _inject_unoccluded():
     """Each ring painted again after whatever sprite is in front of it, so no
     later sprite covers it."""
-    real = render_sprites.sprite_draws_by_anchor
+    real = render_sprites.sprite_draws_by_anchor_sliced
 
-    def over(*args, **kwargs):
-        layer = real(*args, **kwargs)
-        order = sorted(layer.by_anchor, key=lambda k: (k[1], k[0]))
+    def walk(*args, **kwargs):
+        # The chunk caches build layers through this sliced walk, memo-backed, so it returns (layer, memo).
+        result = yield from real(*args, **kwargs)
+        if isinstance(result, render_sprites.SpriteLayer):
+            return over(result)
+        layer, memo = result
+        return over(layer), memo
+
+    def over(layer):
+        # iso_geometry.depth_order()'s paint order, so the copy lands on the key painted last.
+        order = sorted(layer.by_anchor, key=lambda k: (k[1] - k[0], k[0]))
         by_anchor = {k: list(v) for k, v in layer.by_anchor.items()}
         bboxes = dict(layer.bboxes)
         for key in order:
@@ -182,7 +190,7 @@ def _inject_unoccluded():
                 bboxes[last] = (min(lb[0], bx[0]), min(lb[1], bx[1]), max(lb[2], bx[2]), max(lb[3], bx[3]))
         return dataclasses.replace(layer, by_anchor=by_anchor, bboxes=bboxes)
 
-    return RENDER, "sprite_draws_by_anchor", over
+    return RENDER, "sprite_draws_by_anchor_sliced", walk
 
 
 def _inject_no_glow():

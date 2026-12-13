@@ -307,7 +307,7 @@ def write_probe(source: Path, out: Path) -> Path:
 def copy_to_game(path: Path) -> Path:
     folder = game_folder()
     if folder is None:
-        raise SystemExit("no game profile resolves (set it in Settings > Mods); nothing copied")
+        raise SystemExit("no game profile resolves (set it in Settings > Game); nothing copied")
     target = folder / GAME_NAME
     _refuse_subscribed(target)
     folder.mkdir(parents=True, exist_ok=True)

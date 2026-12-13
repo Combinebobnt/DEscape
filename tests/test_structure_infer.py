@@ -615,3 +615,15 @@ def test_the_report_lists_the_path_a_retried_edit_abandoned() -> None:
     emitted = si.emit(si.apply_edit(base_structure(), kept), result, [], "9.9", "9.8")
     comment = emitted["S"]["structs"]["Item"]["retrievers"]["new"]["comment"]
     assert comment == "Inferred for 9.9 from 9.8 (insert s8; retried after a dead end, see INFERRED.md)"
+
+
+def test_changed_blocks_stop_at_the_base() -> None:
+    unit = ("Units", "PlayerUnitsStruct", "UnitStruct")
+    trigger = ("Triggers", "TriggerStruct")
+    changed = si.changed_blocks("1.58")
+    assert {unit, trigger, (*trigger, "ConditionStruct"), (*trigger, "EffectStruct")} <= changed
+    never = {("Triggers", "VariableStruct"), ("Files", "AIError"), ("Files", "AI2Struct"), ("BackgroundImage", "BitMapInfoStruct")}
+    assert not never & changed
+    # UnitStruct first changed in 1.54: hiding it must not let the hidden bump mark it.
+    assert unit not in si.changed_blocks("1.53") and unit in si.changed_blocks("1.54")
+    assert si.changed_blocks("x") == si.changed_blocks(si.known_versions()[-1])

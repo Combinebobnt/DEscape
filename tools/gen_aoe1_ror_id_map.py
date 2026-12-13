@@ -26,8 +26,15 @@ which one hit (`how`):
 - `fallback`: in class 11 a corpse for a `Dead_*` object, else an invisible
   object; otherwise _CLASS_FALLBACK, else the lowest visible row of the class.
 
+The `terrains` section (TASK-769) has a row for every named AoE:DE terrain
+id (0-37), drawn (descape/id_map.py's drawn_terrain_ids()) and written by a mapped copy's tiles: `hand`
+(_HAND_TERRAINS), `same` for AoE1's own ids 0-22, whose art Return of Rome
+draws there, and `name` (words equal to AoE1's name, or to a Return of Rome
+code past its first 38 ids). A hand or name row never targets a farm,
+foundation, construction, hidden, obsolete or untextured terrain.
+
 Reads the shipped descape/aoe1/ and descape/ror/ object catalogs and terrain
-unit maps, the 1997 install's string DLLs, AoE2:DE's English strings file
+unit maps, Return of Rome's terrain texture map and classes, the 1997 install's string DLLs, AoE2:DE's English strings file
 (Return of Rome's names) and AoE:DE's empires.dat and English strings. It is
 not one of tools/regen_game_data.py's generators: run it by hand after
 either game's tables are regenerated; tests/test_id_map.py then checks every
@@ -51,7 +58,7 @@ sys.path.insert(0, str(REPO))
 
 import _dat45
 
-from descape import legacy_content
+from descape import id_map, legacy_content
 
 DE_STRINGS = Path("resources/en/strings/key-value/key-value-strings-utf8.txt")
 AOE1_DLLS = ("language.dll", "languagex.dll")
@@ -109,6 +116,23 @@ _CLASS_FALLBACK: dict[int, int] = {
     TREE: 411,  # Tree (Oak Forest)
 }
 HOWS = ("hand", "unit", "forest", "name", "name-nonum", "same-id", "fallback")
+
+# Terrain id -> (Return of Rome terrain id, reason), ahead of the same and name keys (TASK-769).
+_HAND_TERRAINS: dict[int, tuple[int, str]] = {
+    21: (19, "Pine Edge: RoR's 21 is Snow Forest; Pine Forest"),
+    **dict.fromkeys((24, 25), (41, "Grass Sand 1/2: sandy grass, RoR's Savannah")),
+    26: (102, "Sand Rocky: RoR's Desert, Gravel"),
+    **dict.fromkeys((27, 34), (6, "Sand Plain/Sand Dunes: AoE1's Desert art (g_des)")),
+    28: (12, "Grass Gravel: grass first, RoR's Grass 2"),
+    29: (70, "Gravel: RoR's Gravel Default"),
+    30: (76, "Grass Dirt: grassy dirt, RoR's Dirt Mud (g_gr4)"),
+    32: (24, "Road Stone: RoR's Road"),
+    33: (78, "Road Sand: sand-coloured road, RoR's Road, Gravel (Desert)"),
+    36: (88, "Forest Mesopotamian: AoE:DE gives it 35's ground texture and minimap colour"),
+    37: (13, "Forest Oasis: AoE:DE gives it 13's ground texture and minimap colour"),
+}
+# A `name` terrain row's RoR side: AoE1's own names below this id, RoR codes from it up.
+_FIRST_NEW_ROR_TERRAIN = 38
 
 
 def _load(path: Path):
@@ -220,6 +244,46 @@ class Matcher:
         return "fallback", self._fallback(k)
 
 
+def _words(text: str) -> tuple[str, ...]:
+    return tuple(sorted(set(re.findall(r"[a-z0-9]+", text.lower()))))
+
+
+def terrain_targets(ror_terrains: dict, ror_textures: dict, ror_classes: dict) -> set[int]:
+    """RoR terrains a hand or name row may draw: textured, not hidden or obsolete, not excluded."""
+    return {
+        int(k) for k, v in ror_terrains.items()
+        if k in ror_textures and not v.get("hidden") and "OBSOLETE" not in v["code"]
+        and ror_classes.get(k, {}).get("family") != "obsolete" and int(k) not in id_map.EXCLUDED_TERRAIN_TARGETS
+    }
+
+
+def terrain_rows(aoede_names: list[str], aoe1_terrains: dict, ror_terrains: dict, targets: set[int]) -> dict[str, dict]:
+    """A row for every named AoE:DE terrain id: `hand`, then `same` for AoE1's own
+    ids (RoR draws AoE1's art there), then `name` (sorted lowercase words equal
+    to AoE1's name or to a target RoR code at _FIRST_NEW_ROR_TERRAIN and up)."""
+    by_words: dict[tuple[str, ...], int] = {}
+    for k in sorted(aoe1_terrains, key=int):
+        by_words.setdefault(_words(aoe1_terrains[k]["code"]), int(k))
+    for k in sorted(t for t in targets if t >= _FIRST_NEW_ROR_TERRAIN):
+        by_words.setdefault(_words(ror_terrains[str(k)]["code"]), k)
+    rows = {}
+    for tid, name in enumerate(aoede_names):
+        if not name:
+            continue
+        if tid in _HAND_TERRAINS:
+            how, target = "hand", _HAND_TERRAINS[tid][0]
+        elif str(tid) in aoe1_terrains:
+            how, target = "same", tid
+        elif _words(name) in by_words:
+            how, target = "name", by_words[_words(name)]
+        else:
+            raise SystemExit(f"terrain {tid} {name!r}: no row; add a _HAND_TERRAINS entry")
+        if how != "same" and target not in targets:
+            raise SystemExit(f"terrain {tid} {name!r}: {how} target {target} is not a drawable RoR terrain")
+        rows[str(tid)] = {"ror": target, "how": how}
+    return rows
+
+
 def aoede_entries(aoede_install: Path, aoe1: dict) -> dict[str, dict]:
     """Catalog-shaped entries for the ids AoE:DE's empires.dat adds past the 1997 catalog."""
     dat, strings_file = aoede_install / _dat45.DAT, aoede_install / _dat45.STRINGS
@@ -239,6 +303,8 @@ def build(aoe1_install: Path, aoe2de_install: Path, aoede_install: Path) -> tupl
         "ror_catalog": REPO / "descape/ror/object_catalog.json",
         "aoe1_scatter": REPO / "descape/aoe1/terrain_unit_map.json",
         "ror_scatter": REPO / "descape/ror/terrain_unit_map.json",
+        "ror_textures": REPO / "descape/ror/terrain_texture_map.json",
+        "ror_terrain_classes": REPO / "descape/ror/terrain_classes.json",
     }
     strings_file = aoe2de_install / DE_STRINGS
     if not strings_file.is_file():
@@ -260,6 +326,13 @@ def build(aoe1_install: Path, aoe2de_install: Path, aoede_install: Path) -> tupl
             units[k] = {"ror": int(target), "how": how}
             if k in aoede:
                 units[k].update({"from": "aoede", "class": aoede[k]["class"]})
+    ror_terrains = _load(tables["ror_catalog"])["terrains"]
+    targets = terrain_targets(
+        ror_terrains, _load(tables["ror_textures"])["mapping"], _load(tables["ror_terrain_classes"])["classes"]
+    )
+    terrains = terrain_rows(
+        _dat45.terrains(aoede_install / _dat45.DAT), _load(tables["aoe1_catalog"])["terrains"], ror_terrains, targets
+    )
     source = {name: _sha256(path) for name, path in tables.items()}
     source["aoe2de_strings"] = _sha256(strings_file)
     source["aoede_dat"] = _sha256(aoede_install / _dat45.DAT)
@@ -270,8 +343,10 @@ def build(aoe1_install: Path, aoe2de_install: Path, aoede_install: Path) -> tupl
             source[dll] = _sha256(found)
     table = {
         "_comment": "AoE1 (and AoE:DE) object id -> the Return of Rome id that shows it, and the key that "
-                    "matched (tools/gen_aoe1_ror_id_map.py). Factual id correspondence, no game text.",
+                    "matched (tools/gen_aoe1_ror_id_map.py); terrains likewise, drawn and written by a mapped copy. Factual id "
+                    "correspondence, no game text.",
         "_source": source,
+        "terrains": terrains,
         "units": units,
     }
     return table, matcher
@@ -284,6 +359,8 @@ def report(table: dict, matcher: Matcher, scenarios: list[Path]) -> str:
     rows = collections.Counter(row["how"] for row in table["units"].values())
     missing = sorted((k for k in matcher.a if k not in table["units"]), key=int)
     lines += [f"Catalog rows by key: {dict(rows)}; no row: {missing}", ""]
+    terrain_by = collections.Counter(row["how"] for row in table["terrains"].values())
+    lines += [f"Terrain rows by key: {dict(terrain_by)}", ""]
     seen, total = set(), collections.Counter()
     lines += ["| File | Units | Ids | " + " | ".join(HOWS) + " | no row |", "|" + "---|" * (len(HOWS) + 4)]
     for path in scenarios:
@@ -323,6 +400,7 @@ def main() -> None:
     args.out.parent.mkdir(parents=True, exist_ok=True)
     args.out.write_text(json.dumps(table, indent=1, sort_keys=True) + "\n", encoding="utf-8")
     print(f"wrote {args.out}: {len(table['units'])} rows {dict(collections.Counter(r['how'] for r in table['units'].values()))}")
+    print(f"  {len(table['terrains'])} terrain rows {dict(collections.Counter(r['how'] for r in table['terrains'].values()))}")
     if args.report:
         args.report.write_text(report(table, matcher, args.scenarios), encoding="utf-8")
         print(f"wrote {args.report}")

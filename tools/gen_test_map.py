@@ -587,7 +587,9 @@ def _build_mosaic(m: _Map, region: Region) -> None:
             m.layer(x, y, rng.choice(palette))
 
 
-def _stroke(m: _Map, const: int, press: tuple[int, int], steps, frame: int = 0, *, truncates: bool = False) -> list:
+def _stroke(
+    m: _Map, const: int, press: tuple[int, int], steps, frame: int = 0, *, truncates: bool = False, side: int | None = None
+) -> list:
     """A Cliff tool stroke, committed as viewer._commit_cliff_stroke() does: joins rewritten, then nodes added.
 
     Every path node must be placed, and resolved unless it is a lone piece (which keeps the picker's
@@ -595,7 +597,8 @@ def _stroke(m: _Map, const: int, press: tuple[int, int], steps, frame: int = 0, 
     (a run drawn off the map edge on purpose) may come up short."""
     existing = cliff_chain.existing_cliffs(m.scenario, MAP_SIZE, MAP_SIZE)
     stroke = cliff_chain.ChainStroke(
-        map_width=MAP_SIZE, map_height=MAP_SIZE, existing=existing, fallback_const=const, fallback_frame=frame
+        map_width=MAP_SIZE, map_height=MAP_SIZE, existing=existing, fallback_const=const, fallback_frame=frame,
+        side=side,
     )
     stroke.set_path(press, list(steps))
     nodes = stroke.nodes()
@@ -618,11 +621,12 @@ def _stroke(m: _Map, const: int, press: tuple[int, int], steps, frame: int = 0, 
 def _build_cliffs(m: _Map, region: Region) -> None:
     x0, y0 = region.x0, region.y0
     default, desert, snow, limestone, short_marble, terrace = SHAPED_CLIFF_FAMILIES
-    # Straight runs both axes, each in both drag directions (the two facings, tall and thin).
+    # Straight runs both axes, each in both drag directions; the reversed ones forced onto side 1
+    # (a free straight drag is front-facing either way), so both facings, tall and thin, stay covered.
     _stroke(m, default, (x0 + 4, y0 + 2), [E] * 4)
-    _stroke(m, default, (x0 + 20, y0 + 6), [W] * 4)
+    _stroke(m, default, (x0 + 20, y0 + 6), [W] * 4, side=1)
     _stroke(m, terrace, (x0 + 2, y0 + 10), [S] * 4)
-    _stroke(m, terrace, (x0 + 6, y0 + 26), [N] * 4)
+    _stroke(m, terrace, (x0 + 6, y0 + 26), [N] * 4, side=1)
     # Both corner directions, a closed loop, and a run continued off an existing end cap (a join).
     # The snow corner's north run stops 2 tiles short of the desert run's foot.
     _stroke(m, desert, (x0 + 12, y0 + 12), [E, E, E, S, S, S])
@@ -746,8 +750,8 @@ def _build_edge_s(m: _Map, region: Region) -> None:
 
 
 def _build_edge_w(m: _Map, region: Region) -> None:
-    # Pressed so the second piece lands on x 0: a run truncates at its first off-map node.
-    _stroke(m, SHAPED_CLIFF_FAMILIES[0], (4, region.y0 + 4), [W] * 4, truncates=True)
+    # Pressed so the second (thin, side 1) piece lands on x 0: a run truncates at its first off-map node.
+    _stroke(m, SHAPED_CLIFF_FAMILIES[0], (4, region.y0 + 4), [W] * 4, truncates=True, side=1)
     m.add_on(1, HOUSE, 0, region.y0 + 12)
     for k in range(3):
         m.add(1, MILITIA, 0.0, region.y0 + 18.5 + k)

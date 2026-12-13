@@ -429,6 +429,11 @@ WARNING_TEXT: dict[str, WarningText] = {
         "1 building is drawn with the default look for some civilizations",
         "{n} buildings are drawn with the default look for some civilizations",
     ),
+    "unit_art": WarningText(
+        "unit",
+        "1 unit is drawn with the default look for some civilizations",
+        "{n} units are drawn with the default look for some civilizations",
+    ),
     "footprint": WarningText(
         "unit",
         "1 object takes up one tile for selection and placement, maybe less than in the game: leave room around it",

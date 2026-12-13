@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from descape import key_tips
 from descape.trigger_model import (
     id_order_to_edge,
     ids_follow_display_order,
@@ -54,7 +55,7 @@ class _TriggerPanelButtonsMixin:
             strict=True,
         ):
             button.setEnabled(not reason)
-            button.setToolTip(tip + reason)
+            key_tips.set_tip(button, tip + reason)
 
         self.picker_add_button.setEnabled(picking and self._picked() is not None)
 
@@ -266,8 +267,8 @@ class _TriggerPanelButtonsMixin:
         if down and down_on:
             down = down[:-1] + ": Ctrl+click gathers the selection here)"
         up_tip, down_tip = self._move_tips()[:2]
-        self.trigger_move_up_button.setToolTip(up_tip + up)
-        self.trigger_move_down_button.setToolTip(down_tip + down)
+        key_tips.set_tip(self.trigger_move_up_button, up_tip + up)
+        key_tips.set_tip(self.trigger_move_down_button, down_tip + down)
 
     _SECTION_UP_TIP = "Move the selected trigger's whole section above the section before it"
     _SECTION_DOWN_TIP = "Move the selected trigger's whole section below the section after it"

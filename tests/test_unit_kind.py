@@ -435,38 +435,55 @@ def test_the_obstacle_split_matches_its_measured_corpus_placements(corpus_files,
     assert n_obstacles >= floor, n_obstacles
 
 
+# Invisible consts placed per examples/ file (GH #53's table, re-measured per file 2026-12-12): a
+# file not listed here is skipped, so a new corpus file needs no re-pin. FLARE4 (697) is one
+# R4_LeLoi_4 cluster; EMPTY_TC_ANNEX is 890.
+_INVISIBLE_PER_FILE: dict[str, dict[int, int]] = {
+    "0_June_Event_Scenario.aoe2scenario": {1291: 1},
+    "2_Joan_coop_1_v0_13.aoe2scenario": {837: 31, 1291: 2},
+    "2_Joan_coop_2_v0_15.aoe2scenario": {},
+    "2_Joan_coop_3_v0_14.aoe2scenario": {1291: 1},
+    "2_Joan_coop_4_v0_13.aoe2scenario": {1291: 1},
+    "2_Joan_coop_5_v0_13.aoe2scenario": {1291: 2},
+    "2_Joan_coop_6_v0_14.aoe2scenario": {1291: 6},
+    "8tp3w9j.aoe2scenario": {1291: 8},
+    "C2_ElCid_coop_1_v0_16.aoe2scenario": {837: 2},
+    "C2_ElCid_coop_2_v0_13.aoe2scenario": {1291: 1},
+    "C2_ElCid_coop_3_v0_12.aoe2scenario": {},
+    "C2_ElCid_coop_4_v0_13.aoe2scenario": {},
+    "C2_ElCid_coop_5_v0_14.aoe2scenario": {837: 21, 1291: 1},
+    "C2_ElCid_coop_6_v0_13.aoe2scenario": {},
+    "F7_2_Dos Pilas (648).aoe2scenario": {837: 270},
+    "F7_3_York (865).aoe2scenario": {837: 71, 890: 9},
+    "R4_LeLoi_4.aoe2scenario": {697: 230, 837: 54, 890: 1, 1291: 2, 1776: 9},
+    "atilla_1_scn_resaved.aoe2scenario": {837: 5},
+    "blank_map.aoe2scenario": {},
+    "old-allies-final-v2.aoe2scenario": {837: 5, 1774: 50, 1775: 3, 1776: 27, 2423: 16, 2424: 21},
+    "ring75_v0_scx_resaved.aoe2scenario": {},
+    "task556_game_saved.aoe2scenario": {},
+}
+
+
 @pytest.mark.corpus
 def test_the_invisible_set_matches_its_measured_corpus_placements(corpus_files, request) -> None:
-    """Re-measures the GH #53 plan's placement table (2026-09-21, 20 files)
-    rather than trusting it. The exact counts need --corpus-full; the corpus
-    subset only checks no unexpected invisible const is placed."""
+    """Every pinned corpus file places exactly its measured invisible consts, and no file places
+    an invisible const outside the known classes. Unpinned files are checked for the latter only."""
     from collections import Counter
 
     from descape.scenario_io import load_map_and_units
 
     conftest.require_reference_corpus(request.config)
     invisible = unit_kind.invisible_consts()
-    placed: Counter[int] = Counter()
-    files: Counter[int] = Counter()
+    measured = {}
     for path in corpus_files:
-        loaded = load_map_and_units(path)
-        seen = {u.unit_const for u in loaded.unit_manager.get_all_units() if u.unit_const in invisible}
-        for unit in loaded.unit_manager.get_all_units():
-            if unit.unit_const in invisible:
-                placed[unit.unit_const] += 1
-        files.update(seen)
-
-    assert set(placed) <= INVISIBLE_OBJECTS | MAP_REVEALERS | BLOCKERS | {EMPTY_TC_ANNEX, FLARE4}, placed
-    if not request.config.getoption("--corpus-full"):
-        assert placed, "the corpus subset carries revealers; this test would prove nothing"
-        return
-    assert placed[837] == 459 and files[837] == 8
-    assert placed[1774] == 50 and placed[1775] == 3
-    assert placed[1776] == 36 and placed[2424] == 21 and placed[2423] == 16
-    # 1291 re-measured 2026-09-26 over 21 files (8tp3w9j adds 8); FLARE4 is one R4_LeLoi_4 cluster.
-    assert placed[1291] == 25 and files[1291] == 10
-    assert placed[EMPTY_TC_ANNEX] == 10
-    assert placed[FLARE4] == 230 and files[FLARE4] == 1
+        units = load_map_and_units(path).unit_manager.get_all_units()
+        row = Counter(u.unit_const for u in units if u.unit_const in invisible)
+        assert set(row) <= INVISIBLE_OBJECTS | MAP_REVEALERS | BLOCKERS | {EMPTY_TC_ANNEX, FLARE4}, (path.name, row)
+        if path.name in _INVISIBLE_PER_FILE:
+            measured[path.name] = dict(sorted(row.items()))
+    assert measured, "no corpus file from the measured table is present"
+    assert any(measured.values()), "no pinned file places an invisible const; this test would prove nothing"
+    assert measured == {name: _INVISIBLE_PER_FILE[name] for name in measured}
 
 
 # --- TASK-288: GAIA-only placement owner ---------------------------------------

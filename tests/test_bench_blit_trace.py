@@ -5,6 +5,7 @@ column and a slow setup outside it, and each hit is keyed to one frame and one c
 from __future__ import annotations
 
 import json
+import sys
 import time
 from types import SimpleNamespace
 
@@ -14,6 +15,9 @@ from descape import viewer_canvas, zoom_preframe
 from tools import bench_gui_zoom as bz
 
 import conftest
+
+# A tool's own test: full suite only (tests/TEST_STRATEGY.md, Admission).
+pytestmark = pytest.mark.slow
 
 
 @pytest.fixture
@@ -87,13 +91,15 @@ class _SlowPainter:
         return 0
 
     def save(self):
-        time.sleep(self.setup_s)
+        if self.setup_s:  # sleep(0) yields on Windows, and a busy runner may not hand the CPU back for 30+ ms
+            time.sleep(self.setup_s)
 
     def resetTransform(self):
         pass
 
     def drawImage(self, *_):
-        time.sleep(self.draw_s)
+        if self.draw_s:
+            time.sleep(self.draw_s)
         end = time.perf_counter() + self.spin_s
         while time.perf_counter() < end:
             pass
@@ -109,10 +115,13 @@ def test_a_slow_draw_lands_in_draw_and_a_slow_setup_outside_it(traced):
     zoom_preframe.blit_frame(_SlowPainter(setup_s=0.02), frame)
     zoom_preframe.blit_frame(_SlowPainter(spin_s=0.002), frame)
     slow_draw, slow_setup, spun = traced.blits.hits
-    assert slow_draw["draw_ms"] >= 19 and slow_draw["setup_ms"] < 5
-    assert slow_setup["setup_ms"] >= 19 and slow_setup["draw_ms"] < 5
+    # Relations, not absolute bounds: a preempted runner can stretch any column by tens of ms.
+    assert slow_draw["draw_ms"] >= 19 and slow_draw["setup_ms"] < slow_draw["draw_ms"]
+    assert slow_setup["setup_ms"] >= 19 and slow_setup["draw_ms"] < slow_setup["setup_ms"]
     # A sleep is off-CPU; a sub-tick spin is the draw's own CPU (schedstat would read it as 0).
-    assert slow_draw["draw_cpu_ms"] < 5 and spun["draw_cpu_ms"] >= 1.5
+    # Windows' thread_time advances only at the ~15.6 ms scheduler tick, so it can't see 2 ms.
+    if sys.platform != "win32":
+        assert slow_draw["draw_cpu_ms"] < 5 and spun["draw_cpu_ms"] >= 1.5
     for hit in traced.blits.hits:
         assert hit["whole_ms"] >= hit["setup_ms"] + hit["draw_ms"] + hit["restore_ms"]
         assert abs(hit["blit_ms"] - (hit["whole_ms"] - hit["sample_ms"])) < 1e-9

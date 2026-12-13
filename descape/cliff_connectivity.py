@@ -14,7 +14,8 @@ through every corner (97% of two-arm corners). So a run has exactly two
 dressings, face on one side or the other, and with the side known each
 node's piece is a function of its typed arms: `resolve_shape()` is a lookup
 over the generator's `shapes` rows, not a statistical choice. The Cliff
-drag picks the side from its direction (`edge_tall()`, `DRAG_FACE_SIDE`),
+drag takes the side that makes its first step tall (`edge_tall()`,
+`front_side()`), so a straight is front-facing whichever way it is drawn,
 `rewrite_frames()` gives an existing cliff its frame once it gains a
 neighbour, and `offset()` says where each neighbour's footprint sits.
 
@@ -106,8 +107,6 @@ NOMINAL_SPAN: dict[int, Span] = {
 }
 # A (arms, suffix) row under this count is two separate runs abutting, not a shape.
 SHAPE_FLOOR = 100
-# Which side of a drag the face goes on, see edge_tall(). The game's own sense is unconfirmed.
-DRAG_FACE_SIDE = 1
 # No family has more than 24 frames (variant_index() wraps a stored 24).
 _FRAME_COUNT = 24
 # Frames 16..23 are the eight end caps: never right for a piece with two arms.
@@ -127,6 +126,13 @@ def edge_tall(step: Direction, side: int) -> bool:
     the face is on the right of travel as seen on screen, so east and south
     are tall and west and north thin; `side == -1` flips it."""
     return (step[0] > 0 or step[1] > 0) == (side == 1)
+
+
+def front_side(step: Direction) -> int:
+    """The side on which an edge travelled along `step` is tall (front): a
+    straight laid this way is front-facing in every direction, as the game's
+    editor lays one (GH #44)."""
+    return 1 if edge_tall(step, 1) else -1
 
 
 class ShapeTables:

@@ -793,7 +793,7 @@ class PastePlan:
     """What a paste changes in wall shapes (TASK-585). `rewrites` (player_id,
     unit, new_variant): existing walls. `shapes`: paste target slot -> the
     index its pasted wall takes, only where that differs from its decoded
-    stored one."""
+    stored one (every pasted wall under plan_paste()'s `rederive_all`)."""
 
     rewrites: list[tuple[int, object, int]]
     shapes: dict[int, int]
@@ -802,7 +802,7 @@ class PastePlan:
         return bool(self.rewrites or self.shapes)
 
 
-def plan_paste(pasted_tiles, pasted_walls, *, pre_tiles, existing_walls) -> PastePlan:
+def plan_paste(pasted_tiles, pasted_walls, *, pre_tiles, existing_walls, rederive_all: bool = False) -> PastePlan:
     """The walls a paste reshapes. Pure. `pasted_tiles`: every tile a pasted
     wall or gate covers; `pasted_walls`: (slot, tile, rotation) per pasted
     wall. Nothing is removed, so the scene before is wall_scene() as is.
@@ -811,19 +811,21 @@ def plan_paste(pasted_tiles, pasted_walls, *, pre_tiles, existing_walls) -> Past
     as a moved wall does (GH #266). An existing wall re-derives only beside a
     tile that newly holds a connector: a paste stacked on a wall changes no
     mask, and a radian file's noise there is left as it is. Gates are never
-    rewritten: existing_walls holds none, and a pasted gate has no shape."""
+    rewritten: existing_walls holds none, and a pasted gate has no shape.
+    `rederive_all` gives every pasted wall its derived shape, matching or not:
+    a block copied through an id map (TASK-766) stores another game's encoding."""
     pre_tiles, pasted_tiles = set(pre_tiles), set(pasted_tiles)
     post = pre_tiles | pasted_tiles
     rewrites = _changed_tile_rewrites(pasted_tiles - pre_tiles, existing_walls, frozenset(), post)
     shapes = {}
     for slot, tile, rotation in pasted_walls:
         derived = _arriving_shape(tile, post)
-        if unit_sprites.variant_index(rotation, 5) != derived:
+        if rederive_all or unit_sprites.variant_index(rotation, 5) != derived:
             shapes[slot] = derived
     return PastePlan(rewrites=rewrites, shapes=shapes)
 
 
-def scenario_paste_plan(scenario, map_width: int, map_height: int, targets) -> PastePlan | None:
+def scenario_paste_plan(scenario, map_width: int, map_height: int, targets, rederive_all: bool = False) -> PastePlan | None:
     """plan_paste() for region_clipboard.unit_paste_targets()' `targets`
     (duck-typed: slot, unit.unit_const, unit.rotation, x, y), read off the
     scenario BEFORE the paste. Qt-free. None before any scene walk when no
@@ -846,7 +848,7 @@ def scenario_paste_plan(scenario, map_width: int, map_height: int, targets) -> P
     if not pasted_tiles:
         return None
     pre_tiles, existing_walls = wall_scene(scenario, map_width, map_height)
-    return plan_paste(pasted_tiles, pasted_walls, pre_tiles=pre_tiles, existing_walls=existing_walls)
+    return plan_paste(pasted_tiles, pasted_walls, pre_tiles=pre_tiles, existing_walls=existing_walls, rederive_all=rederive_all)
 
 
 def apply_rewrites(model, rewrites) -> None:

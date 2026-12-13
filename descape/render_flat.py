@@ -7,6 +7,7 @@ from collections.abc import Generator
 import numpy as np
 
 from descape import (
+    id_map,
     terrain_blend,
     unit_sprites,
     unit_state,
@@ -50,6 +51,7 @@ def render_tile(
     map_dims: tuple[int, int] | None = None,
     blend=None,
     farm=None,
+    drawn: np.ndarray | None = None,
 ) -> None:
     """Paints one tile's tile_px x tile_px block into img, in place. The
     per-tile body shared by render_terrain() (full-map render) and
@@ -62,10 +64,11 @@ def render_tile(
     misleading in Flat mode, which has no other elevation cue at all).
     Plain terrain color/texture only. blend: the tile's blend key
     (_top_block()). farm: the tile's flat_farm_tiles() entry, painted as its
-    farm terrain plus outline under the grid (GH #150), or None."""
+    farm terrain plus outline under the grid (GH #150), or None. drawn: the
+    document's id_map.drawn_terrain_ids() (_top_block())."""
     px0, py0 = tile.x * tile_px, tile.y * tile_px
     if farm is None:
-        img[py0 : py0 + tile_px, px0 : px0 + tile_px] = _tile_block(tile, tile_px, blend=blend)
+        img[py0 : py0 + tile_px, px0 : px0 + tile_px] = _tile_block(tile, tile_px, blend=blend, drawn=drawn)
     else:
         img[py0 : py0 + tile_px, px0 : px0 + tile_px] = _top_block(tile, tile_px, blend=blend, terrain_override=farm[0])
         _paint_farm_outline_flat(img, py0, px0, tile_px, farm[1], farm[2])
@@ -91,10 +94,11 @@ def render_terrain(
 
     keys = _full_blend_keys(scenario, blend)
     farms = farm_tiles or {}
+    drawn = id_map.drawn_terrain_ids(scenario)
     for tile in mm.terrain:
         render_tile(
             img, tile, tile_px, grid, (w, h), None if keys is None else keys[tile.y * w + tile.x],
-            farms.get((tile.x, tile.y)),
+            farms.get((tile.x, tile.y)), drawn,
         )
     return img
 
@@ -115,8 +119,9 @@ def refresh_tiles(
     tile's pixels also depend on its 8 neighbours and its `layer`; the
     viewer's Flat path dilates through flat_dirty_rects() instead."""
     terrain = scenario.map_manager.terrain
+    drawn = id_map.drawn_terrain_ids(scenario)
     for i in dirty_indices:
-        render_tile(img, terrain[i], tile_px)
+        render_tile(img, terrain[i], tile_px, drawn=drawn)
 
 
 def _blit_clipped(dst: np.ndarray, block: np.ndarray, x: int, y: int) -> None:
@@ -358,7 +363,7 @@ def _flat_unit_icon(
 
 
 def _ghost_alpha(unit) -> float:
-    """icon_for()'s alpha: unit_state.GHOST_ALPHA for a non-Alive Unit State (Stepped's fade, in Flat)."""
+    """icon_for()'s alpha: unit_state.GHOST_ALPHA for a ghosted Unit State (Stepped's fade, in Flat)."""
     return unit_state.GHOST_ALPHA if unit_state.is_ghosted(unit) else 1.0
 
 
@@ -460,13 +465,14 @@ def composite_rect_flat(
         blend = _rect_blend_keys(scenario, tiles, layers, terrain_ids, layer_ids, key_map)
         keys = None if blend is None else blend.as_list()
     farms = farm_tiles or None
+    drawn = id_map.drawn_terrain_ids(scenario)
     for ty in range(ty0, ty1):
         for tx in range(tx0, tx1):
             tile = mm.get_tile(tx, ty)
             key = None if keys is None else keys[(ty - ty0) * (tx1 - tx0) + tx - tx0]
             farm = None if farms is None else farms.get((tx, ty))
             if farm is None:
-                block = _tile_block(tile, tile_px, layers.terrain_textures, key)
+                block = _tile_block(tile, tile_px, layers.terrain_textures, key, drawn)
             else:
                 block = _top_block(tile, tile_px, layers.terrain_textures, key, terrain_override=farm[0])
             _blit_clipped(out, block, tx * tile_px - x0, ty * tile_px - y0)

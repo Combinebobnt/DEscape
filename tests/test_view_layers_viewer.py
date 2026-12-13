@@ -1085,7 +1085,7 @@ def test_a_profile_change_rescans_the_mod_folders(mod_art_profile, tmp_path, mon
         dialog.use_auto_profile_path()
         assert not _draws_mod_green(window)
         assert dialog.mod_art_list.item(0).data(0x0100) is None  # Qt.UserRole: the placeholder row
-        assert dialog.mod_art_list.item(0).text() == "No mod in the profile folder above ships art."
+        assert dialog.mod_art_list.item(0).text() == "No mod in the profile folder (Game tab) ships art."
     finally:
         dialog.deleteLater()
         conftest.close_window(window)

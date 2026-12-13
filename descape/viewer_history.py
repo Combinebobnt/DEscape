@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import contextlib
+import dataclasses
 
 from descape import (
     debug_log,
+    gc_hold,
     perf_trace,
     render_cache_splice,
     script_menu,
@@ -15,13 +17,16 @@ from descape import (
 from descape.edit_history import (
     CompositeDiffRecord,
     HistoryMoveFailed,
+    TileDiffRecord,
     UnitDiffRecord,
+    elevation_only_indices,
 )
 from descape.render_cache_splice import UnitSplice
 from descape.scatter_dialog import region_tiles
 from descape.text_edits import _MultiLineEdit
 from descape.unit_filter import GAIA_PLAYER_ID
 from descape.unit_model import UnitEditModel
+from descape.viewer_render import STEPPED_FULL_RERENDER_THRESHOLD
 
 # Flat only. Batch splice ~0.3-0.4ms per spliced unit (eager patch), wholesale ~20us per map
 # unit: splice only below 1/16 of the map's units. Measured by tools/bench_stroke_end.py when the
@@ -35,6 +40,22 @@ _ROTATION = 3
 def _rotation_only(old: tuple, new: tuple) -> bool:
     """Whether two unit_state() tuples differ in `rotation` and nothing else."""
     return old[:_ROTATION] == new[:_ROTATION] and old[_ROTATION + 1 :] == new[_ROTATION + 1 :]
+
+
+@dataclasses.dataclass
+class _PendingRefresh:
+    """A deferred history move's window refresh (_move_history(defer=True)):
+    the arguments _refresh_after_history_move() would have taken, plus the
+    moved `record` for _refresh_merged()'s net E. `done` once flushed or
+    folded, so no error path runs it twice."""
+
+    kinds: set
+    dirty: list
+    splices: list | None
+    batch: bool
+    elev_changed: set
+    record: object
+    done: bool = False
 
 
 class _ViewerHistoryMixin:
@@ -165,18 +186,33 @@ class _ViewerHistoryMixin:
         self._move_history(self.edit_history.peek_redo(), self.edit_history.redo, "Redo")
 
     def _move_history(
-        self, record, move, action: str, quiet: bool = False, undo: bool | None = None, note: bool = True
-    ) -> None:
-        try:
-            with perf_trace.op(action):
-                self._move_history_traced(record, move, action, quiet, undo, note)
-        finally:
-            # The Cliff hover ghost reads the map's cliffs: re-resolve it at the cursor, after a stopped move too.
-            self.map_view.refresh_cliff_ghost()
+        self,
+        record,
+        move,
+        action: str,
+        quiet: bool = False,
+        undo: bool | None = None,
+        note: bool = True,
+        defer: bool = False,
+    ) -> _PendingRefresh | None:
+        with gc_hold.editing():
+            try:
+                with perf_trace.op(action):
+                    return self._move_history_traced(record, move, action, quiet, undo, note, defer)
+            finally:
+                # The Cliff hover ghost reads the map's cliffs: re-resolve it at the cursor, after a stopped move too.
+                self.map_view.refresh_cliff_ghost()
 
     def _move_history_traced(
-        self, record, move, action: str, quiet: bool = False, undo: bool | None = None, note: bool = True
-    ) -> None:
+        self,
+        record,
+        move,
+        action: str,
+        quiet: bool = False,
+        undo: bool | None = None,
+        note: bool = True,
+        defer: bool = False,
+    ) -> _PendingRefresh | None:
         """One undo or redo step: read what the record needs *before* the
         cursor moves, move it, then hand the rest to
         _refresh_after_history_move() (shared with the History window's jump,
@@ -198,9 +234,8 @@ class _ViewerHistoryMixin:
         shape (every snapshotted player a pure tail append or truncation:
         Paste Region, Place, a wall run) or the ordered one (units leave and
         arrive mid-list in any players: Delete, Draw's Trees/Eye candy, Mirror
-        Map), each with the walls it reshaped beside it. Stepped/Sloped send an
-        ordered wall add or remove wholesale unless today's GAIA rule took it
-        (_membership_diff()'s gate).
+        Map), each with the walls it reshaped beside it, a wall add or remove
+        included (TASK-031.44 lifted TASK-739's Stepped/Sloped gate).
 
         E, the tiles a unit record's tile child changes the elevation of, goes
         to _refresh_after_history_move() as elev_changed, which then runs the
@@ -210,14 +245,21 @@ class _ViewerHistoryMixin:
         cursor left alone (a paste step's rewind, TASK-748): `undo` then says
         which direction it is. `note` False keeps the move out of
         _last_history_move, which the paste re-arm reads.
+
+        `defer` (quiet only; a paste step's rewind, TASK-031.30) moves the
+        models and builds the splices as above, then returns the window's
+        refresh as a _PendingRefresh instead of running it, for the re-paste
+        to merge with its own (_refresh_merged()). A HistoryMoveFailed still
+        refreshes at once.
         """
+        assert quiet or not defer, "a deferred history move is an internal step: quiet only"
         if record is None:
             # Still logs, exactly as paste_region() and fill do on a genuine
             # no-op: silently doing nothing reads as a broken keybind rather
             # than as an empty history.
             self._update_edit_actions()
             self._log_status(f"Nothing to {action.lower()}")
-            return
+            return None
         field_entries = getattr(record, "unit_field_entries", None)
         with perf_trace.phase("history_diff"):
             old_footprints = (
@@ -227,6 +269,7 @@ class _ViewerHistoryMixin:
             )
             backward = move == self.edit_history.undo if undo is None else undo
             membership = None if field_entries else self._membership_diff(record, backward)
+            elevation_only = self._flat_elevation_only([record])
         elev_changed = set()
         if "unit" in record.kinds():
             # Its own leaf phase, not inside history_diff: phase times sum flat, so nesting double-counts.
@@ -267,18 +310,24 @@ class _ViewerHistoryMixin:
         if note:
             # Read by the refresh's validity sweep, which re-arms a paste step (TASK-748).
             self._last_history_move = record
+        if defer:
+            return _PendingRefresh(
+                record.kinds(), list(dirty), splices, membership is not None, elev_changed, record
+            )
         # `record.kinds()`, not `record.kind`: a CompositeDiffRecord
         # (phase 2.8's region paste) can carry more than one domain in a
         # single record, and each still needs the same refresh a plain
         # record of that domain would get.
         self._refresh_after_history_move(
-            record.kinds(), dirty, splices, batch=membership is not None, elev_changed=elev_changed
+            record.kinds(), dirty, splices, batch=membership is not None, elev_changed=elev_changed,
+            elevation_only=elevation_only,
         )
         # quiet: a region move undoes its own previous paste as an internal
         # step, and logging "Undo: Paste Region" there would read as the
         # user's own undo. Suppresses only this line, nothing else.
         if not quiet:
             self._log_status(f"{action}: {record.label}")
+        return None
 
     @contextlib.contextmanager
     def _event_pump_guards(self):
@@ -329,54 +378,56 @@ class _ViewerHistoryMixin:
             mm = scenario.map_manager
             return () if self._region is None else region_tiles(self._region, mm.map_width, mm.map_height)
 
-        progress = script_menu.Progress(self, title)
-        # Read once: the pick index is not updated mid-run, so a later read could name removed units.
-        selected = [entry.unit for entry in self._selected_unit_entries()]
-        run = scripting.ScriptRun(
-            scenario,
-            self.edit_history,
-            model=self.unit_edits,
-            model_getter=unit_model,
-            selected_units=lambda: selected,
-            selected_tiles=selected_tiles,
-            progress=progress,
-        )
-        try:
-            with self._event_pump_guards():
-                was_busy, self._busy = self._busy, True
-                try:
-                    outcome = fn(run)
-                finally:
-                    progress.close()
-                    self._busy = was_busy
-        finally:
-            if outcome is None:
-                # A KeyboardInterrupt and its kind: the run rolled back first, so repaint all it may have touched.
-                everything = list(range(len(scenario.map_manager.terrain)))
-                self._refresh_after_history_move(frozenset({"tile", "unit"}), everything)
-        try:
-            record = outcome.record
-            if record is not None:
-                kinds = record.kinds()
-                elev = self._elevation_changed_tiles(record) if "unit" in kinds else set()
-                self._refresh_after_history_move(kinds, record.touched_indices(), None, elev_changed=elev)
-            elif outcome.rolled_back or (run.expected and not outcome.ok):
-                # A unit the facade moved away and back is not in rolled_back, yet the canvas may show it away.
-                kinds = frozenset(
-                    kind for kind, part in (("tile", "terrain"), ("unit", "units")) if part in outcome.rolled_back
-                ) | ({"unit"} if run.expected else set())
-                self._refresh_after_history_move(kinds, list(outcome.touched))
-            else:
-                self._update_edit_actions()
-        finally:
-            self.map_view.refresh_cliff_ghost()
+        with gc_hold.editing():
+            progress = script_menu.Progress(self, title)
+            # Read once: the pick index is not updated mid-run, so a later read could name removed units.
+            selected = [entry.unit for entry in self._selected_unit_entries()]
+            run = scripting.ScriptRun(
+                scenario,
+                self.edit_history,
+                model=self.unit_edits,
+                model_getter=unit_model,
+                selected_units=lambda: selected,
+                selected_tiles=selected_tiles,
+                progress=progress,
+            )
+            try:
+                with self._event_pump_guards():
+                    was_busy, self._busy = self._busy, True
+                    try:
+                        outcome = fn(run)
+                    finally:
+                        progress.close()
+                        self._busy = was_busy
+            finally:
+                if outcome is None:
+                    # A KeyboardInterrupt and its kind: the run rolled back first, so repaint all it may have touched.
+                    everything = list(range(len(scenario.map_manager.terrain)))
+                    self._refresh_after_history_move(frozenset({"tile", "unit"}), everything)
+            try:
+                record = outcome.record
+                if record is not None:
+                    kinds = record.kinds()
+                    elev = self._elevation_changed_tiles(record) if "unit" in kinds else set()
+                    self._refresh_after_history_move(kinds, record.touched_indices(), None, elev_changed=elev)
+                elif outcome.rolled_back or (run.expected and not outcome.ok):
+                    # A unit the facade moved away and back is not in rolled_back, yet the canvas may show it away.
+                    kinds = frozenset(
+                        kind for kind, part in (("tile", "terrain"), ("unit", "units")) if part in outcome.rolled_back
+                    ) | ({"unit"} if run.expected else set())
+                    self._refresh_after_history_move(kinds, list(outcome.touched))
+                else:
+                    self._update_edit_actions()
+            finally:
+                self.map_view.refresh_cliff_ghost()
         script_menu.report(self, outcome)
         return outcome
 
     def _if_spliceable(self, splices: list[UnitSplice] | None, cap: int | None = None) -> list[UnitSplice] | None:
         """`splices` for the scoped repaint (_patch_unit_edit_cache()), or
         None for the lazy whole-canvas one. Used by the batch callers (Draw's
-        stroke end, membership undo/redo), not the single-unit tools, whose
+        stroke end, membership undo/redo, the multi-unit wall paths and a
+        units-only Paste, TASK-031.44), not the single-unit tools, whose
         small eager patch is always the cheaper of the two. None past `cap`
         splices when one is given (Flat's membership undo/redo; Stepped/Sloped
         pass none since TASK-031.61 A3, leaving the cap to the cache).
@@ -414,13 +465,7 @@ class _ViewerHistoryMixin:
         (Paste Region, Place, Delete, a wall run, Mirror Map) tries
         _tail_membership_diff() first, the proven paste path, then the ordered
         diff. Flat refuses first when a player's list length moves past
-        UNIT_SPLICE_MAX_UNITS, so a big paste reads no footprints.
-
-        Stepped/Sloped gate (TASK-739): an ordered result today's GAIA rule
-        would not have produced (a non-GAIA list, or a rewrite) is None there
-        when it adds or removes a wall/connector/rotation-variant unit, whose
-        `const:add`/`const:remove` runs a full source rebuild no cheaper than
-        whole canvas until TASK-031.44 Step 1. A tail result is never gated."""
+        UNIT_SPLICE_MAX_UNITS, so a big paste reads no footprints."""
         children = record.children if isinstance(record, CompositeDiffRecord) else [record]
         unit_records = [c for c in children if isinstance(c, UnitDiffRecord)]
         if len(unit_records) != 1:
@@ -441,17 +486,7 @@ class _ViewerHistoryMixin:
             tail = self._tail_membership_diff(players, target.players)
             if tail is not None:
                 return tail
-        ordered = self._ordered_membership_diff(players, target.players)
-        if ordered is None or flat:
-            return ordered
-        changed, arriving = ordered
-        gaia_rule = set(players) == {GAIA_PLAYER_ID} and all(s.new_own_tile is None for s in changed)
-        if not gaia_rule and not all(
-            render_cache_splice._const_splice_eligible(unit)
-            for unit in [s.unit for s in changed if s.new_own_tile is None] + [u for _p, _i, u in arriving]
-        ):
-            return None
-        return ordered
+        return self._ordered_membership_diff(players, target.players)
 
     def _tail_membership_diff(self, now_players: dict, then_players: dict):
         """_membership_diff()'s paste shape: every snapshotted player's list is
@@ -538,8 +573,17 @@ class _ViewerHistoryMixin:
             splices.append(UnitSplice(player_id, index, unit, own, own, tiles, tiles))
         return splices, arriving
 
+    def _flat_elevation_only(self, records) -> set[int] | None:
+        """In Flat, the tiles `records` change only the elevation of
+        (elevation_only_indices()); None elsewhere. Read before the move or
+        after, records being immutable once pushed."""
+        if self._terrain_style != "flat" or not any("tile" in r.kinds() for r in records):
+            return None
+        return elevation_only_indices(records)
+
     def _refresh_after_history_move(
-        self, kinds, dirty, splices=None, batch: bool = False, elev_changed: set | None = None
+        self, kinds, dirty, splices=None, batch: bool = False, elev_changed: set | None = None,
+        elevation_only: set[int] | None = None,
     ) -> None:
         """Everything the window has to put back in step once the history
         cursor has moved and the models have been restored -- shared by
@@ -593,9 +637,19 @@ class _ViewerHistoryMixin:
         `dirty` goes with the bbox as terrain_tiles (TASK-031.61 C1), so
         Stepped's per-chunk rects can size the terrain by block of tiles.
 
+        `elevation_only` (Flat only, else None): the tiles the moved records
+        changed only the elevation of (_flat_elevation_only()). They leave
+        `dirty` before either branch, since neither Flat render path reads
+        elevation: an elevation-only move repaints nothing, and a mixed one
+        patches, and counts against the thresholds, its painted tiles alone.
+        When that empties `dirty`, the terrain memos are still reset and the
+        warms re-armed, as _apply_dirty() would have.
+
         terrain_current: that scoped unit step is told the terrain mirrors
-        are current (_after_unit_mutation()). Every tile the move restored is
-        in `dirty`, and _apply_dirty() re-read the mirrors over it on each
+        are current (_after_unit_mutation()). Every tile the move restored
+        whose terrain or layer changed is in `dirty` (the tiles
+        `elevation_only` drops kept both, so their mirror entries did not
+        change), and _apply_dirty() re-read the mirrors over it on each
         branch that leaves the splices standing (patch(), A4's
         patch_sources(), or top-down Flat's patch_rects() and its eviction,
         which keeps terrain_changed); a full branch runs the unit step
@@ -604,6 +658,15 @@ class _ViewerHistoryMixin:
         """
         # Undo/redo rewrites what the armed field and its form show.
         self.disarm_unit_picker()
+        if elevation_only and dirty:
+            # Flat draws no elevation (test_an_elevation_edit_changes_no_flat_pixel): those tiles' pixels stand.
+            kept = [i for i in dirty if i not in elevation_only]
+            if not kept:
+                self._reset_terrain_memos()
+                with perf_trace.phase("warm_restart"):
+                    self._cancel_warms()
+                    self._start_level_warm()
+            dirty = kept
         sources_first = (
             "unit" in kinds and bool(elev_changed) and self._cache is not None and self._render_style != "flat"
         )
@@ -611,12 +674,7 @@ class _ViewerHistoryMixin:
             self._cancel_warms()
             with perf_trace.phase("elev_predict"):
                 bumps = self._elevation_bumps_anyway(elev_changed)
-            with perf_trace.phase("unit_sources"):
-                self._cache.invalidate_units(
-                    splices + self._flag_flip_splices(splices) if splices else None, splice_levels=not bumps
-                )
-            self._apply_dirty(dirty)
-            self._after_unit_mutation(sources_refreshed=True)
+            self._sources_first_refresh(splices, dirty, bumps)
         else:
             # A4: Stepped/Sloped splices that touch a tile composite the terrain bbox with their own.
             deferred = (
@@ -683,3 +741,82 @@ class _ViewerHistoryMixin:
             self._repopulate_messages()
         self._update_title()
         self._update_edit_actions()
+
+    def _flush_pending_refresh(self, pending: _PendingRefresh | None, wholesale: bool = False) -> None:
+        """Runs a deferred history move's own refresh, unmerged; a no-op once done."""
+        if pending is None or pending.done:
+            return
+        pending.done = True
+        self._refresh_after_history_move(
+            pending.kinds,
+            pending.dirty,
+            None if wholesale else pending.splices,
+            batch=pending.batch,
+            elev_changed=pending.elev_changed,
+        )
+
+    def _merge_crosses_cap(
+        self, pending: _PendingRefresh, paste_record, paste_splices, dirty: list, net_elev: set
+    ) -> bool:
+        """Whether the merged refresh crosses a bound neither half crosses alone,
+        where one refresh would cost more than two: a splice cap (the in-place
+        gen bump, or the visible-only splice), the full re-render threshold, or
+        the elevation re-anchor's seed cap (a skipped level splice and a build)."""
+        if pending.splices is not None and paste_splices is not None:
+            halves = (len(pending.splices), len(paste_splices))
+            splice_caps = (
+                min(render_cache_splice.UNIT_SPLICE_MAX_UNITS, render_cache_splice._COMPONENT_SPLICE_MAX_UNITS),
+                render_cache_splice.VISIBLE_SPLICE_MAX_UNITS,
+            )
+            if any(sum(halves) > cap >= max(halves) for cap in splice_caps):
+                return True
+        halves = (len(pending.dirty), len(paste_record.touched_indices()))
+        if len(dirty) > STEPPED_FULL_RERENDER_THRESHOLD >= max(halves):
+            return True
+        if not net_elev or self._render_style == "flat":
+            return False
+        # Each half's seeds against the map as it now is: an estimate, asked only when the merge would bump.
+        with perf_trace.phase("elev_predict"):
+            return (
+                self._elevation_bumps_anyway(net_elev)
+                and not self._elevation_bumps_anyway(pending.elev_changed)
+                and not self._elevation_bumps_anyway(self._elevation_changed_tiles(paste_record))
+            )
+
+    def _net_elevation_changed(self, pending: _PendingRefresh, paste_record) -> set[tuple[int, int]]:
+        """Net E of a deferred undo plus a re-paste: the tiles whose elevation
+        now differs from what the caches last saw, the map before that undo.
+        Empty in Flat+Iso, as _elevation_changed_tiles()."""
+        if self._terrain_style == "flat":
+            return set()
+        seen: dict[int, int] = {}
+        # The pre-undo elevation: the undone record's `new` side, else the paste's `old` side.
+        for record, undone in ((pending.record, True), (paste_record, False)):
+            children = record.children if isinstance(record, CompositeDiffRecord) else [record]
+            for child in children:
+                if isinstance(child, TileDiffRecord):
+                    for i, old, new in child.changes:
+                        seen.setdefault(i, (new if undone else old)[1])
+        terrain = self.scenario.map_manager.terrain
+        return {(terrain[i].x, terrain[i].y) for i, elevation in seen.items() if terrain[i].elevation != elevation}
+
+    def _refresh_merged(self, pending: _PendingRefresh, paste_record, paste_splices) -> bool:
+        """One refresh for a deferred undo and the re-paste after it (TASK-031.30):
+        the models are final, the caches still pre-undo. Splices are the
+        undo's removals then the paste's adds, or wholesale when either side
+        has none. False, with nothing run, when the merge would cross a cap
+        (_merge_crosses_cap()): the caller then flushes `pending` and runs the
+        paste's own refresh."""
+        dirty = sorted(set(pending.dirty) | set(paste_record.touched_indices()))
+        net_elev = self._net_elevation_changed(pending, paste_record)
+        if self._merge_crosses_cap(pending, paste_record, paste_splices, dirty, net_elev):
+            return False
+        splices = None
+        if pending.splices is not None and paste_splices is not None:
+            splices = pending.splices + paste_splices
+        # Done only once nothing above can raise: a raise before here leaves the caller's wholesale flush.
+        pending.done = True
+        self._refresh_after_history_move(
+            pending.kinds | paste_record.kinds(), dirty, splices, batch=True, elev_changed=net_elev
+        )
+        return True

@@ -18,6 +18,7 @@ from descape import (
     game_dataset,
     garrison,
     gate_orientation,
+    gc_hold,
     move_turn,
     perf_trace,
     placement_rules,
@@ -523,6 +524,7 @@ class _ViewerUnitMoveMixin:
             move["by"] = [point[0] - stand_in.x, point[1] - stand_in.y]
             self._commit_unit_drag_to(entry, stand_in, point)
 
+    @gc_hold.editing()
     def _commit_unit_drag_to(self, entry, stand_in, point) -> None:
         """A single unit's drop on the resolved map `point`, turned as `stand_in` (_drag_stand_in())."""
         unit = entry.unit
@@ -572,7 +574,7 @@ class _ViewerUnitMoveMixin:
         if gate_plan:
             owners |= wall_run.move_plan_players(gate_plan)
         if gate_plan is not None and gate_plan.wholesale:
-            # GH #194: removals and fills shift list indices, so no splice; one wholesale record.
+            # GH #194: removals and fills mixed with moves, so no splice; one wholesale record.
             with self._unit_edit(model, label, sorted(owners)):
                 # First: the only call that can refuse, so a refusal leaves nothing moved.
                 model.remove_many([wall for _player_id, wall in gate_plan.removals])
@@ -769,6 +771,7 @@ class _ViewerUnitMoveMixin:
         move["by"] = [dx, dy]
         self._move_group_by(entries, dx, dy, clamped)
 
+    @gc_hold.editing()
     def _move_group_by(self, entries, dx, dy, clamped: bool) -> None:
         """_move_group()'s drop: every member moves by the same clamped delta,
         in one undo record (GH #75).
@@ -1024,6 +1027,7 @@ class _ViewerUnitMoveMixin:
             consts={id(e.unit): source.unit_const for e, source in sources if source is not e.unit},
         )
 
+    @gc_hold.editing()
     def _move_units(
         self, model, entries, dx: float, dy: float, label: str, planned=None, dz: float = 0.0, stand_ins=None, carried=()
     ) -> wall_run.MovePlan | None:
@@ -1058,7 +1062,7 @@ class _ViewerUnitMoveMixin:
             entries, gate_plan = planned
             players = sorted({e.player_id for e in entries} | (wall_run.move_plan_players(gate_plan) if gate_plan else set()))
             if gate_plan is not None and gate_plan.wholesale:
-                # GH #194: removals and fills shift list indices, so no splices; see on_unit_move.
+                # GH #194: removals and fills mixed with moves, so no splices; see on_unit_move.
                 with self._unit_edit(model, label, players):
                     model.remove_many([wall for _player_id, wall in gate_plan.removals])
                     for entry in entries:
@@ -1505,11 +1509,11 @@ class _ViewerUnitMoveMixin:
         drag rather than per mouse-move.
 
         Two walks sit behind it that must not run per frame: the memo behind
-        wall_variant_rotation_overrides() rebuilds over every unit in the file
-        whenever the unit generation bumps, and _unit_list_index() is a linear
+        wall_variant_rotation_overrides() walks every unit in the file
+        whenever its state is rebuilt, and _unit_list_index() is a linear
         scan by identity. The cache is keyed on the overrides dict OBJECT, not
-        on a generation number -- the memo hands back a new dict whenever it
-        rebuilds, so an `is` test against the one this value was derived from
+        on a generation number. The state hands back a new dict whenever a
+        shape or key changes, so an `is` test against the one this value was derived from
         is exactly "still the same answer", with nothing to keep in sync.
 
         This is the override the unit's SOURCE neighbours give it: the shape
@@ -1559,6 +1563,7 @@ class _ViewerUnitMoveMixin:
         with self._macro_unit_op("nudge", modifiers=modifiers, dx=dx, dy=dy):
             return self._nudge_entries(entries, dx, dy, modifiers)
 
+    @gc_hold.editing()
     def _nudge_entries(self, entries, dx: int, dy: int, modifiers) -> bool:
         """on_unit_nudge()'s step, inside its macro step's scope."""
         model = self._ensure_unit_edits()

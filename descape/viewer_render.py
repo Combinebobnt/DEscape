@@ -3,7 +3,6 @@ prefetch, _render_current and refresh_map."""
 
 from __future__ import annotations
 
-import functools
 import math
 import time
 
@@ -36,6 +35,7 @@ from descape.render_iso import elevations_and_proj
 from descape.render_paint import blend_effective, flat_dirty_rects, tile_pixels_for_map
 from descape.render_sloped import sloped_elevations_and_proj
 from descape.viewer_common import _rects_bbox
+from descape.viewer_load_warm import _ViewerLoadWarmMixin
 
 # How long a placeholder may wait with no warm active before the watchdog settles it.
 PLACEHOLDER_STUCK_MS = 1500
@@ -68,10 +68,10 @@ STEPPED_FULL_RERENDER_THRESHOLD = 20_000
 _FLAT_EVICT_RATIO = 1.0
 
 
-class _ViewerRenderMixin:
+class _ViewerRenderMixin(_ViewerLoadWarmMixin):
     """ViewerWindow's render pipeline (viewer.py's docstring has the split's rules)."""
 
-    def _apply_dirty(self, dirty_indices, deferred: list | None = None) -> bool:
+    def _apply_dirty(self, dirty_indices, deferred: list | None = None, patched: list | None = None) -> bool:
         """Repaints exactly the given tile indices -- the incremental path
         used by strokes (above) and undo/redo, instead of a full
         refresh_map() (which reallocates and recomposites the entire map;
@@ -98,6 +98,8 @@ class _ViewerRenderMixin:
         every other resident level drops its chunks under the bbox, and the
         load warm refills the neighbours once the mouse button is released
         (TASK-031.73). With no viewport target every level is patched.
+        A scattered terrain-only edit with no unit step patches per-chunk
+        rects instead of the union bbox (_patch_terrain_rects(), TASK-031.33).
 
         Sloped mode (Track C4's Step 3): structurally the same two-part path
         as Stepped, through dirty_screen_bbox_sloped() instead. The one thing
@@ -137,7 +139,9 @@ class _ViewerRenderMixin:
         (_evict_flat_region()), leaving the next paint to recomposite what is
         on screen: more than STEPPED_FULL_RERENDER_THRESHOLD dirty tiles, and
         rects that cover more tiles than that recomposite would
-        (_flat_patch_exceeds_viewport()).
+        (_flat_patch_exceeds_viewport()). A Flat undo, redo or History jump
+        leaves out the tiles whose records changed only their elevation
+        before calling here (_refresh_after_history_move()'s elevation_only).
 
         Re-arms the level warm at its tail (Batch B step B1). Every branch
         below cancels the warms first, and _start_level_warm() had exactly one
@@ -161,9 +165,25 @@ class _ViewerRenderMixin:
         no elevation, gets the terrain bbox appended instead of a composite.
         Only patch_sources() runs here; the caller's unit step then repaints
         that bbox with its own (_patch_unit_edit_cache()). Every other branch
-        leaves it empty and repaints as usual."""
+        leaves it empty and repaints as usual.
+
+        `patched` (TASK-031.29, the sources-first unit step): a list that gets
+        the bbox the Stepped/Sloped branch handed patch(), so the caller's unit
+        repaint skips what it composited. Every other branch, Stepped's
+        per-chunk terrain rects included, leaves it empty."""
         if not dirty_indices or self.scenario is None:
             return False
+        self._reset_terrain_memos()
+        full = self._apply_dirty_render(dirty_indices, deferred, patched)
+        # Re-arms what the body's _cancel_warms() dropped. Kept below the
+        # guard above, whose early return cancelled nothing to re-arm.
+        with perf_trace.phase("warm_restart"):
+            self._start_level_warm()
+        return full
+
+    def _reset_terrain_memos(self) -> None:
+        """Drops the memos that read terrain or elevation: _apply_dirty()'s
+        first step, and a Flat history move's whose tiles all skip it."""
         # The place-ghost memo keys on id(_iso_elevations), which an in-place edit keeps.
         self._place_ghost_memo = None
         # The drag previews' rule answers read terrain too (TASK-327).
@@ -171,17 +191,11 @@ class _ViewerRenderMixin:
         self._cliff_hover_memo = None
         # Its cached ghost draws were placed at the old elevations.
         self._cliff_hover_look = None
-        full = self._apply_dirty_render(dirty_indices, deferred)
-        # Re-arms what the body's _cancel_warms() dropped. Kept below the
-        # guard above, whose early return cancelled nothing to re-arm.
-        with perf_trace.phase("warm_restart"):
-            self._start_level_warm()
-        return full
 
-    def _apply_dirty_render(self, dirty_indices, deferred: list | None = None) -> bool:
+    def _apply_dirty_render(self, dirty_indices, deferred: list | None = None, patched: list | None = None) -> bool:
         """_apply_dirty's body, split out so that every early return below
         still reaches that method's tail re-arm of the level warm. True when
-        a full branch ran. `deferred`: see _apply_dirty()."""
+        a full branch ran. `deferred`, `patched`: see _apply_dirty()."""
         # Before any of the elevation-array mutation below (and before
         # patch(), which rebuilds source caches off it) -- see
         # _cancel_warms's docstring. One call here covers every stroke,
@@ -240,10 +254,16 @@ class _ViewerRenderMixin:
                     deferred.append(bbox)
                     return False
                 with perf_trace.phase("patch"):
-                    self._cache.patch(
-                        bbox, elevation_changed=elevation_changed, levels=self._visible_levels(target),
-                        rebuild_levels=rebuild_levels,
-                    )
+                    # A scattered terrain-only set patches per-chunk rects, not its union (TASK-031.33).
+                    if elevation_changed or target is None or not (
+                        self._patch_terrain_rects(dirty_indices, bbox, target)
+                    ):
+                        self._cache.patch(
+                            bbox, elevation_changed=elevation_changed, levels=self._visible_levels(target),
+                            rebuild_levels=rebuild_levels,
+                        )
+                        if patched is not None:
+                            patched.append(bbox)
                 # The draped grid reads the elevations the bbox call above
                 # mutated. Only on an edit that moved one: a terrain-only
                 # stroke cannot move a grid line. Qt coalesces the resulting
@@ -307,6 +327,8 @@ class _ViewerRenderMixin:
                         bbox, elevation_changed=elevation_changed, levels=self._visible_levels(target),
                         rebuild_levels=rebuild_levels,
                     )
+                if patched is not None:
+                    patched.append(bbox)
                 if elevation_changed:
                     with perf_trace.phase("overlays"):
                         self.map_view.refresh_elevation_overlays()
@@ -452,7 +474,8 @@ class _ViewerRenderMixin:
         means the next ring after this mutation starts with no direction
         preference, never a wrong answer. Drops _load_warm_queue too: a
         pending (mip, chunks) pair that never got to _load_warmer.start()
-        is exactly as stale as one already ticking.
+        is exactly as stale as one already ticking, and so are the return
+        entries' stash and footprint (TASK-031.104).
 
         Cheap and idempotent, so an over-broad call site costs at most a warm
         that has to be restarted on the next open -- always the right side to
@@ -473,7 +496,10 @@ class _ViewerRenderMixin:
         self._reach_queue = []
         self._reach_running = None
         self._reach_keys = ()
+        self._return_warm, self._return_running, self._return_spent = {}, None, 0
         self._last_viewport_chunk_target = None
+        # A replaced cache or an edit drops lapsed D7 deadlines; the pending level keeps _pending_since (TASK-031.105).
+        self._pending_stamps.clear()
         # A pre-rendered zoom frame's own stamps void it; this re-renders it once the edit settles.
         self.map_view.retarget_preframes()
 
@@ -521,10 +547,21 @@ class _ViewerRenderMixin:
 
     def _on_canvas_placeholder(self, mip: int) -> None:
         """MapCanvasItem's on_placeholder, called inside paint() once per new
-        pending level: everything else waits for the next event-loop turn."""
+        pending level: everything else waits for the next event-loop turn.
+        Without a native prime a level keeps its first stamp (TASK-031.105)."""
         self._placeholder_item = self.map_view._canvas_item
-        self._pending_since = (mip, margin_warm._now())
+        self._pending_since = (mip, self._stamp_pending(mip))
         self._placeholder_pending_timer.start()
+
+    def _stamp_pending(self, mip: int) -> float:
+        """Records `mip` becoming pending now and returns its D7 clock start:
+        an earlier stamp's on a cache with no native prime, else now."""
+        now = margin_warm._now()
+        cache = self._cache
+        if cache is not None and not cache.has_native_prime():
+            return self._pending_stamps.setdefault(mip, now)
+        self._pending_stamps[mip] = now
+        return now
 
     def _on_placeholder_pending(self) -> None:
         """Re-anchors the warm on the pending level now rather than at the
@@ -589,6 +626,8 @@ class _ViewerRenderMixin:
             return
         item.refine(mip)
         perf_trace.level_event("refine", mip, 0.0)
+        # A lapsed level's entry held while this one was pending runs now, not after its backoff.
+        self._load_warmer.wake()
         self._placeholder_watchdog.stop()
         # The settled level's ring entry outlives the re-anchor, ahead of the neighbours' entries.
         self._start_level_warm(keep=[entry for entry in self._load_warm_queue if entry[0] == mip])
@@ -611,7 +650,9 @@ class _ViewerRenderMixin:
         """Queues the neighbouring mip levels' sprite layers for an idle-time
         warm -- the 2026-09-04 plan's hook point. `keep`: load-warm entries
         that survive the re-anchor at the queue's head (_maybe_refine()'s
-        settled ring); an early return leaves the queue as it was.
+        settled ring); an early return leaves the queue as it was. A dropped
+        entry at a return level is stashed (TASK-031.104 R1), and the stash
+        loses the anchor and its neighbours, which this warm owns again.
 
         Called from load_scenario AFTER _render_current(), not from inside
         it: _render_current is also the re-render path for every terrain-
@@ -699,7 +740,16 @@ class _ViewerRenderMixin:
                 if mip != visible and mip not in mips and not self._cache.is_level_resident(mip)
             ]
         # A re-anchor's old (mip, chunks) are stale. Safe before start(): its cancel never fires on_job_done.
+        for mip, chunks in self._load_warm_queue:
+            if (mip, chunks) not in keep and self._is_return_level(mip, anchor):
+                self._stash_return(mip, chunks)
         self._load_warm_queue = list(keep)
+        # TASK-031.104: a re-anchor preempts a running return entry; the neighbour path owns the anchor and its
+        # neighbours again, and a new anchor's D5 sum starts clean.
+        self._preempt_return()
+        for mip in (anchor, *self._warm_set):
+            self._return_warm.pop(mip, None)
+        self._return_spent = 0
         # TASK-031.11 D3: a re-anchor preempts a running reach entry; a pending anchor's reach comes after refine.
         if self._pending_level() == anchor:
             self._drop_reach()
@@ -720,351 +770,6 @@ class _ViewerRenderMixin:
         # A pending anchor gets its reach once refine calls this again (D2, D6 of TASK-031.25).
         if self._pending_level() != anchor:
             self._queue_reach()
-
-    def _queue_load_warm(self, mip: int) -> None:
-        """Queues the load-time chunk warm for one neighbour mip once its
-        sprite layer is actually resident (2026-09-07 plan's load-time
-        margin warm, Step 2/3) -- _start_level_warm's LevelWarmer.start()
-        on_job_done callback, and also called directly from there for a mip
-        already resident when the level warm started.
-
-        Re-checks is_level_resident(mip) itself rather than trusting "the
-        job finished" (on_job_done fires on a dropped job too, and a job's
-        own install() can return False when a real paint got there first --
-        in that second case the level IS resident, just not because of
-        this warm, and this must still proceed). Silent no-op with no
-        cache, the setting off, a still-not-resident mip, or a degenerate/
-        off-grid projection at that mip -- viewport_chunk_target_at()
-        returns None for the last case, mirroring _on_viewport_changed's
-        own guard shape.
-
-        viewport_chunk_target_at()'s raw range is bounded to a real
-        viewport's worth (margin_warm.bounded_chunk_range(), sized via
-        MapView.viewport_chunk_span()) before it ever reaches
-        load_warm_chunks() -- load_scenario() always calls
-        _start_level_warm() right after a fit-to-view render, so the raw
-        range is the WHOLE neighbour-mip grid, not the ~20-chunk patch this
-        feature is sized for. See bounded_chunk_range's own docstring.
-
-        The bound is the view a crossing lands on, not a residual-1.0
-        viewport (TASK-031.25 D3b, _neighbour_warm_range()). A notch onto a
-        warmed neighbour then lands sharp with nothing composited in its paint.
-
-        The level a placeholder waits on is not bounded at all: its warm is
-        the view's own chunk range at it (_queue_pending_load_warm(), D3)."""
-        if self._cache is None or not settings.get_preload_zoom_levels():
-            return
-        if not self._cache.is_level_resident(mip):
-            return
-        if mip == self._pending_level():
-            self._queue_pending_load_warm(mip)
-            return
-        target = self.map_view.viewport_chunk_target_at(mip)
-        if target is None:
-            return
-        view = self.map_view.viewport_chunk_target()
-        cx0, cy0, cx1, cy1 = self._neighbour_warm_range(mip, target, view)
-        chunks = margin_warm.load_warm_chunks(self._cache, mip, cx0, cy0, cx1, cy1)
-        if not chunks:
-            return
-        self._load_warm_queue.append((mip, chunks))
-        self._preempt_reach()
-        self._pump_load_warm()
-
-    def _neighbour_warm_range(self, mip: int, target, view) -> tuple[int, int, int, int]:
-        """The chunk range a neighbour's load warm takes inside its raw
-        projection `target` (TASK-031.25 D3b, review fold), `view` being
-        viewport_chunk_target() or None.
-
-        Finer than the view: twice the viewport span plus one per axis. Just
-        past a zoom-in crossing the residual is 0.5-0.625, so the view covers
-        1.6-2 spans, and a view edge late in a chunk touches one more index.
-        Placed at the fraction of the range where the next zoom anchors
-        (MapView.zoom_anchor_scene(), the cursor while zoom-on-cursor is on):
-        zooming in about a point keeps it at the same fraction of the view.
-        Only when it fits the chunk LRU beside the settled view and the
-        coarser neighbour's patch (_fits_chunk_budget()); else the plain span,
-        so the warm never evicts the view's own chunks.
-
-        Coarser than the view: the span plus one (chunk alignment on a
-        zoom-out), centred. Anything else: the span, centred."""
-        cache = self._cache
-        span_w, span_h = self.map_view.viewport_chunk_span(cache, mip)
-        if view is None or mip == view[0]:
-            return margin_warm.bounded_chunk_range(*target, span_w, span_h)
-        if mip < view[0]:
-            return margin_warm.bounded_chunk_range(*target, span_w + 1, span_h + 1)
-        anchor = self.map_view.zoom_anchor_scene()
-        size = cache.chunk_px * cache.mip_scale(mip)
-        cx0, cy0, cx1, cy1 = target
-        frac = ((anchor.x() / size - cx0) / (cx1 - cx0 + 1), (anchor.y() / size - cy0) / (cy1 - cy0 + 1))
-        wide = margin_warm.bounded_chunk_range(*target, 2 * span_w + 1, 2 * span_h + 1, anchor=frac)
-        if self._fits_chunk_budget(view, mip, wide):
-            return wide
-        return margin_warm.bounded_chunk_range(*target, span_w, span_h, anchor=frac)
-
-    def _patch_footprint(self, mip: int, cx0: int, cy0: int, cx1: int, cy1: int) -> int:
-        """Chunks a load warm of [cx0, cx1] x [cy0, cy1] can cache at `mip`:
-        the range plus its depth-1 ring, clipped to the level's grid."""
-        x0, y0, x1, y1 = self._footprint_rect(mip, cx0, cy0, cx1, cy1)
-        return max(0, x1 - x0 + 1) * max(0, y1 - y0 + 1)
-
-    def _footprint_rect(self, mip: int, cx0: int, cy0: int, cx1: int, cy1: int) -> tuple[int, int, int, int]:
-        """_patch_footprint()'s inclusive chunk rect; empty when x1 < x0 or y1 < y0."""
-        cache = self._cache
-        canvas_w, canvas_h = cache.canvas_dims(mip)
-        max_cx, max_cy = (canvas_w - 1) // cache.chunk_px, (canvas_h - 1) // cache.chunk_px
-        return max(cx0 - 1, 0), max(cy0 - 1, 0), min(cx1 + 1, max_cx), min(cy1 + 1, max_cy)
-
-    def _fits_chunk_budget(self, view, mip: int, rng) -> bool:
-        """Whether a finer neighbour's warm of `rng` fits the chunk LRU beside
-        the settled view (and its ring) and the coarser neighbour's patch,
-        both warmed or painted no earlier, so it cannot evict the view's chunks."""
-        budget = self._chunk_budget()
-        if budget is None:
-            return True
-        used = self._patch_footprint(view[0], *view[1:]) + self._patch_footprint(mip, *rng)
-        return used + self._coarser_patch_footprint(view[0]) <= budget
-
-    def _chunk_budget(self) -> int | None:
-        """The chunk LRU's size in whole chunks, or None when unbounded."""
-        cache = self._cache
-        if cache.max_chunks is not None:
-            return cache.max_chunks
-        if cache.max_bytes is not None:
-            return cache.max_bytes // (cache.chunk_px * cache.chunk_px * 3)
-        return None
-
-    def _coarser_patch_footprint(self, mip: int) -> int:
-        """_patch_footprint() of the coarser neighbour's crossing patch (the
-        span plus one, centred) for a view at `mip`; 0 with none."""
-        rng = self._coarser_patch_range(mip)
-        return 0 if rng is None else self._patch_footprint(mip - 1, *rng)
-
-    def _coarser_patch_range(self, mip: int) -> tuple[int, int, int, int] | None:
-        """The coarser neighbour's crossing patch range for a view at `mip`, or None."""
-        cache = self._cache
-        coarser = mip - 1
-        if coarser < cache.mip_levels()[0]:
-            return None
-        raw = self.map_view.viewport_chunk_target_at(coarser)
-        if raw is None:
-            return None
-        span_w, span_h = self.map_view.viewport_chunk_span(cache, coarser)
-        return margin_warm.bounded_chunk_range(*raw, span_w + 1, span_h + 1)
-
-    def _queue_pending_load_warm(self, mip: int) -> None:
-        """The load warm of the level a placeholder waits on (TASK-031.25 D3,
-        D6): the view's chunks at it (MapCanvasItem.view_chunks(), the range
-        its paint and view_ready() read), then their depth-1 ring, at the head
-        of _load_warm_queue in place of any entry already queued for it. A
-        load warm in flight is cancelled; if it was another level of the
-        current warm set it is queued again behind (load_warm_chunks()
-        recomputes what is still uncached). With nothing in view to warm it
-        refines at once."""
-        item = self.map_view._canvas_item
-        rect = self.map_view._current_scene_rect()
-        if item is None or rect is None:
-            return
-        view = item.view_chunks(mip, rect, self.map_view.view_device_scale())
-        if view is None:
-            return
-        centre, ring = margin_warm.load_warm_parts(self._cache, mip, *view)
-        self._load_warm_queue = [entry for entry in self._load_warm_queue if entry[0] != mip]
-        self._load_warm_queue[:0] = [(mip, chunks) for chunks in (centre, ring) if chunks]
-        # A busy reach entry goes back to _reach_queue, not through _queue_load_warm() (TASK-031.11 D3).
-        self._preempt_reach()
-        busy = self._load_warmer.mip if self._load_warmer.is_active else None
-        if busy is not None:
-            self._load_warmer.cancel()
-            if busy != mip and busy in self._warm_set:
-                self._queue_load_warm(busy)
-        if not centre:
-            self._maybe_refine()
-        self._pump_load_warm()
-
-    def _pump_load_warm(self) -> None:
-        """Starts the next queued (mip, chunks) pair on _load_warmer, if it
-        isn't already busy with one -- the sequencing _queue_load_warm needs
-        because up to two neighbour mips can each become ready at different
-        times, and _load_warmer.start() (MarginWarmer's own contract)
-        replaces whatever is in flight rather than queuing alongside it.
-        Chained off _load_warmer's own on_drained callback, so the second
-        mip's chunks start the moment the first mip's queue empties, with
-        no polling. A placeholder's level refines here once its view entry
-        has drained (_maybe_refine(), TASK-031.25).
-
-        The zoom-out reach (TASK-031.11 D3) comes last: an entry of
-        _reach_queue starts only once no load entry is queued or running, no
-        level is pending and the level and margin warmers are idle."""
-        self._maybe_refine()
-        if self._load_warmer.is_active:
-            return
-        if not self._load_warm_queue:
-            # Every queued level is warm: a zoom frame refused across a level change may render now.
-            self.map_view.retry_refused_preframes()
-            self._start_reach()
-            return
-        mip, chunks = self._load_warm_queue.pop(0)
-        # The pending level's entry defers too while input is live (TASK-031.82 D3), capped (D7)
-        # only while the level stays pending: the warmer asks again each deferring tick.
-        self._load_warmer.start(
-            self._cache, mip, chunks, on_drained=self._pump_load_warm,
-            defer_deadline=functools.partial(self._pending_defer_until, mip),
-        )
-
-    def _pending_defer_until(self, mip: int) -> float | None:
-        """The deferral deadline for `mip`'s load entry: PENDING_DEFER_MAX_MS
-        after the level became pending, or None when it is not the pending
-        level (or the cap is off). A pending level with no matching record is
-        stamped now, so its cap starts here rather than never."""
-        cap_ms = margin_warm.PENDING_DEFER_MAX_MS
-        if cap_ms is None or mip != self._pending_level():
-            return None
-        record = self._pending_since
-        if record is None or record[0] != mip:
-            record = self._pending_since = (mip, margin_warm._now())
-        return record[1] + cap_ms / 1000.0
-
-    # --- the zoom-out reach (TASK-031.11) ----------------------------------
-
-    def _reach_on(self) -> bool:
-        """Whether this window warms the reach: allowed (D9), preload on, and
-        a cache whose chunks composite on a worker (D1)."""
-        cache = self._cache
-        return (
-            self._reach_warm_allowed and cache is not None and settings.get_preload_zoom_levels()
-            and cache.pools_chunks()
-        )
-
-    def _queue_reach(self) -> None:
-        """Arms the reach (D7): both entries recomputed (D2, D5), replacing
-        any queued ones, then a pump, since a re-anchor whose other warms
-        queue nothing would otherwise never start them."""
-        entries = self._reach_entries() if self._reach_on() else []
-        self._reach_queue = list(entries)
-        self._reach_keys = tuple(entries)
-        if entries:
-            self._pump_load_warm()
-
-    def _reach_entries(self) -> list[tuple[int, tuple[int, int, int, int]]]:
-        """The settled level's reach, then the coarser neighbour's (D2), each
-        taken whole while the total fits the chunk LRU (D5): the settled view
-        or its reach, the finer neighbour's chosen D3b range, the coarser
-        neighbour's crossing patch or its reach, and the coarsest level's
-        resident chunks. Stops at the first that does not fit."""
-        cache = self._cache
-        view = self.map_view.viewport_chunk_target()
-        if view is None:
-            return []
-        mip = view[0]
-        levels = cache.mip_levels()
-        budget = self._chunk_budget()
-        finer = 0
-        raw = self.map_view.viewport_chunk_target_at(mip + 1) if mip + 1 <= levels[-1] else None
-        if raw is not None:
-            finer = self._patch_footprint(mip + 1, *self._neighbour_warm_range(mip + 1, raw, view))
-        coarser = self._coarser_patch_footprint(mip)
-        # A coarser patch at the coarsest level is already counted: its chunks are not counted twice.
-        patch = self._coarser_patch_range(mip) if mip - 1 == levels[0] else None
-        outside = None if patch is None else self._footprint_rect(mip - 1, *patch)
-        coarsest = cache.level_chunk_count(levels[0], outside=outside)
-        settled = self._patch_footprint(mip, *view[1:])
-        entries = []
-        for level in (mip, mip - 1):
-            rng = self.map_view.viewport_reach_target(level) if level >= levels[0] else None
-            if rng is None:
-                break
-            footprint = self._patch_footprint(level, *rng)
-            if level == mip:
-                total = footprint + finer + coarser + coarsest
-            else:
-                total = settled + finer + footprint + coarsest
-            if budget is not None and total > budget:
-                break
-            if level == mip:
-                settled = footprint
-            entries.append((level, rng))
-        return entries
-
-    def _reach_chunks(self, mip: int, rng) -> list[tuple[int, int]]:
-        """An entry's queue, recomputed whenever it starts (D3): the settled
-        level's less the view and its depth-1 ring (the paint's and the margin
-        warmer's), ordered about the zoom anchor (D4)."""
-        view_map = self.map_view
-        target = view_map.viewport_chunk_target()
-        exclude = None
-        if target is not None and target[0] == mip:
-            _mip, cx0, cy0, cx1, cy1 = target
-            exclude = {(cx, cy) for cx in range(cx0 - 1, cx1 + 2) for cy in range(cy0 - 1, cy1 + 2)}
-        scale = self._cache.mip_scale(mip)
-        rect = view_map.mapToScene(view_map.viewport().rect()).boundingRect()
-        anchor = view_map.zoom_anchor_scene()
-        view = (rect.left() / scale, rect.top() / scale, rect.right() / scale, rect.bottom() / scale)
-        return margin_warm.reach_chunks(
-            self._cache, mip, rng, view, (anchor.x() / scale, anchor.y() / scale), exclude=exclude,
-        )
-
-    def _start_reach(self) -> None:
-        """D3's gate, then the first reach entry with anything left to warm."""
-        if self._reach_running is not None or self._load_warmer.is_active or self._load_warm_queue:
-            return
-        if self._level_warmer.is_active or self._margin_warmer.is_active or self._pending_level() is not None:
-            return
-        while self._reach_queue:
-            entry = self._reach_queue.pop(0)
-            chunks = self._reach_chunks(*entry)
-            if chunks:
-                # D5: the coarsest level's chunks, the LRU's oldest after a roll in, must outlive the reach.
-                self._cache.touch_level(self._cache.mip_levels()[0])
-                self._reach_running = entry
-                self._load_warmer.start(self._cache, entry[0], chunks, on_drained=self._on_reach_drained)
-                if self._load_warmer.is_active:
-                    return
-                self._reach_running = None
-
-    def _on_reach_drained(self) -> None:
-        """A reach entry cached its chunks: the one-notch-out frame refused for
-        them may render now (D10, the pump's empty branch retries it); then the
-        next entry. Not recomputed (D7)."""
-        self._reach_running = None
-        self._pump_load_warm()
-
-    def _preempt_reach(self) -> None:
-        """Cancels a running reach entry and puts it back at the head of
-        _reach_queue, to be recomputed when it resumes (D3)."""
-        if self._reach_running is None:
-            return
-        self._load_warmer.cancel()
-        self._reach_queue.insert(0, self._reach_running)
-        self._reach_running = None
-
-    def _drop_reach(self) -> None:
-        """Cancels a running reach entry and clears the reach's state."""
-        if self._reach_running is not None:
-            self._load_warmer.cancel()
-        self._reach_queue = []
-        self._reach_running = None
-        self._reach_keys = ()
-
-    def _on_level_drained(self) -> None:
-        """LevelWarmer's on_drained (D8): the reach may start now. Only with
-        one queued, so a window without the reach pumps as before (D9)."""
-        if self._reach_queue:
-            self._pump_load_warm()
-
-    def _refresh_reach(self) -> None:
-        """D6 on a same-level poll fire: recomputes both entries and re-arms
-        only when their (mip, range) keys changed, so a roll about a still
-        cursor keeps the warm's progress."""
-        entries = self._reach_entries() if self._reach_on() else []
-        if tuple(entries) == self._reach_keys:
-            return
-        self._drop_reach()
-        self._reach_queue = list(entries)
-        self._reach_keys = tuple(entries)
-        if entries:
-            self._pump_load_warm()
 
     def _on_viewport_changed(self) -> None:
         """The margin warm's entry point (2026-09-07 plan's A2.5/A3) -- wired
@@ -1126,19 +831,21 @@ class _ViewerRenderMixin:
         # TASK-031.11 D3: the reach never ticks beside a ring; it resumes once the ring drains.
         if self._margin_warmer.is_active:
             self._preempt_reach()
+            self._preempt_return()
         if prev is not None and prev[0] == mip and mip != self._pending_level():
             self._refresh_reach()
         # A fire whose ring is cached cancels the old ring and its drain callback: resume a parked reach here.
-        if self._reach_queue and self._reach_running is None and not self._margin_warmer.is_active:
+        idle = self._reach_running is None and self._return_running is None and not self._margin_warmer.is_active
+        if (self._reach_queue or self._return_warm) and idle:
             self._pump_load_warm()
 
     def _on_margin_drained(self) -> None:
         """The margin warm cached its ring: the pending level may settle, and
         a zoom frame refused for uncached chunks may render now. The reach
-        may start (TASK-031.11 D3)."""
+        may start (TASK-031.11 D3), or a return entry (TASK-031.104)."""
         self._maybe_refine()
         self.map_view.retry_refused_preframes()
-        if self._reach_queue:
+        if self._reach_queue or self._return_warm:
             self._pump_load_warm()
 
     def _on_canvas_paint_timed(self, elapsed: float, mip: int) -> None:

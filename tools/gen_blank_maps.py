@@ -301,7 +301,7 @@ def main() -> None:
         except ValueError as e:
             parser.error(str(e))
         if width != height and args.min_tiles < MIN_MAP_TILES:
-            parser.error("--min-tiles is for square sizes only: the non-square markers need a side of 61 or more")
+            parser.error(f"--min-tiles is for square sizes only: the non-square markers need a side of {MIN_MAP_TILES} or more")
     filled = args.terrain != 0 or args.trees or args.eye_candy or args.game_data != game_dataset.AOE2
     if filled and any(width != height for width, height in args.sizes):
         parser.error("--terrain, --trees, --eye-candy and --game-data are for square sizes only")
