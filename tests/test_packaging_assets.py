@@ -99,12 +99,19 @@ def test_frozen_self_check_lists_every_legacy_structure() -> None:
     import ast
 
     tree = ast.parse((ROOT / "packaging" / "entry_frozen.py").read_text(encoding="utf-8"))
-    listed = next(
-        ast.literal_eval(node.value) for node in tree.body
-        if isinstance(node, ast.Assign) and any(getattr(t, "id", "") == "_LEGACY_VERSIONS" for t in node.targets)
+
+    def listed(name: str) -> list[str]:
+        return next(
+            ast.literal_eval(node.value) for node in tree.body
+            if isinstance(node, ast.Assign) and any(getattr(t, "id", "") == name for t in node.targets)
+        )
+
+    legacy = ROOT / "descape" / "versions" / "legacy"
+    assert sorted(listed("_LEGACY_VERSIONS")) == sorted(p.parent.name[1:] for p in legacy.glob("v*/structure.json"))
+    # A band whose vocabulary check names no shipped conditions.json fails every frozen leg's self-check.
+    assert sorted(listed("_LEGACY_TRIGGER_VERSIONS")) == sorted(
+        p.parent.name[1:] for p in legacy.glob("v*/conditions.json")
     )
-    shipped = sorted(p.parent.name[1:] for p in (ROOT / "descape" / "versions" / "legacy").glob("v*/structure.json"))
-    assert sorted(listed) == shipped
 
 
 def test_xs_check_licence_names_its_source_and_carries_the_gpl(tmp_path):

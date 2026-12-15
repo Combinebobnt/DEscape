@@ -47,6 +47,8 @@ _EXPECTED_VERSIONS = [
 _REPO_VERSIONS = ["1.21"]
 # Every pre-DE data version descape/versions/legacy/ supplies a structure for.
 _LEGACY_VERSIONS = ["1.15", "1.20", "1.21", "1.22", "1.23", "1.24", "1.26", "3.13"]
+# The ones that also supply a trigger vocabulary; 1.15 and 3.13 are structure only.
+_LEGACY_TRIGGER_VERSIONS = ["1.20", "1.21", "1.22", "1.23", "1.24", "1.26"]
 
 
 def _self_check() -> int:
@@ -141,6 +143,7 @@ def _self_check() -> int:
             failures.append(f"legacy structure for data version {version} is missing")
         else:
             print(f"OK  legacy structure for data version {version}")
+    for version in _LEGACY_TRIGGER_VERSIONS:
         try:
             library_compat.load_vocabulary(library_compat.LEGACY_VOCABULARY_PREFIX + version)
             print(f"OK  legacy trigger vocabulary for data version {version}")
