@@ -1,15 +1,11 @@
-"""Earlier terrain-blend models, put back for a review pack inject or a release render diff patch.
+"""Earlier terrain-blend models, put back for a review pack inject.
 
-`tools/gen_review_pack.py`'s `layer-base-rank` inject and `tools/release_render_diff.py`'s
-`layer-blend` entry share these, so both draw the same pre-TASK-605 keys.
+`tools/gen_review_pack.py`'s `layer-base-rank` inject draws the pre-TASK-605 keys from these.
 """
 
 from __future__ import annotations
 
 import numpy as np
-
-# The empty-name layer mask before TASK-605 Step 4.
-OLD_LAYER_MASK_FALLBACK = "neutral_50.png"
 
 
 def base_rank_influences(real):
