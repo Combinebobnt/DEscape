@@ -211,10 +211,10 @@ def test_a_sprite_paints_each_column_once_at_its_front_tile(sprite_install, monk
 
     tiles = render_units.unit_occupied_tiles(scn.unit_manager.units[1][0], MAP_W, MAP_H)
     key = unit_sprites.sprite_anchor_tile(tiles)
-    [(parent, px, py, _, _)] = whole.by_anchor[key]
+    [(parent, px, py, _, _)] = render_sprites.unpacked(whole.by_anchor[key])
     x0 = px - parent.hotspot_x
     covered = np.zeros(parent.rgba.shape[1], dtype=int)
-    entries = [(k, entry) for k, v in sprites.by_anchor.items() for entry in v]
+    entries = [(k, entry) for k, v in sprites.by_anchor.items() for entry in render_sprites.unpacked(v)]
     for k, (draw, dpx, dpy, _, _) in entries:
         assert (dpx, dpy, draw.hotspot_y) == (px, py, parent.hotspot_y)
         c0 = dpx - draw.hotspot_x - x0
@@ -613,7 +613,7 @@ def test_a_slotted_composites_pieces_land_on_their_slots_and_column_fronts(slott
 
     keys: dict[str, set] = {"back": set(), "front": set()}
     for key, entries in sprites.by_anchor.items():
-        for draw, *_ in entries:
+        for draw, *_ in render_sprites.unpacked(entries):
             assert np.shares_memory(draw.rgba, back.rgba) != np.shares_memory(draw.rgba, front.rgba)
             piece = "back" if np.shares_memory(draw.rgba, back.rgba) else "front"
             keys[piece].add((key, type(draw) is unit_sprites.MovedSlice))
@@ -728,7 +728,7 @@ def test_a_removed_slotted_composite_keeps_its_depth_keys(slotted_composite_inst
     assert removed_keys == alive_keys
     assert len(removed_ghost) == len(alive_ghost) == 2
     assert max(int(d.rgba[..., 3].max()) for d, *_ in removed_ghost) == round(255 * _FADE)
-    assert all(int(draw.rgba[..., 3].max()) < 255 for key in [(5, 4)] for draw, *_ in sprites.by_anchor[key])
+    assert all(int(draw.rgba[..., 3].max()) < 255 for key in [(5, 4)] for draw, *_ in render_sprites.unpacked(sprites.by_anchor[key]))
 
 
 def test_a_removed_slotted_composite_still_paints_a_unit_between_its_pieces(slotted_composite_install, monkeypatch):
@@ -764,7 +764,8 @@ def test_a_removed_pasture_keeps_its_faded_pieces_and_an_outline_only_drape(slot
 
     alive, removed = layer(unit_state.ALIVE), layer(REMOVE_STATE)
     assert {k: len(v) for k, v in removed.by_anchor.items()} == {k: len(v) for k, v in alive.by_anchor.items()}
-    assert all(int(draw.rgba[..., 3].max()) < 255 for entries in removed.by_anchor.values() for draw, *_ in entries)
+    removed_draws = [draw for entries in removed.by_anchor.values() for draw, *_ in render_sprites.unpacked(entries)]
+    assert all(int(draw.rgba[..., 3].max()) < 255 for draw in removed_draws)
     assert alive.farm_by_tile.keys() == removed.farm_by_tile.keys() and alive.farm_by_tile
     assert all(tid == 7 for tid, _c, _m in alive.farm_by_tile.values())
     assert all(tid is None for tid, _c, _m in removed.farm_by_tile.values())

@@ -358,20 +358,29 @@ def _dims_and_elevations(scenario: LoadedScenario) -> tuple[int, int, int, np.nd
     so, see dirty_screen_bbox_iso()'s own contract -- which is exactly the
     Risk #6 drift the split return values exist to prevent.
 
-    _terrain_grid_and_elevations() below keeps its own copy of these lines
-    deliberately: it fills tile_grid in the same pass, so calling this
-    instead would mean a second Python loop over up to ~230k tiles, and it
-    never needs tile_px.
+    Elevations are read by list position (_positional_elevations()), not
+    tile.x/tile.y: a tile's first coordinate read is a store lookup, and
+    every load builds new tiles, so the per-tile read cost every open a
+    pass over the whole map.
 
     Tests patch tile_pixels_for_map through testkit.render_family, which sets
     it in every render module that binds it."""
     mm = scenario.map_manager
     w, h = mm.map_width, mm.map_height
     tile_px = tile_pixels_for_map(w, h)
-    elevations = np.zeros((h, w), dtype=np.int64)
-    for tile in mm.terrain:
-        elevations[tile.y, tile.x] = tile.elevation
-    return w, h, tile_px, elevations
+    return w, h, tile_px, _positional_elevations(mm.terrain, w, h)
+
+
+def _positional_elevations(terrain, w: int, h: int) -> np.ndarray:
+    """A fresh (h, w) int64 array of the tiles' elevations, terrain[i] being
+    the tile at (i % w, i // w). That holds by construction: the fast tile
+    builder passes _index=i in list order, the library's terrain setter
+    re-indexes by position, and every format's terrain repeat is
+    map_width * map_height. A list of any other length raises, since
+    np.fromiter would silently drop extra tiles."""
+    if len(terrain) != w * h:
+        raise ValueError(f"terrain has {len(terrain)} tiles, a {w}x{h} map needs {w * h}")
+    return np.fromiter((t.elevation for t in terrain), dtype=np.int64, count=w * h).reshape(h, w)
 
 
 def _terrain_grid_and_elevations(scenario: LoadedScenario) -> tuple[list, np.ndarray]:
@@ -381,15 +390,13 @@ def _terrain_grid_and_elevations(scenario: LoadedScenario) -> tuple[list, np.nda
     and the neighbor-elevation lookups in _render_tile_iso() need). Built
     once per render since depth_order() visits tiles in paint order, not
     mm.terrain's own order, so random (x, y) access is needed here, unlike
-    render_terrain()'s single flat loop."""
+    render_terrain()'s single flat loop. Both are read by list position,
+    as in _dims_and_elevations()."""
     mm = scenario.map_manager
     w, h = mm.map_width, mm.map_height
-    tile_grid: list = [[None] * w for _ in range(h)]
-    elevations = np.zeros((h, w), dtype=np.int64)
-    for tile in mm.terrain:
-        tile_grid[tile.y][tile.x] = tile
-        elevations[tile.y, tile.x] = tile.elevation
-    return tile_grid, elevations
+    elevations = _positional_elevations(mm.terrain, w, h)
+    terrain = mm.terrain
+    return [terrain[y * w : (y + 1) * w] for y in range(h)], elevations
 
 
 def _clipped_paint(

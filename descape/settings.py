@@ -3184,8 +3184,6 @@ REBINDABLE_ACTIONS: list[tuple[str, str, str]] = [
     (f"elevation_{style}", f"{terrain_style.label_for(style)} Elevation View", "")
     for style in terrain_style.TERRAIN_STYLES
 ] + [
-    # Tools > Launch in AoE2:DE (GH #4). Unbound: Ctrl+Space toggles IMEs, and a stray press starts a game.
-    ("launch_game", "Launch in AoE2:DE", ""),
     # Tools > Map Analysis. "analysis_", not "tools_": the Keybinds tab
     # titles a section by prefix and "tool" already means the toolbar tools.
     # Ships unbound, same reasoning as view_distance_ticks above.
@@ -3337,7 +3335,6 @@ KEYBIND_SECTION_TITLES: dict[str, str] = {
     "file": "File",
     "edit": "Edit",  # renamed from "Copy/Paste" -- now covers the whole Edit menu
     "map": "Map",
-    "launch": "Game Launch",
     "analysis": "Analysis",
     "macro": "Macros",
     "script": "Scripts",
@@ -3729,23 +3726,24 @@ WHEEL_ACTION_HINTS: dict[str, str] = {
     "tool": (
         "Whichever applies: turns a unit you're dragging with Move or Place Unit's preview, steps the "
         "size in tools with a Brush size box (the Unit Brush's included, so it resizes rather than "
-        "turns there), or turns a just-pasted region. Does nothing anywhere else."
+        "turns there), turns a just-pasted region, or flips the Cliff tool's Facing. Does nothing anywhere else."
     ),
     "tool_selection": (
         "Whichever applies: turns a unit you're dragging with Move or Place Unit's preview, steps the "
         "size in tools with a Brush size box (the Unit Brush's included), turns a just-pasted region, "
-        "or turns the selected units in Units mode, as the Rotate keys do. Never turns a selected "
-        "region in place. Does nothing anywhere else."
+        "flips the Cliff tool's Facing, or turns the selected units in Units mode, as the Rotate keys do. "
+        "Never turns a selected region in place. Does nothing anywhere else."
     ),
     "brush_size": "Steps the size in tools with a Brush size box. Does nothing anywhere else.",
     "rotate": (
         "Turns a unit you're dragging with Move, Place Unit's or the Unit Brush's preview or a "
-        "just-pasted region, even in a tool with a Brush size box. Does nothing anywhere else."
+        "just-pasted region, even in a tool with a Brush size box, or flips the Cliff tool's Facing. "
+        "Does nothing anywhere else."
     ),
     "rotate_selection": (
         "Turns a unit you're dragging with Move, Place Unit's or the Unit Brush's preview, a "
-        "just-pasted region, or the selected units in Units mode, as the Rotate keys do. Never "
-        "turns a selected region in place. Does nothing anywhere else."
+        "just-pasted region, or the selected units in Units mode, as the Rotate keys do, or flips the "
+        "Cliff tool's Facing. Never turns a selected region in place. Does nothing anywhere else."
     ),
     "pan_vertical": "Scrolls the map up or down.",
     "pan_horizontal": "Scrolls the map left or right.",

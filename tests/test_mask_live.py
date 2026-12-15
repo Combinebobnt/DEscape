@@ -115,6 +115,9 @@ class _MaskChunkCache:
     def is_level_resident(self, mip):
         return True
 
+    def chunks_ready(self, mip, chunks):
+        return True
+
     def pack_cold(self, mip):
         return False
 

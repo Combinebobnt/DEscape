@@ -572,6 +572,7 @@ class _ChunkCacheBase(_ChunkCacheMipMixin, _ChunkCacheUnitsMixin, _ChunkCachePat
         _refresh_source_caches() is a deliberate no-op once unit_draws
         exists."""
         self._mutation_epoch += 1
+        self.drop_provisional()
         self._record_flag_hosts()
         self._record_wall_verdict()
         self._refresh_source_caches()

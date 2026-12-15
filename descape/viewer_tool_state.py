@@ -19,7 +19,6 @@ from descape import (
     terrain_target,
     tool_options,
     view_layers,
-    viewer_game_launch,
     viewer_legacy_convert,
     viewer_trigger_import,
 )
@@ -76,8 +75,9 @@ class _ViewerToolStateMixin:
         # the toolbar pair stays units-only.
         committed = self._region_rotate_target() and self._region_write_refusal("") is None
         region = self._region_turn_target() or committed
+        # TASK-793: under the Cliff tool the menu's four flip the next run's Facing.
         for action in self._rotate_actions:
-            action.setEnabled(enabled or region)
+            action.setEnabled(enabled or region or self._cliff_flip_target())
         for action in actions:
             action.setEnabled(enabled)
         unlocked = self.scenario is not None and self.game_data_lock_reason() is None
@@ -312,9 +312,6 @@ class _ViewerToolStateMixin:
         import_refusal = self._import_triggers_refusal()
         self.import_triggers_action.setEnabled(import_refusal is None)
         self.import_triggers_action.setToolTip(import_refusal or viewer_trigger_import.ACTION_TIP)
-        launch_refusal = self._launch_refusal()
-        self.launch_game_action.setEnabled(launch_refusal is None)
-        self.launch_game_action.setToolTip(launch_refusal or viewer_game_launch.ACTION_TIP)
         macro_menu.regate(self)
         self.resize_action.setEnabled(elevation_ok)  # square-only, see scenario_resize
         self.terrain_style_combo.setEnabled(has_map)
@@ -584,6 +581,9 @@ class _ViewerToolStateMixin:
         self.cliff_frame_label_action.setVisible(cliff_param_ok)
         self.cliff_frame_param_action.setVisible(cliff_param_ok)
         self.cliff_frame_spin.setEnabled(cliff_param_ok)
+        self.cliff_facing_label_action.setVisible(cliff_param_ok)
+        self.cliff_facing_param_action.setVisible(cliff_param_ok)
+        self.cliff_facing_combo.setEnabled(cliff_param_ok)
         self.cliff_preview_param_action.setVisible(cliff_param_ok)
 
         # Phase 2.8's Copy/Paste Region -- gated on the committed region and

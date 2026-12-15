@@ -30,7 +30,6 @@ from descape import (
     asset_source,
     content_roots,
     edge_ticks,
-    game_launch,
     games,
     grid_overlay,
     iso_geometry,
@@ -168,11 +167,6 @@ aoe2de_install: /path/to/steamapps/common/AoE2DE
 # (steamapps/compatdata/{content_roots.AOE2DE_STEAM_APP_ID}/pfx/drive_c/users/steamuser/Games/...).
 # See content_roots.py's module docstring.
 # aoe2de_profile: /path/to/Games/Age of Empires 2 DE
-
-# What Tools > Launch in AoE2:DE passes the game after Steam's app id, split
-# like a shell command line. Default: "{' '.join(game_launch.DEFAULT_LAUNCH_ARGS)}" (boot into the
-# scenario editor). See game_launch.py.
-# aoe2de_launch_args: EDITOR
 
 # Path to your Age of Kings / The Conquerors install, the folder holding
 # Data/ and language.dll. Optional: with it, 1999 .scn/.scx files show with

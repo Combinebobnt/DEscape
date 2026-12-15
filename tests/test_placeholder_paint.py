@@ -169,6 +169,9 @@ class _LadderCache:
     def is_level_resident(self, mip: int) -> bool:
         return mip in self._resident
 
+    def chunks_ready(self, mip: int, chunks) -> bool:
+        return mip in self._resident
+
 
 def _all_chunks(mip: int):
     side = int(4096 * 2.0 ** mip) // 512
@@ -719,7 +722,7 @@ def test_the_pending_warm_covers_the_whole_view_just_past_a_crossing() -> None:
 
 
 def _queued_levels(warmer) -> set[int]:
-    mips = {mip for mip, _job, _notify in warmer._queue}
+    mips = {mip for mip, _job, _notify, *_ in warmer._queue}
     if warmer._job is not None:
         mips.add(warmer._job_mip)
     return mips

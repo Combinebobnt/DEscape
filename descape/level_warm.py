@@ -125,11 +125,15 @@ def neighbour_mips_of(cache, mip: int) -> list[int]:
 
 def _step_name(label: str, cache, unit) -> str:
     """Perf Trace's `max step` name: the step label, plus `p<player> #<index>
-    const <c>` when the step resolved a walk's unit. Called only for a tick
+    const <c>` when the step resolved a walk's unit, or ` freeze` for a walk's
+    freeze-phase slice (render_sprites.FREEZE_STEP). Called only for a tick
     that becomes the line's worst (perf_trace.level_warm_tick)."""
     if unit is None:
         return label
-    from descape import render_units
+    from descape import render_sprites, render_units
+
+    if unit is render_sprites.FREEZE_STEP:
+        return f"{label} freeze"
 
     scenario = getattr(cache, "scenario", None)
     if scenario is not None:
@@ -258,6 +262,9 @@ class LevelWarmer(_IdleTimerDriver):
         self._job = None
         self._job_mip: int | None = None
         self._job_notify = False
+        self._job_kind: str | None = None
+        # The kind of the job whose on_job_done is running (TASK-031.108 B1), else None.
+        self.notifying: str | None = None
         self._on_job_done = None
         self._on_drained = None
         # Install ms this tick, for Perf Trace; None while it is off.
@@ -281,7 +288,8 @@ class LevelWarmer(_IdleTimerDriver):
         return self._job is not None or bool(self._queue)
 
     def start(
-        self, cache, mips, *, pack_only=(), pack_skip=(), on_job_done=None, on_drained=None, requeue_prime=True
+        self, cache, mips, *, pack_only=(), pack_skip=(), on_job_done=None, on_drained=None, requeue_prime=True,
+        view_job=None,
     ) -> set[int]:
         """Queues `mips` on `cache`, replacing any warm already in flight.
 
@@ -318,6 +326,12 @@ class LevelWarmer(_IdleTimerDriver):
         also needs the rest covered checks cache.is_level_resident(mip)
         itself right after start() returns.
 
+        `view_job`, a (mip, job) pair (TASK-031.108 B1): that `mips` entry, if
+        it has a level job, gets `[native (before_level), view, walk]`
+        instead, plus the pack derive unless `pack_skip` holds it, the view
+        job and the last job both notifying: the load entry starts after the
+        view job, and the last notify lets refine follow.
+
         `on_drained`, if given, is called with no arguments once the queue
         drains (TASK-031.11 D8), never on cancel() or an empty start: the
         last job is often a pack derive that notifies nobody."""
@@ -326,6 +340,15 @@ class LevelWarmer(_IdleTimerDriver):
         for mip in mips:
             level_job = cache.level_warm_job(mip)
             ahead = level_job is not None
+            if ahead and view_job is not None and view_job[0] == mip:
+                prime = cache.native_prime_job(mip, before_level=True)
+                pack = None if mip in pack_skip else cache.pack_warm_job(mip, after_level_warm=True, slice_tiles=self._pack_slice)
+                tail = [job for job in (level_job, pack) if job is not None]
+                # The view job notifies, then the last of the walk and its pack (PENDING_CHAIN_PACK's A arm).
+                chain = ([(prime, False)] if prime is not None else []) + [(view_job[1], True)]
+                chain += [(job, i == len(tail) - 1) for i, job in enumerate(tail)]
+                jobs += [(mip, job, notify, 0.0, True) for job, notify in chain]
+                continue
             chain = [
                 job for job in (
                     level_job,
@@ -335,14 +358,14 @@ class LevelWarmer(_IdleTimerDriver):
                 ) if job is not None
             ]
             # Only the mip's last job notifies.
-            jobs += [(mip, job, i == len(chain) - 1) for i, job in enumerate(chain)]
+            jobs += [(mip, job, i == len(chain) - 1, 0.0, True) for i, job in enumerate(chain)]
         for mip in pack_only:
             if mip in mips:
                 continue
             # Last, so the neighbours' level jobs that placeholder time-to-sharp waits on go first.
             for job in (cache.pack_warm_job(mip, slice_tiles=self._pack_slice), cache.native_prime_job(mip)):
                 if job is not None:
-                    jobs.append((mip, job, False))
+                    jobs.append((mip, job, False, 0.0, True))
         if not jobs:
             return set()
         self._cache = cache
@@ -350,7 +373,7 @@ class LevelWarmer(_IdleTimerDriver):
         self._on_job_done = on_job_done
         self._on_drained = on_drained
         self._schedule()
-        return {mip for mip, _job, notify in jobs if notify}
+        return {mip for mip, _job, notify, _spent, _fresh in jobs if notify}
 
     def cancel(self) -> None:
         """Drops the in-flight job and the queue. Called by every path that
@@ -366,6 +389,10 @@ class LevelWarmer(_IdleTimerDriver):
         if self._job is not None and not self._job_fresh:
             # Discarded work is diagnostic, not a build on the cancelling frame.
             perf_trace.level_event(f"drop-{self._job.kind}", self._job_mip, 0.0, split={"spent": self._job_spent_ms})
+        # A walk preempt() parked in the queue has stepped too (TASK-031.108 B8).
+        for mip, job, _notify, spent, fresh in self._queue:
+            if not fresh:
+                perf_trace.level_event(f"drop-{job.kind}", mip, 0.0, split={"spent": spent})
         self._job = None
         self._job_mip = None
         self._job_notify = False
@@ -376,6 +403,33 @@ class LevelWarmer(_IdleTimerDriver):
         self._on_drained = None
         self._stop_timer()
         gc_hold.idle_soon()
+
+    def preempt(self, mip: int, job) -> bool:
+        """Runs the view job `job` for `mip` next without cancelling the walk
+        (TASK-031.108 B8): an in-flight walk goes back to the head of the
+        queue behind it, its generator, spent ms and stepped state intact.
+        With the prime or a view job in flight it queues right behind that;
+        with none in flight, behind any queued prime of `mip`, so never ahead
+        of the prime. A view job of `mip` already queued is replaced. False,
+        queuing nothing, while no warm is started (cancelled or drained)."""
+        if self._cache is None:
+            return False
+        queue = [entry for entry in self._queue if not (entry[0] == mip and entry[1].kind == "view")]
+        entry = (mip, job, True, 0.0, True)
+        if self._job is not None and self._job.kind == "walk":
+            queue[:0] = [entry, (self._job_mip, self._job, self._job_notify, self._job_spent_ms, self._job_fresh)]
+            self._job = None
+            self._job_mip = None
+            self._job_prev = None
+        else:
+            at = 0
+            if self._job is None:
+                while at < len(queue) and queue[at][0] == mip and queue[at][1].kind == "native":
+                    at += 1
+            queue.insert(at, entry)
+        self._queue = queue
+        self._schedule()
+        return True
 
     def tick(self) -> bool:
         """Advances the current job for up to tick_budget_ms() (BUDGET_MS, or
@@ -483,9 +537,10 @@ class LevelWarmer(_IdleTimerDriver):
     def _timed_next(self, job) -> None:
         """next(job.gen) with its ms added to the tick's split, labelled by job
         kind and mip; a job's first step is labelled `setup` apart. The
-        tick's longest step is kept with the unit the job yielded BEFORE it:
+        tick's longest step is kept with the value the job yielded BEFORE it:
         the walk yields at the top of its per-unit body, so a step's cost is
-        resolving the previous step's unit."""
+        resolving the previous step's unit, and before each freeze-phase
+        slice (render_sprites.FREEZE_STEP), so that step's cost is the slice."""
         fresh, self._job_fresh = self._job_fresh, False
         t0 = _now()
         value = None
@@ -508,16 +563,20 @@ class LevelWarmer(_IdleTimerDriver):
     def _notify_job_done(self) -> None:
         if self._job_notify and self._on_job_done is not None:
             t0 = _now()
-            self._on_job_done(self._job_mip)
+            self.notifying = self._job_kind
+            try:
+                self._on_job_done(self._job_mip)
+            finally:
+                self.notifying = None
             self._split_add("done", (_now() - t0) * 1000)
 
     def _start_next_job(self) -> bool:
         if not self._queue:
             return False
-        self._job_mip, self._job, self._job_notify = self._queue.pop(0)
-        self._job_fresh = True
+        # A resumed walk keeps its spent ms and its stepped state (TASK-031.108 B8).
+        self._job_mip, self._job, self._job_notify, self._job_spent_ms, self._job_fresh = self._queue.pop(0)
+        self._job_kind = self._job.kind
         self._job_prev = None
-        self._job_spent_ms = 0.0
         return True
 
     def _install(self, job, payload) -> None:

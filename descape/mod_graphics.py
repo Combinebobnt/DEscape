@@ -327,6 +327,15 @@ def drawn_roots() -> list[Path]:
     return [root.path for root in index.roots if _drawn(root.status_path, index)]
 
 
+def drawn_sprite_mods() -> bool:
+    """Whether any drawn mod ships a sprite, False while off: with none,
+    resolve_sprite() answers None for every stem, so no mod widens a reach."""
+    if not live():
+        return False
+    index = _get_index()
+    return any(_drawn(status_path, index) for entries in index.sprites.values() for status_path, _p, _f in entries)
+
+
 def resolve_sprite(file_name: str) -> tuple[Path, str] | None:
     """(path, "sld" | "smx") of the highest-priority drawn mod's file for
     this stem, or None: off, or no drawn mod ships it (the install draws)."""

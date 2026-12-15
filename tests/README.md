@@ -21,6 +21,8 @@ bash tools/ci_parity.sh [tag]                       # same suite as CI's Linux l
 ./run_full_tests.sh --maxprocesses 4                # same, on a machine with less RAM
 ./run_full_tests.sh --scenario-dir=/path/to/other/examples
 AOE2DE_INSTALL_PATH=/path/to/AoE2DE ./run_full_tests.sh   # full suite plus the install-backed items (TEST_STRATEGY.md)
+# Opt-in, for the legacy-game items and every review pack --check (tools/REVIEW_PACK.md, "Where --check runs"):
+# AOC_INSTALL_PATH, HD_INSTALL_PATH, AOE1_INSTALL_PATH, DESCAPE_PACK_AOEDE_IDMAP, DESCAPE_PACK_MOD_PROFILE
 
 .venv/bin/python3 -m pytest -m corpus -k "viewer_pick or copy_paste"   # scoped: corpus items on the corpus subset
 ```
@@ -150,7 +152,7 @@ assuming the full corpus needs re-running.
 | `default_tile_px(reason)` | an oracle that needs its usual chunk or mip geometry | overrides `half_tile_px` for the marked item |
 | `test_map` | runs on the generated test map or its game resave (see below) | quick suite; `-m test_map` runs it alone with no `examples/` |
 | `gui` | offscreen `ViewerWindow`, needs PyQt5 | runs if PyQt5 imports; several default-tier tests are `gui`-only, not paired with `corpus` (`test_lazy_viewport.py`, `test_new_map.py`) |
-| `real_gc_freeze` | asserts on the load's `gc.freeze()` or collect, or times work right after a load | every tier; without it a load's collect and freeze are stubbed (below) |
+| `real_gc_freeze` | asserts on a load's, a close's or the first trigger parse's `gc.freeze()`, unfreeze or collect, or times work right after a load | every tier; without it the viewer's collect, freeze and unfreeze are stubbed (below) |
 | `font_sensitive` | wrap/fit geometry checks on the Map Options and trigger property forms, and the Units, Players, Diplomacy and View info-page minimum-width checks | runs at the pinned 96 DPI; `test_font_dpi_sweep.py` also re-runs them at 72-168 DPI, one subprocess per DPI |
 
 `test_lint.py` (`ruff check .`, see `ruff.toml`) runs in the default tier
@@ -413,6 +415,12 @@ regenerate it on stock zlib.
   regenerated, so the pair stays a real old-file-and-re-save reference for
   `tools/structure_infer.py`. `test_map`-marked wherever used. Refreshing
   the resave replaces this file with the map that was re-saved.
+- `tests/fixtures/infer_false_break_{source,resave}.aoe2scenario`: the
+  2026-10-17 resave pair, frozen when the resave was refreshed. Its game
+  rewrite of `player_data_3[0]` reads as a layout break with realignment off,
+  which the newer pair's does not, so it keeps
+  `test_a_false_reference_break_refuses_rather_than_accepting_junk` on that
+  guard. Never refreshed.
 - The structure inference tests: `test_structure_walk.py`,
   `test_format_scan.py`, `test_structure_infer.py`,
   `test_infer_structure_cli.py` and `test_structure_backtest.py` run in the
@@ -483,6 +491,18 @@ than "whatever the last developer saved") but it's implicit today. Phase
 `elev_step_pct` to an explicitly stated value in the test itself rather
 than relying on "the redirected config happens to be empty."
 
+## Temporary files
+
+Every test's `TMPDIR` and `tmp_path` are its own: `conftest.py`'s autouse
+`_temp_files_in_tmp_path` points `TMPDIR` and `tempfile` at the test's
+`tmp_path`. `pytest.ini` sets `tmp_path_retention_policy = failed`, so a
+passing test's dir is removed at its teardown, and a green run without
+`--basetemp` removes its whole basetemp. A failing test's dir is kept under
+the basetemp (`pytest-of-<user>/pytest-N/popen-gwN/<test>`) for the last
+three runs. A fixture that reads or writes a test's files at teardown must
+take `tmp_path` itself, so it tears down before the dir is removed (as
+`_aoe2_dataset` does).
+
 ## Leaked windows are deleted after every test
 
 A `ViewerWindow` a test never closes outlives it: everything that references
@@ -516,17 +536,22 @@ Every scenario load runs one full `gc.collect()` and then `gc.freeze()`
 (`_freeze_loaded_document()`). In a worker that has run thousands of tests
 that collection walks everything the worker holds, pytest's own collected
 items included, and it was about 40% of the quick suite's time. So
-`testkit/gc_amortize.py` swaps the viewer's `gc` for a stand-in during that
-call only: the method body still runs, but its collect and freeze do
-nothing. The same teardown hook, after the reaper, runs one real full
-collection every 25 tests, which frees the reaped windows, and drops the
-game-data tables each data-mod test cached under its own `tmp_path` key. A
-test that asserts on the load's freeze or collect, or times work right
-after a load where an automatic collection over the unfrozen document could
-break its bound, is marked `real_gc_freeze` and gets the real calls. The
-first-parse freeze stays live, so a reaped window it froze waits for the
-next load's `gc.unfreeze()`: bounded, not a leak. `test_gc_amortize.py`
-pins all three.
+`testkit/gc_amortize.py` gives every viewer-family module a stand-in `gc`
+whose `collect()`, `freeze()` and `unfreeze()` do nothing: a load, a close
+and the first trigger parse still run their bodies, but neither collect nor
+unfreeze. After collection, `conftest.py` freezes the session baseline (the
+collected items and everything imported). Once each test is over and pytest
+has dropped its fixture values (a `pytest_runtest_protocol` wrapper), one
+collection runs every 25 tests: it pumps Qt's events under a throwaway
+config path, collects, which frees the reaped windows, and freezes again, so
+each collection walks only what the last 25 tests left. Every 500 tests,
+and after a `real_gc_freeze` test, it unfreezes first, which frees
+anything frozen while still alive. It also drops the game-data tables each
+data-mod test cached under its own `tmp_path` key. A test that asserts on a
+load's, a close's or the trigger parse's freeze, unfreeze or collect, or
+times work right after a load where an automatic collection over the
+unfrozen document could break its bound, is marked `real_gc_freeze` and
+gets the real calls. `test_gc_amortize.py` pins it.
 
 For the same reason, a test module that caches a parsed map for its own
 tests (`functools.cache` on a loader) clears it in an autouse module-scoped

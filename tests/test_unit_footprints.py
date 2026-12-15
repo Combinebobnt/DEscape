@@ -113,8 +113,8 @@ def test_a_unit_with_no_footprint_entry_is_a_single_tile():
 @pytest.mark.parametrize("unit_const", sorted(REAL_SPANS))
 @pytest.mark.parametrize("offset", [0.0, 0.5])
 def test_span_is_the_same_on_either_coordinate_parity(unit_const, offset):
-    """Off-grid placement is legal -- the corpus holds 46 of 158 Mills and 32
-    of 254 Castles on the parity their size does not 'expect'. Those are valid
+    """Off-grid placement is legal -- the corpus holds 46 span-2 and 32 span-4
+    building axis values on the parity their size does not 'expect'. Those are valid
     scenarios, so size must be parity-independent.
 
     This is the test that fails if anyone later derives the span from the

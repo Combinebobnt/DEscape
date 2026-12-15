@@ -89,3 +89,8 @@ def test_descape_is_imported_from_this_checkout():
     import descape
 
     assert Path(descape.__file__).resolve().parent.parent == ROOT
+
+
+def test_passing_tests_leave_no_tmp_path(pytestconfig):
+    """Without it a 4-worker quick run left 4 GB of tmp_path dirs in the shared temp dir."""
+    assert pytestconfig.getini("tmp_path_retention_policy") == "failed"

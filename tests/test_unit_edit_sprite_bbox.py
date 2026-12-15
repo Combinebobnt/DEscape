@@ -516,12 +516,13 @@ def test_place_move_and_delete_a_tall_unit(style, mip, const, art, monkeypatch) 
         tiles = render_units.unit_occupied_tiles(unit, mm.map_width, mm.map_height)
         x0, y1 = min(x for x, _ in tiles), max(y for _, y in tiles)
         faces = {t for t in tiles if t[0] == x0 or t[1] == y1}
-        assert set(contribution.bboxes) == (faces if const == CASTLE else set(tiles))
-        assert len(contribution.bboxes) == (7 if const == CASTLE else 1)
+        bboxes = render_sprites.contribution_bboxes(contribution)
+        assert set(bboxes) == (faces if const == CASTLE else set(tiles))
+        assert len(bboxes) == (7 if const == CASTLE else 1)
         if const == CASTLE:
             # The tower paints unmoved at its slot; the main piece's slices there are all moved ones.
             y0 = min(y for _, y in tiles)
-            assert any(type(d) is not unit_sprites.MovedSlice for d, *_ in contribution.by_anchor[(x0, y0)])
+            assert any(not render_sprites.is_moved(d) for d, *_ in render_sprites.contribution_by_anchor(contribution)[(x0, y0)])
         spy.assert_tight(mip)
         placed = _check(window, mip, "place")
         assert not np.array_equal(placed, start)
@@ -1758,7 +1759,7 @@ def test_sprite_extents_of_a_tree_equal_its_contribution_converted(mip, art) -> 
         c = render_sprites._resolve_unit_sprite(
             scenario, proj, cache.elevations, cache.unit_filter, None, {}, True, 0, index, tree
         )
-        (box,) = c.bboxes.values()
+        (box,) = render_sprites.contribution_bboxes(c).values()
         return cache._level_bbox_to_reference(mip, box)
 
     old = contribution_box()

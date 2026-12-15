@@ -268,6 +268,7 @@ class IsoChunkCache(_LeveledChunkCache):
         if moved is None:
             return None
         self._mutation_epoch += 1
+        self.drop_provisional()
         if moved:
             self._source_gen += 1
         self.invalidate_region((0, 0, *self.canvas_dims(0)))
@@ -281,7 +282,7 @@ class IsoChunkCache(_LeveledChunkCache):
         return render_bbox._canvas_pixel_dims(self._levels[mip].proj)
 
     def _composite_rect(self, mip: int, x0: int, y0: int, x1: int, y1: int) -> np.ndarray:
-        lvl = self._level(mip)
+        lvl = self._level_for_rect(mip, (x0, y0, x1, y1))
         # Resolved first so a pack build stays its own level event, outside the phase.
         unit_pack = self._native_units(lvl, mip)
         with perf_trace.repaint_phase("composite"):
@@ -310,7 +311,7 @@ class IsoChunkCache(_LeveledChunkCache):
     def _prepare_rect(
         self, mip: int, x0: int, y0: int, x1: int, y1: int, heights: np.ndarray | None = None
     ) -> tuple | None:
-        lvl = self._level(mip)
+        lvl = self._level_for_rect(mip, (x0, y0, x1, y1))
         # Resolved first so a pack build stays its own level event, outside the phase.
         unit_pack = self._native_units(lvl, mip)
         with perf_trace.repaint_phase("prepare"):
@@ -1213,7 +1214,9 @@ class SlopedChunkCache(_LeveledChunkCache):
         self.corner_rise and _target_headroom; another level's are recomputed
         at its own proj, once per rebinding of self.corner_rise. Lazy, so an
         edit pays only for the levels it splices or composites: a deferred
-        level's sync check (_level_synced()) never computes it."""
+        level's sync check (_level_synced()) never computes it. A ProvisionalView
+        reads its real level's, so the heights identity holds (TASK-031.108)."""
+        lvl = lvl.base
         if lvl.rise_source is not self.corner_rise:
             if lvl is self._levels[0]:
                 lvl.corner_rise, lvl.headroom = self.corner_rise, self._target_headroom
@@ -1425,6 +1428,7 @@ class SlopedChunkCache(_LeveledChunkCache):
         if moved is None:
             return None
         self._mutation_epoch += 1
+        self.drop_provisional()
         if moved:
             self._refresh_corner_rise()
             self._source_gen += 1
@@ -1467,7 +1471,7 @@ class SlopedChunkCache(_LeveledChunkCache):
         return proj.canvas_w, proj.canvas_h
 
     def _composite_rect(self, mip: int, x0: int, y0: int, x1: int, y1: int) -> np.ndarray:
-        lvl = self._level(mip)
+        lvl = self._level_for_rect(mip, (x0, y0, x1, y1))
         # Resolved first so a pack build stays its own level event, outside the phase.
         unit_pack = self._native_units(lvl, mip)
         corner_rise = self._level_corner_rise(lvl)
@@ -1499,7 +1503,7 @@ class SlopedChunkCache(_LeveledChunkCache):
         self, mip: int, x0: int, y0: int, x1: int, y1: int, heights: np.ndarray | None = None
     ) -> tuple | None:
         # heights is always None here: corner_rise is replaced on refresh, never written in place.
-        lvl = self._level(mip)
+        lvl = self._level_for_rect(mip, (x0, y0, x1, y1))
         # Resolved first so a pack build stays its own level event, outside the phase.
         unit_pack = self._native_units(lvl, mip)
         corner_rise = self._level_corner_rise(lvl)

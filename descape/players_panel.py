@@ -235,8 +235,8 @@ class PlayersPanel(QWidget):
     # GH #185. Its finer refusals are the dialog's own preview line.
     _SWAP_LABEL = "Swap Players…"
     _SWAP_TOOLTIP = (
-        "Exchange two players' slots: units, settings, Personality and disabled "
-        "objects, and optionally their trigger references and diplomacy."
+        "Exchange two players' slots: settings, Personality and disabled "
+        "objects, and optionally their units, trigger references and diplomacy."
     )
     _SWAP_GATE_REASON = "Needs a scenario with at least two players, open in its own game's data."
     _SET_VIEW_LABEL = "Set View"

@@ -34,8 +34,13 @@ class SwapPlayersDialog(QDialog):
 
     _TITLE = "Swap Players"
     _INTRO = (
-        "The two players exchange slots: each one's units, Players settings, "
+        "The two players exchange slots: each one's Players settings, "
         "Personality and disabled objects move to the other."
+    )
+    _UNITS_LABEL = "Swap units"
+    _UNITS_TOOLTIP = (
+        "Each player's units and buildings move to the other. AoE2:DE's own "
+        "Swap Players leaves them on their slot."
     )
     _PLAYER_LABEL = "Player"
     _PARTNER_LABEL = "Swap with"
@@ -87,12 +92,16 @@ class SwapPlayersDialog(QDialog):
         layout.addLayout(form)
 
         defaults = SwapOptions()
+        self.units_check = QCheckBox(self._UNITS_LABEL)
+        self.units_check.setChecked(defaults.units)
+        self.units_check.setToolTip(self._UNITS_TOOLTIP)
         self.triggers_check = QCheckBox(self._TRIGGERS_LABEL)
         self.triggers_check.setChecked(defaults.triggers)
         self.triggers_check.setToolTip(self._TRIGGERS_TOOLTIP)
         self.diplomacy_check = QCheckBox(self._DIPLOMACY_LABEL)
         self.diplomacy_check.setChecked(defaults.diplomacy)
         self.diplomacy_check.setToolTip(self._DIPLOMACY_TOOLTIP)
+        layout.addWidget(self.units_check)
         layout.addWidget(self.triggers_check)
         layout.addWidget(self.diplomacy_check)
 
@@ -111,6 +120,7 @@ class SwapPlayersDialog(QDialog):
         self._refresh_partners()
         self.player_combo.currentIndexChanged.connect(lambda *_: self._refresh_partners())
         self.partner_combo.currentIndexChanged.connect(lambda *_: self._update_preview())
+        self.units_check.toggled.connect(lambda *_: self._update_preview())
         self.triggers_check.toggled.connect(lambda *_: self._update_preview())
         self.diplomacy_check.toggled.connect(lambda *_: self._update_preview())
 
@@ -146,5 +156,9 @@ class SwapPlayersDialog(QDialog):
 
     def choice(self) -> tuple[int | None, int | None, SwapOptions]:
         """(A, B, the checkboxes) as the dialog shows them."""
-        opts = SwapOptions(triggers=self.triggers_check.isChecked(), diplomacy=self.diplomacy_check.isChecked())
+        opts = SwapOptions(
+            triggers=self.triggers_check.isChecked(),
+            diplomacy=self.diplomacy_check.isChecked(),
+            units=self.units_check.isChecked(),
+        )
         return self.player_combo.currentData(), self.partner_combo.currentData(), opts

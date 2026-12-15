@@ -76,6 +76,7 @@ def _new_map_with_two_triggers(window):
     return window.trigger_edits.manager()
 
 
+@pytest.mark.real_gc_freeze  # asserts the source's parse is not gc.freeze()d
 def test_an_import_lands_below_the_clicked_row_and_undoes_in_one_step(new_maps_are_1_58, picker) -> None:
     """From the right-click menu on trigger 0 of a two-trigger 1.58 map, the
     fixture's triggers 0, 2 and 3: they land below trigger 0, 2's link to 0

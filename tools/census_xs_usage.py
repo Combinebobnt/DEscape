@@ -2,7 +2,11 @@
 """
 Censuses XS script usage across a corpus of scenario files: the trigger-level
 Script Call bodies (effect `message`, condition `xs_function`) and the
-file-level attachment (Map `script_name`, Files `script_file_content`).
+file-level attachment (Map `script_name`, Files `script_file_content`),
+the non-ASCII characters in that text (descape/xs_text.py), split into
+code-or-string and comment counts, and what Map Analysis's two XS checks
+report (descape/xs_unit.py): DEscape's own Script Call rules, and xs-check's
+reports by kind and severity, or why the linter was unavailable.
 
 Why this exists: docs/XS_SCRIPTING.md and the decision to keep the file-level
 surface read-only both rest on how real scenarios use XS. This makes those
@@ -52,6 +56,7 @@ STATUS_NO_TRIGGERS = "NOTRIG"
 
 def measure(path: Path) -> dict:
     """Load one file and return its census record. Runs in the worker process only."""
+    from descape import xs_check, xs_text, xs_unit
     from descape.scenario_io import load_map_and_units, parse_triggers, xs_attachment
 
     record: dict = {"path": str(path)}
@@ -72,21 +77,46 @@ def measure(path: Path) -> dict:
 
     _, embedded = xs_attachment(s)
     effects = conditions = payload = 0
+    non_ascii = {False: 0, True: 0}
+
+    def tally(text) -> None:
+        for hit in xs_text.non_ascii(text or ""):
+            non_ascii[hit.in_comment] += hit.count
+
     for trigger in manager.triggers:
         for effect in trigger.effects:
             if effect.effect_type == SCRIPT_CALL_EFFECT and effect.message:
                 effects += 1
                 payload += len(effect.message)
+                tally(effect.message)
         for condition in trigger.conditions:
             if condition.condition_type == SCRIPT_CALL_CONDITION and condition.xs_function:
                 conditions += 1
                 payload += len(condition.xs_function)
+                tally(condition.xs_function)
+    if embedded:
+        tally(s._scenario.sections["Files"].retriever_map["script_file_content"].data)
+    gathered = xs_unit.sources(s)
+    native = [f"{row.severity}:{row.message.split(':')[0]}" for row in xs_unit.native_findings(gathered)]
+    lint: dict = {}
+    try:
+        result = xs_unit.lint(gathered)
+        lint["reports"] = [f"{row.severity}:{row.message.split(':')[0].removeprefix('xs-check ')}" for row in result.rows]
+        lint["unchecked"] = len(result.unchecked)
+    except xs_check.Unavailable as exc:
+        lint["unavailable"] = str(exc)
+    if gathered.file_unread:
+        lint["file_unread"] = gathered.file_unread
     record.update(
         status=STATUS_OK,
+        native=native,
+        lint=lint,
         embedded_chars=embedded,
         effects=effects,
         conditions=conditions,
         payload_chars=payload,
+        non_ascii_code=non_ascii[False],
+        non_ascii_comment=non_ascii[True],
     )
     return record
 
@@ -116,6 +146,12 @@ def format_line(record: dict) -> str:
             f" chars={record['payload_chars']:<6d}"
             f" script_name={record['script_name']!r} embedded={record['embedded_chars']}"
         )
+        if record.get("non_ascii_code") or record.get("non_ascii_comment"):
+            body += f" NON-ASCII code={record['non_ascii_code']} comment={record['non_ascii_comment']}"
+        if record.get("native"):
+            body += f" NATIVE={record['native']}"
+        if any(record.get("lint", {}).get(k) for k in ("reports", "unchecked", "unavailable", "file_unread")):
+            body += f" LINT={record['lint']}"
     elif "script_name" in record:
         body += f" script_name={record['script_name']!r}"
     if "detail" in record:
@@ -166,6 +202,23 @@ def main() -> None:
     print(f"  total XS payload (chars):  {sum(r['payload_chars'] for r in ok)}")
     print(f"  non-empty script_name:     {sum(1 for r in loadable if r.get('script_name'))}")
     print(f"  non-empty embedded script: {sum(1 for r in ok if r.get('embedded_chars'))}")
+    hits = [r for r in ok if r.get("non_ascii_code") or r.get("non_ascii_comment")]
+    print(f"  non-ASCII in XS (files):   {len(hits)}")
+    for r in hits:
+        print(f"    code={r['non_ascii_code']} comment={r['non_ascii_comment']}  {r['path']}")
+
+    native = [r for r in ok if r.get("native")]
+    print(f"  native Script Call rows:   {sum(len(r['native']) for r in native)} in {len(native)} file(s)")
+    for r in native:
+        print(f"    {r['native']}  {r['path']}")
+    linted = [r for r in ok if r.get("lint", {}).get("reports") or r.get("lint", {}).get("unchecked")]
+    print(f"  xs-check rows:             {sum(len(r['lint'].get('reports', ())) for r in linted)} in {len(linted)} file(s)")
+    for r in linted:
+        print(f"    {r['lint']}  {r['path']}")
+    unavailable = [r for r in ok if r.get("lint", {}).get("unavailable") or r.get("lint", {}).get("file_unread")]
+    print(f"  lint unavailable (files):  {len(unavailable)}")
+    for r in unavailable:
+        print(f"    {r['lint']}  {r['path']}")
 
     sys.exit(1 if any(r["status"] == "WORKERFAIL" for r in records) else 0)
 

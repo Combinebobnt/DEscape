@@ -53,7 +53,7 @@ These apply while a trigger field's Set, Pick or eyedropper button, or the Garri
 
 ## Triggers panel
 
-- The ▲ and ▼ buttons: a click moves the selection one place, Shift+click five places, and Ctrl+click to the top or bottom. Ctrl wins when both are held.
+- The Move Up and Move Down arrow buttons: a click moves the selection one place, Shift+click five places, and Ctrl+click to the top or bottom. Ctrl wins when both are held.
 - Right-click the trigger list for Cut, Copy, Paste, the four Move commands, Renumber IDs to Display Order, Select Section and Select Tag.
 - Right-click the conditions and effects for Cut, Copy, Paste, the four Move commands and Select Same Type.
 - Double-click a trigger to rename it in the list (**Settings > General** can turn this off). A section header with triggers under it collapses or expands instead.

@@ -172,7 +172,7 @@ class _TriggerPanelFieldsMixin:
             return
         target = (*entry, spec.name, False, PICK_TYPE)
         button = QToolButton()
-        button.setIcon(ui_icons.tool_icon(TOOL_EYEDROPPER))
+        button.setIcon(ui_icons.panel_tool_icon(ui_icons.TOOL_ICONS[TOOL_EYEDROPPER], ui_icons.tool_button_faces(button)))
         button.setCheckable(True)
         button.setToolTip(_TYPE_PICK_TIP)
         button.setAccessibleName("Copy type from map")
@@ -188,7 +188,7 @@ class _TriggerPanelFieldsMixin:
         """Re-ink the form's eyedroppers after a theme change: built per populate, apply_icons() can't name them."""
         for target, button in self._pick_buttons.items():
             if target[5:] == (PICK_TYPE,):
-                button.setIcon(ui_icons.tool_icon(TOOL_EYEDROPPER))
+                button.setIcon(ui_icons.panel_tool_icon(ui_icons.TOOL_ICONS[TOOL_EYEDROPPER], ui_icons.tool_button_faces(button)))
 
     @staticmethod
     def _area_grid(cells, beside: bool = False) -> QWidget:

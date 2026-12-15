@@ -154,7 +154,7 @@ def _draw_key(draw):
 def _layer_key(layer):
     return (
         {
-            anchor: [(_draw_key(draw), px, py, rise, order) for draw, px, py, rise, order in slot]
+            anchor: [(_draw_key(render_sprites.unpack(draw)), px, py, rise, order) for draw, px, py, rise, order in slot]
             for anchor, slot in layer.by_anchor.items()
         },
         layer.bboxes,
@@ -193,13 +193,44 @@ def test_sliced_sprite_walk_equals_the_whole_one(sprite_install, mixed_scenario)
     assert _layer_key(sliced) == _layer_key(whole)
 
 
+def _freeze_steps(layer) -> int:
+    """The walk's freeze-phase yields for `layer` (TASK-031.106): one per ANCHOR_FREEZE_SLICE keys."""
+    return -(-len(layer.by_anchor) // render_global("ANCHOR_FREEZE_SLICE"))
+
+
 def test_the_sprite_walk_yields_once_per_unit(sprite_install, mixed_scenario) -> None:
     """Granularity, not output: a yield placed after the filter/bounds
     `continue`s would still produce the right layer while letting a run of
-    skipped units blow straight past the tick budget."""
+    skipped units blow straight past the tick budget. The freeze phase adds
+    one yield per ANCHOR_FREEZE_SLICE keys after the last unit."""
     elevations, proj = _elevations_and_proj(mixed_scenario)
-    _, yields = _step_all(render_sprites.sprite_draws_by_anchor_sliced(mixed_scenario, proj, elevations))
-    assert yields == sum(len(units) for units in mixed_scenario.unit_manager.units)
+    layer, yields = _step_all(render_sprites.sprite_draws_by_anchor_sliced(mixed_scenario, proj, elevations))
+    assert layer.by_anchor, "vacuous: the fixture resolved no sprites"
+    assert yields == sum(len(units) for units in mixed_scenario.unit_manager.units) + _freeze_steps(layer)
+
+
+def test_the_sprite_walk_freezes_its_anchors_a_slice_per_step(sprite_install, mixed_scenario, monkeypatch) -> None:
+    """TASK-031.106: with ANCHOR_FREEZE_SLICE = 1 every key is its own step,
+    each after a FREEZE_STEP yield and after every unit's, and the layer
+    comes back with every by_anchor value a tuple equal to the unsliced walk's."""
+    elevations, proj = _elevations_and_proj(mixed_scenario)
+    whole = render_sprites.sprite_draws_by_anchor(mixed_scenario, proj, elevations)
+    set_render_global(monkeypatch, "ANCHOR_FREEZE_SLICE", 1)
+    gen = render_sprites.sprite_draws_by_anchor_sliced(mixed_scenario, proj, elevations)
+    values = []
+    while True:
+        try:
+            values.append(next(gen))
+        except StopIteration as done:
+            layer = done.value
+            break
+    units = sum(len(units) for units in mixed_scenario.unit_manager.units)
+    assert len(layer.by_anchor) > 1, "vacuous: one key cannot show a sliced freeze"
+    assert len(values) == units + len(layer.by_anchor)
+    assert all(v is render_sprites.FREEZE_STEP for v in values[units:])
+    assert not any(v is render_sprites.FREEZE_STEP for v in values[:units])
+    assert all(type(v) is tuple for v in layer.by_anchor.values())
+    assert _layer_key(layer) == _layer_key(whole)
 
 
 def test_sliced_flat_icon_walk_equals_the_whole_one(sprite_install, mixed_scenario) -> None:
@@ -243,7 +274,7 @@ def test_sliced_walks_equal_the_whole_ones_on_real_files(scenario_path) -> None:
 
     whole = render_sprites.sprite_draws_by_anchor(scenario, proj, elevations)
     sliced, yields = _step_all(render_sprites.sprite_draws_by_anchor_sliced(scenario, proj, elevations))
-    assert yields == sum(len(units) for units in scenario.unit_manager.units)
+    assert yields == sum(len(units) for units in scenario.unit_manager.units) + _freeze_steps(sliced)
     assert _layer_key(sliced) == _layer_key(whole)
 
     whole_icons = render_flat._flat_icon_layer(scenario, tile_px)
@@ -758,7 +789,7 @@ def _in_flight_jobs(warmer) -> list:
     running. Returns the objects themselves, not their ids: the caller
     compares them by identity across a cancel, and an id of a dropped job can
     legitimately be reused by the job that replaces it."""
-    jobs = [job for _, job, _notify in warmer._queue]
+    jobs = [job for _, job, _notify, *_ in warmer._queue]
     if warmer._job is not None:
         jobs.append(warmer._job)
     return jobs
@@ -846,7 +877,7 @@ def test_on_job_done_fires_after_each_neighbours_pack_derive(native_kernel, spri
             cache, [-1, 1], pack_only=[0], on_job_done=lambda m: seen.append((m, _pack_pending(cache, m))),
         )
         assert notifying == {-1, 1}
-        assert [(m, job.kind, notify) for m, job, notify in warmer._queue] == [
+        assert [(m, job.kind, notify) for m, job, notify, *_ in warmer._queue] == [
             (-1, "walk", False), (-1, "pack", False), (-1, "native", True),
             (1, "walk", False), (1, "pack", False), (1, "native", True), (0, "pack", False), (0, "native", False),
         ]
@@ -877,7 +908,7 @@ class _ChainCache:
     def pack_warm_job(self, mip, after_level_warm=False, slice_tiles=None):
         return self._job(mip, "pack")
 
-    def native_prime_job(self, mip, after_level_warm=False):
+    def native_prime_job(self, mip, after_level_warm=False, before_level=False):
         return self._job(mip, "native")
 
 
@@ -890,7 +921,7 @@ def test_a_pack_skip_mip_chains_no_pack_and_notifies_once_after_its_prime(level_
     done = []
     notifying = warmer.start(cache, [2, 1], pack_skip=(2,), on_job_done=lambda m: done.append((m, list(cache.ran))))
     assert notifying == {2, 1}
-    assert [(m, job.kind, notify) for m, job, notify in warmer._queue] == [
+    assert [(m, job.kind, notify) for m, job, notify, *_ in warmer._queue] == [
         (2, level_kind, False), (2, "native", True), (1, level_kind, False), (1, "pack", False), (1, "native", True),
     ]
     warmer.run_to_completion()
@@ -1062,13 +1093,16 @@ def test_the_pending_anchors_load_warm_waits_on_no_pack_and_refines_re_arm_deriv
     native_kernel, monkeypatch, chain_pack,  # noqa: F811
 ) -> None:
     """TASK-031.91 A1: the placeholder's level warms [walk, prime] and its load warm is queued with no pack derived;
-    the re-arm after refine queues the pack. viewer_render.PENDING_CHAIN_PACK (the bench's A arm) keeps the old chain."""
+    the re-arm after refine queues the pack. viewer_render.PENDING_CHAIN_PACK (the bench's A arm) keeps the old chain.
+    The provisional layer off: its chain is TASK-031.108's (tests/test_pending_view.py)."""
     from descape import render_cache_leveled, settings
+    from testkit.render_family import set_render_cache_global
     from testkit.viewer_family import set_viewer_global
 
     import conftest
 
     monkeypatch.setattr(settings, "_preload_zoom_levels", True)
+    set_render_cache_global(monkeypatch, "PROVISIONAL_VIEW_LAYER", False)
     set_viewer_global(monkeypatch, "PENDING_CHAIN_PACK", chain_pack)
     with composite_backend.use_backend("native"):
         window = conftest.stepped_window(UNITS_FIXTURE)
@@ -1089,7 +1123,7 @@ def test_the_pending_anchors_load_warm_waits_on_no_pack_and_refines_re_arm_deriv
             monkeypatch.setattr(window, "_queue_load_warm", lambda mip: calls.append((mip, _pack_pending(cache, mip))))
 
             window._start_level_warm()
-            kinds = [job.kind for m, job, _notify in window._level_warmer._queue if m == anchor]
+            kinds = [job.kind for m, job, _notify, *_ in window._level_warmer._queue if m == anchor]
             assert kinds == (["walk", "pack", "native"] if chain_pack else ["walk", "native"])
             window._level_warmer.run_to_completion()
             assert [m for m, _pending in calls] == [anchor]
@@ -1129,7 +1163,7 @@ def test_the_viewport_mip_is_pre_derived_and_an_idle_re_arm_queues_nothing(nativ
             cache._levels[mip].unit_pack = None
 
             window._start_level_warm()
-            assert (mip, False) in [(m, notify) for m, _job, notify in window._level_warmer._queue]
+            assert (mip, False) in [(m, notify) for m, _job, notify, *_ in window._level_warmer._queue]
             window._level_warmer.run_to_completion()
             assert _pack_pending(cache, mip) == 0
 
@@ -1299,7 +1333,7 @@ class _FakeJobsCache:
     def pack_warm_job(self, mip: int, after_level_warm: bool = False, slice_tiles=None):
         return None
 
-    def native_prime_job(self, mip: int, after_level_warm: bool = False):
+    def native_prime_job(self, mip: int, after_level_warm: bool = False, before_level: bool = False):
         return None
 
 
@@ -1446,7 +1480,7 @@ def test_a_traced_tick_names_its_longest_step_by_the_unit_it_resolved(monkeypatc
         def pack_warm_job(self, mip, after_level_warm=False, slice_tiles=None):
             return None
 
-        def native_prime_job(self, mip, after_level_warm=False):
+        def native_prime_job(self, mip, after_level_warm=False, before_level=False):
             return None
 
     warmer = level_warm.LevelWarmer()

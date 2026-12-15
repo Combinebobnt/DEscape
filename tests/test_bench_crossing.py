@@ -117,3 +117,21 @@ def test_a_paint_books_candidate_calls_apart_and_marks_those_inside_derive_pack_
     p = trace._paint
     assert p.cand_calls == 2 and p.derive_tiles == 0
     assert 0 < p.cand_over_ms <= p.cand_ms == p.derive_ms
+
+
+def test_a_snapshot_reads_the_level_warmers_queue_entries_whole():
+    """LevelWarmer queue entries grew to (mip, job, notify, spent_ms, fresh) in TASK-031.108; the snapshot
+    unpacked three and aborted every bench child that crossed a level."""
+    from types import SimpleNamespace
+
+    from descape import level_warm
+    from descape.render_cache_common import LevelWarmJob
+
+    def job(kind):
+        return LevelWarmJob(gen=iter(()), install=lambda _payload: True, kind=kind)
+
+    warmer = level_warm.LevelWarmer()
+    warmer._queue = [(3, job("view"), True, 0.0, True), (3, job("walk"), True, 12.0, False)]
+    trace = bc.CrossingTrace()
+    trace.bind(SimpleNamespace(_level_warmer=warmer))
+    assert trace.snapshot(1.0).level_queue == ["view 3", "walk 3"]

@@ -816,3 +816,22 @@ def test_a_theme_switch_re_inks_an_open_forms_eyedropper() -> None:
             assert ink() != light
         finally:
             conftest.close_window(window)
+
+
+def test_the_eyedropper_keeps_its_checked_art_after_a_theme_change() -> None:
+    """TASK-798: refresh_pick_icons() installs the panel provider's Normal/Off and Normal/On states."""
+    from PyQt5.QtWidgets import QApplication
+
+    from descape import ui_icons
+    from descape.viewer_dialogs import apply_theme
+
+    with conftest.restoring_app_theme() as app:
+        window = _type_window()
+        try:
+            apply_theme(app, "dark", {})
+            QApplication.processEvents()
+            button = _type_button(window.trigger_panel)
+            expected = ui_icons.panel_tool_icon(ui_icons.TOOL_ICONS["eyedropper"], ui_icons.tool_button_faces(button))
+            assert button.icon().cacheKey() == expected.cacheKey()
+        finally:
+            conftest.close_window(window)

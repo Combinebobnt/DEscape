@@ -253,7 +253,7 @@ def test_start_notifies_each_mip_once_after_its_native_job(blend_install, native
         warmer = level_warm.LevelWarmer()
         calls = []
         notifying = warmer.start(cache, [-2, -1], on_job_done=lambda m: calls.append((m, m in finished)))
-        kinds = [(m, job.kind) for m, job, _notify in warmer._queue]
+        kinds = [(m, job.kind) for m, job, _notify, *_ in warmer._queue]
         warmer.run_to_completion()
     assert (-2, "native") in kinds and (-1, "native") in kinds, f"vacuous: {kinds}"
     assert notifying == {-2, -1}
@@ -270,14 +270,14 @@ def test_no_native_job_on_numpy_top_down_flat_or_the_switch_off(blend_install, n
         assert cache.native_prime_job(TARGET_MIP, after_level_warm=True) is None
         warmer = level_warm.LevelWarmer()
         warmer.start(cache, [TARGET_MIP])
-        assert not [job for _m, job, _n in warmer._queue if job.kind == "native"]
+        assert not [job for _m, job, _n, *_ in warmer._queue if job.kind == "native"]
         warmer.cancel()
     set_render_cache_global(monkeypatch, "WARM_NATIVE_INPUTS", False)
     with composite_backend.use_backend("native"):
         assert cache.native_prime_job(TARGET_MIP, after_level_warm=True) is None
         warmer = level_warm.LevelWarmer()
         warmer.start(cache, [TARGET_MIP])
-        assert not [job for _m, job, _n in warmer._queue if job.kind == "native"]
+        assert not [job for _m, job, _n, *_ in warmer._queue if job.kind == "native"]
         warmer.cancel()
 
 
@@ -295,7 +295,7 @@ def test_levels_above_the_cap_get_no_native_job(blend_install, native_kernel, mo
         above = min(px for px in by_px if px > cap)
         warmer = level_warm.LevelWarmer()
         warmer.start(cache, [by_px[above], by_px[cap]])
-        queued = {(cache.mip_tile_px(m), job.kind) for m, job, _n in warmer._queue}
+        queued = {(cache.mip_tile_px(m), job.kind) for m, job, _n, *_ in warmer._queue}
         warmer.cancel()
     assert (cap, "native") in queued and (above, "walk") in queued
     assert (above, "native") not in queued
@@ -339,7 +339,7 @@ def test_a_pending_level_chains_flush_pack_then_native(native_kernel, sprite_ins
         assert mips and all(cache._levels[m].pending_elev for m in mips), "vacuous: no deferred level"
         warmer = level_warm.LevelWarmer()
         notifying = warmer.start(cache, mips)
-        queued = [(m, job.kind, notify) for m, job, notify in warmer._queue]
+        queued = [(m, job.kind, notify) for m, job, notify, *_ in warmer._queue]
         warmer.cancel()
     assert queued == [entry for m in mips for entry in ((m, "flush", False), (m, "pack", False), (m, "native", True))]
     assert notifying == set(mips)
@@ -352,12 +352,12 @@ def test_a_re_arm_over_a_resident_primed_level_queues_no_native_job(blend_instal
         cache = _seeded("stepped")
         warmer = level_warm.LevelWarmer()
         warmer.start(cache, [TARGET_MIP])
-        assert [job.kind for _m, job, _n in warmer._queue][-1] == "native", "vacuous: the first warm queued none"
+        assert [job.kind for _m, job, _n, *_ in warmer._queue][-1] == "native", "vacuous: the first warm queued none"
         warmer.run_to_completion()
         assert cache.is_level_resident(TARGET_MIP) and cache.native_primed(TARGET_MIP)
         assert cache.native_prime_job(TARGET_MIP) is None
         assert warmer.start(cache, [TARGET_MIP]) == set() and not warmer.is_active
-        assert not [job for _m, job, _n in warmer._queue if job.kind == "native"]
+        assert not [job for _m, job, _n, *_ in warmer._queue if job.kind == "native"]
         warmer.cancel()
 
 
@@ -396,7 +396,7 @@ def test_a_walk_cancelled_midway_is_re_queued_by_the_next_re_arm(blend_install, 
         assert cache.is_level_resident(TARGET_MIP) and not cache.native_primed(TARGET_MIP)
         calls = []
         notifying = warmer.start(cache, [TARGET_MIP], on_job_done=calls.append)
-        assert [(m, job.kind, n) for m, job, n in warmer._queue] == [(TARGET_MIP, "native", True)]
+        assert [(m, job.kind, n) for m, job, n, *_ in warmer._queue] == [(TARGET_MIP, "native", True)]
         assert notifying == {TARGET_MIP}
         assert warmer.is_active, "the accepted cost: a resident, unmarked level's re-arm starts a warm"
         warmer.run_to_completion()
@@ -414,10 +414,10 @@ def test_requeue_prime_off_leaves_a_resident_level_with_no_job(blend_install, na
         assert cache.native_prime_job(TARGET_MIP) is not None, "vacuous: nothing to re-queue"
         warmer = level_warm.LevelWarmer()
         warmer.start(cache, [TARGET_MIP], requeue_prime=False)
-        assert "native" not in [job.kind for _m, job, _n in warmer._queue]
+        assert "native" not in [job.kind for _m, job, _n, *_ in warmer._queue]
         cache._refresh_all_units()
         warmer.start(cache, [TARGET_MIP], requeue_prime=False)
-        kinds = [job.kind for _m, job, _n in warmer._queue]
+        kinds = [job.kind for _m, job, _n, *_ in warmer._queue]
         warmer.cancel()
     assert kinds[-1] == "native", f"a level job still chains its prime: {kinds}"
 
@@ -461,7 +461,7 @@ def test_a_pack_only_mip_gets_pack_then_native_both_last_and_silent(native_kerne
         assert cache.pack_warm_job(anchor) is not None, "vacuous: the anchor has no derive to queue"
         warmer = level_warm.LevelWarmer()
         warmer.start(cache, [neighbour], pack_only=(anchor,))
-        queued = [(m, job.kind, n) for m, job, n in warmer._queue]
+        queued = [(m, job.kind, n) for m, job, n, *_ in warmer._queue]
         warmer.cancel()
     assert queued == [(neighbour, "native", True), (anchor, "pack", False), (anchor, "native", False)]
 
@@ -477,7 +477,7 @@ def test_the_switch_off_queues_no_re_arm_prime(blend_install, native_kernel, mon
         assert cache.native_prime_job(TARGET_MIP) is None
         warmer = level_warm.LevelWarmer()
         assert warmer.start(cache, [TARGET_MIP], pack_only=(SEED_MIP,)) == set()
-        assert not [job for _m, job, _n in warmer._queue if job.kind == "native"]
+        assert not [job for _m, job, _n, *_ in warmer._queue if job.kind == "native"]
         warmer.cancel()
 
 
@@ -585,6 +585,41 @@ def test_a_cancelled_or_stale_walk_stops_harmlessly(blend_install, native_kernel
         assert np.array_equal(_level(new), reference)
         assert np.array_equal(_level(old), reference)
     assert errors == []
+
+
+# --- before_level: the pending chain's prime (TASK-031.108 B1a) ---------------
+
+
+@pytest.mark.parametrize("kind", ("stepped", "sloped"))
+def test_a_before_level_prime_runs_on_a_pending_level_and_marks_it_primed(blend_install, native_kernel, kind) -> None:  # noqa: F811
+    factory = "sloped_shapes" if kind == "sloped" else "stepped_tables"
+    with composite_backend.use_backend("native"):
+        _cold()
+        cache = _seeded(kind)
+        assert cache.native_prime_job(TARGET_MIP) is None, "vacuous: a plain job already primes a pending level"
+        before = _misses()
+        job = cache.native_prime_job(TARGET_MIP, before_level=True)
+        render_paint._drain(job.gen)
+        assert _fills(before).get(factory), "the walk primed nothing"
+        assert cache.native_primed(TARGET_MIP) and not cache.is_level_resident(TARGET_MIP)
+        assert cache.native_prime_job(TARGET_MIP, before_level=True) is None
+
+
+@pytest.mark.parametrize("kind", ("stepped", "sloped"))
+def test_a_before_level_prime_stops_on_a_gen_move_and_marks_nothing(blend_install, native_kernel, kind) -> None:  # noqa: F811
+    factory = "sloped_shapes" if kind == "sloped" else "stepped_tables"
+    with composite_backend.use_backend("native"):
+        _cold()
+        cache = _seeded(kind)
+        job = cache.native_prime_job(TARGET_MIP, before_level=True)
+        next(job.gen)
+        next(job.gen)
+        built = _misses()[factory]
+        cache._refresh_all_units()
+        render_paint._drain(job.gen)
+        assert _misses()[factory] == built, "a walk past a gen move kept building"
+        assert not cache.native_primed(TARGET_MIP)
+        assert cache.native_prime_job(TARGET_MIP, before_level=True) is not None
 
 
 # --- the layer-not-loaded skip -------------------------------------------------

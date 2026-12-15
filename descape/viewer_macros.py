@@ -329,11 +329,13 @@ class _ViewerMacrosMixin:
             debug_log.log(f"Macro capture (stroke event) skipped: {type(e).__name__}: {e}")
 
     def _macro_add_stroke_event(self, tiles, modifiers) -> None:
-        # The brush trio's bindings only, not every row: this runs on every event of every stroke.
+        # The mid-stroke rows' bindings only, not every row: this runs on every event of every stroke.
+        self._macro_recorder.stroke_event(tiles, _mod_names(modifiers), self._macro_mid_stroke_options())
+
+    def _macro_mid_stroke_options(self) -> dict:
         reads = macro_steps.option_names_for(self._current_tool) or ()
         bindings = self.tool_option_bindings
-        brush = {name: bindings[name].read() for name in macro_steps.BRUSH if name in reads}
-        self._macro_recorder.stroke_event(tiles, _mod_names(modifiers), brush)
+        return {name: bindings[name].read() for name in macro_steps.MID_STROKE_OPTIONS if name in reads}
 
     def _macro_drop_stroke(self) -> None:
         """A stroke that raised is not a step, though its own end still commits what it did."""
@@ -344,6 +346,9 @@ class _ViewerMacrosMixin:
         if self._replaying:
             self._macro_hit = True
             return
+        # A Facing flipped after the last cursor move is the release's (TASK-793); a brush row's is not.
+        facing = {k: v for k, v in self._macro_mid_stroke_options().items() if k == "cliff_facing"}
+        self._macro_recorder.release_options(facing)
         data = self._macro_recorder.take_stroke()
         if data is None:
             return
@@ -988,6 +993,9 @@ class _ViewerMacrosMixin:
                 if changed and self.reset_tool_options_to(changed):
                     raise ValueError(f"{', '.join(changed)} cannot be set here")
                 self.on_edit_stroke_tiles([tuple(tile) for tile in event["tiles"]], _modifiers(event["mods"]))
+            release = ready.data.get("release_options")
+            if release and self.reset_tool_options_to(release):
+                raise ValueError(f"{', '.join(release)} cannot be set here")
         finally:
             # Always closed, so a raise can't leave a stroke open.
             self.on_edit_stroke_end()

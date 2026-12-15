@@ -1,6 +1,6 @@
 """Compares tests/fixtures/test_map_240x240.aoe2scenario with
 tests/fixtures/test_map_game_resave.aoe2scenario, the same map opened and
-saved once in the AoE2:DE 1.59 editor (2026-10-17).
+saved once in the AoE2:DE 1.59 editor (2026-12-10).
 
 The resave is never regenerated. Every difference below was measured on it
 and is listed explicitly, so a generator change that moves one of them fails
@@ -15,12 +15,11 @@ The per-file tests also run on the resave, through conftest's
 from __future__ import annotations
 
 import functools
+import math
 from collections import Counter
 from pathlib import Path
 
 import pytest
-from AoE2ScenarioParser.datasets.conditions import ConditionId
-from AoE2ScenarioParser.datasets.effects import EffectId
 from test_trigger_write_path import _object_fields
 
 from descape import disables_fields, player_fields
@@ -46,17 +45,10 @@ FOUNDATION_TERRAINS = {7, 63}
 
 # (owner, const) placements the editor deletes. Player-owned wild animals
 # and birds (but not bears or Wild Camel), relics, some eye candy and blockers.
-# Measured against the 2026-10-17 save: GH #32 and Ruins 345's GAIA-only rule
-# now place all but 158 (P1), 332 and the P2/P3 eye candy as GAIA.
+# Measured against the 2026-12-10 save: GH #32 and Ruins 345's GAIA-only rule
+# place the animals and relics as GAIA, so only 158 (P1) and the P2/P3 eye candy remain.
 DROPPED = {
-    0: {332},
-    1: {
-        48, 65, 89, 96, 126, 158, 202, 285, 303, 345, 810, 812, 816, 822, 835, 862, 1019, 1026, 1028, 1029,
-        1031, 1056, 1135, 1137, 1139, 1239, 1241, 1247, 1301, 1305, 1608, 1609, 1610, 1776, 1796, 1896, 1924,
-        1955, 1956, 1958, 1965, 1973, 2026, 2084, 2086, 2088, 2091, 2092, 2093, 2094, 2095, 2096, 2097, 2098,
-        2099, 2100, 2340, 2423, 2424, 2490, 2537, 2578, 2589, 2591, 2592, 2593, 2594, 2595, 2596, 2597, 2615,
-        2735, 2736, 2737, 2739, 2742,
-    },
+    1: {158},
     2: {818, 1366},
     3: {818, 1358},
 }
@@ -64,13 +56,20 @@ DROPPED = {
 # Siege Tower 2443 a hidden 2444, hidden gates 487/488/792 gain 64/63/789.
 ADDED = {(0, 2422), (0, 2444), (1, 63), (1, 64), (1, 789), (1, 2422), (1, 2444)}
 # (const, generated rotation, resaved rotation): lone walls take the tower
-# index 2 and towers 2.0, and the game replaces Packed Town Center 444's values.
+# index 2 and towers 2.0.
 ROTATION_REWRITES = {
     *((const, 0.0, 2.0) for const in (
         72, 79, 117, 119, 155, 190, 231, 234, 235, 236, 370, 684, 685, 785, 788, 1062, 1102, 1665, 2678,
     )),
-    (444, 0.0, 1.5707963705062866), (444, 8.0, 0.0), (444, 15.0, 1.9634954929351807),
 }
+# The game replaces Packed Town Center 444's rotation with a sixteenth of a turn in radians,
+# not derived from the value written (the 2026-10-17 and 2026-12-10 saves gave different ones).
+GAME_ASSIGNED_FACING_CONSTS = {444}
+
+
+def _on_16_facing_grid(rotation: float) -> bool:
+    steps = rotation / (math.pi / 8)
+    return 0 <= steps < 16 and abs(steps - round(steps)) < 1e-5
 # One hidden Blue Tree (objects_hidden) comes back as a Cannon Galleon.
 CONST_REWRITES = {(768, 420)}
 # A unit on the map's edge line is pulled 0.21 tiles inside it.
@@ -115,9 +114,7 @@ def test_terrain_differs_only_by_the_editors_conversions() -> None:
         assert a.elevation == b.elevation, f"tile {index}"
         if (a.terrain_id, a.layer) == (b.terrain_id, b.layer):
             continue
-        if STALE_TERRAIN.get(divmod(index, 240)) == ((a.terrain_id, a.layer), (b.terrain_id, b.layer)):
-            seen["stale"] += 1
-        elif TERRAIN_CONVERSIONS.get(a.terrain_id) == (b.terrain_id, b.layer):
+        if TERRAIN_CONVERSIONS.get(a.terrain_id) == (b.terrain_id, b.layer):
             seen["conversion"] += 1
         elif b.terrain_id in FOUNDATION_TERRAINS and b.layer == -1:
             seen["foundation"] += 1
@@ -125,42 +122,8 @@ def test_terrain_differs_only_by_the_editors_conversions() -> None:
             unexplained.append((index, a.terrain_id, a.layer, b.terrain_id, b.layer))
     assert not unexplained, unexplained[:10]
     assert seen["conversion"] and seen["foundation"], seen
-    assert seen["stale"] == len(STALE_TERRAIN), "a STALE_TERRAIN tile no longer differs: drop it"
 
 
-# STALE RESAVE, waiting on TASK-434 (refresh the resave in AoE2:DE): the generator moved after the
-# 2026-10-17 save. TASK-358 lays Short Marble 2190 runs flush, so their rotation and y differ.
-STALE_UNIT_CONSTS = {2190}
-# TASK-277 grows the variants region's shipwrecks to their real spans, so its water band
-# (gen_test_map's WATER, 23) starts one row lower: (y, x) -> ((generated id, layer), (resaved id, layer)).
-STALE_TERRAIN = {(211, x): ((0, -1), (23, -1)) for x in range(74, 134)} | {
-    (213, x): ((23, -1), (0, -1)) for x in range(74, 134)
-}
-# TASK-399 closes the Limestone loop: its closing 2070 at (205.5, 27.5) is frame 8, 22 in the resave.
-STALE_UNIT_REFS = {5027}
-# TASK-396 types create_decision's options as text, so option 2's stored string differs (TASK-434).
-STALE_EFFECT_FIELDS = {int(EffectId.CREATE_DECISION): {"message_option2"}}
-# TASK-059 makes allow_in_fog editable, so the generator writes 1 where the resave holds -1 (TASK-434).
-STALE_CONDITION_FIELDS = {int(ConditionId.OBJECT_VISIBLE_MULTIPLAYER): {"allow_in_fog"}}
-# GH #32 lists Invisible Spawner A-J and hides CUMAN DISABLED, so every later reference_id moved.
-_SHIFTED_REFS = pytest.mark.xfail(
-    strict=True,
-    reason="STALE RESAVE: GH #32 changed the object regions after the 2026-10-17 in-game save, so the "
-    "two maps' reference_ids no longer pair up. Refresh the resave in AoE2:DE (TASK-434).",
-)
-
-
-def _effect_fields(effect) -> tuple:
-    stale = STALE_EFFECT_FIELDS.get(effect.effect_type, set())
-    return tuple(item for item in _object_fields(effect) if item[0] not in stale)
-
-
-def _condition_fields(condition) -> tuple:
-    stale = STALE_CONDITION_FIELDS.get(condition.condition_type, set())
-    return tuple(item for item in _object_fields(condition) if item[0] not in stale)
-
-
-@_SHIFTED_REFS
 def test_units_differ_only_by_the_measured_rewrites() -> None:
     generated, resaved = _units(MAP_PATH), _units(RESAVE_PATH)
     dropped: dict[int, set[int]] = {}
@@ -172,14 +135,12 @@ def test_units_differ_only_by_the_measured_rewrites() -> None:
     unexplained = []
     for ref in generated.keys() & resaved.keys():
         (owner_a, a), (owner_b, b) = generated[ref], resaved[ref]
-        if a.unit_const in STALE_UNIT_CONSTS:
-            continue
-        stale_frame = ref in STALE_UNIT_REFS  # only rotation and frame are excused for these
         if owner_a != owner_b:
             unexplained.append((ref, "owner", owner_a, owner_b))
         if a.unit_const != b.unit_const and (a.unit_const, b.unit_const) not in CONST_REWRITES:
             unexplained.append((ref, "unit_const", a.unit_const, b.unit_const))
-        if not stale_frame and a.rotation != b.rotation and (a.unit_const, a.rotation, b.rotation) not in ROTATION_REWRITES:
+        game_facing = a.unit_const in GAME_ASSIGNED_FACING_CONSTS and _on_16_facing_grid(b.rotation)
+        if a.rotation != b.rotation and not game_facing and (a.unit_const, a.rotation, b.rotation) not in ROTATION_REWRITES:
             unexplained.append((ref, "rotation", a.unit_const, a.rotation, b.rotation))
         for axis in ("x", "y"):
             va, vb = getattr(a, axis), getattr(b, axis)
@@ -187,7 +148,7 @@ def test_units_differ_only_by_the_measured_rewrites() -> None:
             if va != vb and EDGE_CLAMP.get(va) != vb and a.garrisoned_in_id == -1:
                 unexplained.append((ref, axis, va, vb))
         frame_a, frame_b = a.initial_animation_frame, b.initial_animation_frame
-        if not stale_frame and frame_a != frame_b and frame_b != b.rotation and a.unit_const not in FRAME_REWRITE_CONSTS:
+        if frame_a != frame_b and frame_b != b.rotation and a.unit_const not in FRAME_REWRITE_CONSTS:
             unexplained.append((ref, "initial_animation_frame", a.unit_const, frame_a, frame_b))
         unexplained.extend(
             (ref, name, getattr(a, name), getattr(b, name))
@@ -205,7 +166,6 @@ def test_each_recomputed_field_really_changes(field: str) -> None:
     assert any(getattr(generated[ref][1], field) != getattr(resaved[ref][1], field) for ref in generated.keys() & resaved.keys())
 
 
-@_SHIFTED_REFS
 def test_triggers_and_variables_survive_unchanged() -> None:
     generated = parse_triggers(_loaded(MAP_PATH))
     resaved = parse_triggers(_loaded(RESAVE_PATH))
@@ -213,40 +173,8 @@ def test_triggers_and_variables_survive_unchanged() -> None:
     assert [(v.variable_id, v.name) for v in generated.variables] == [(v.variable_id, v.name) for v in resaved.variables]
     for a, b in zip(generated.triggers, resaved.triggers, strict=True):
         assert _object_fields(a) == _object_fields(b), a.name
-        assert [_condition_fields(c) for c in a.conditions] == [_condition_fields(c) for c in b.conditions], a.name
-        assert [_effect_fields(e) for e in a.effects] == [_effect_fields(e) for e in b.effects], a.name
-
-
-@_SHIFTED_REFS
-def test_each_stale_exclusion_still_differs() -> None:
-    """Fails once TASK-434 refreshes the resave: then delete every STALE_* table above."""
-    generated, resaved = _units(MAP_PATH), _units(RESAVE_PATH)
-    for const in STALE_UNIT_CONSTS:
-        pairs = [(a, resaved[ref][1]) for ref, (_owner, a) in generated.items() if ref in resaved and a.unit_const == const]
-        assert any((a.rotation, a.y) != (b.rotation, b.y) for a, b in pairs), const
-    for ref in STALE_UNIT_REFS:
-        a, b = generated[ref][1], resaved[ref][1]
-        assert a.unit_const == b.unit_const and (a.rotation, a.y) != (b.rotation, b.y), ref
-    triggers_a = parse_triggers(_loaded(MAP_PATH)).triggers
-    triggers_b = parse_triggers(_loaded(RESAVE_PATH)).triggers
-    for effect_type, fields in STALE_EFFECT_FIELDS.items():
-        for name in fields:
-            differs = [
-                dict(_object_fields(ea))[name] != dict(_object_fields(eb))[name]
-                for ta, tb in zip(triggers_a, triggers_b, strict=True)
-                for ea, eb in zip(ta.effects, tb.effects, strict=True)
-                if ea.effect_type == effect_type
-            ]
-            assert any(differs), (effect_type, name)
-    for condition_type, fields in STALE_CONDITION_FIELDS.items():
-        for name in fields:
-            differs = [
-                dict(_object_fields(ca))[name] != dict(_object_fields(cb))[name]
-                for ta, tb in zip(triggers_a, triggers_b, strict=True)
-                for ca, cb in zip(ta.conditions, tb.conditions, strict=True)
-                if ca.condition_type == condition_type
-            ]
-            assert any(differs), (condition_type, name)
+        assert [_object_fields(c) for c in a.conditions] == [_object_fields(c) for c in b.conditions], a.name
+        assert [_object_fields(e) for e in a.effects] == [_object_fields(e) for e in b.effects], a.name
 
 
 def _option_field_ids(model: OptionsEditModel, loaded) -> list[str]:

@@ -91,7 +91,9 @@ above) and likelihood (new logic, timing, a bug that came back, code no test exe
 - **Quick suite: 15 min wall and 60 CPU-min of summed item time**, on 4 workers at a load
   average under 10. On 2026-12-12 it ran 19:03 and 75 CPU-min with the load average rising
   from 3.6 to 28.7 during the run, and 18:50 and 74.2 CPU-min at load 9-13 after the moves that
-  came with this file, so still over budget.
+  came with this file. On 2026-12-14, after cutting two scenario-load hot spots and freezing
+  the session baseline between periodic collections (`tests/README.md`), it ran 12:46 and 50.1
+  CPU-min, then 12:13 and 48.1, at load 5-9: under budget.
 - **Full suite: 50 min** on 4 workers at a load average under 10, without the install. With
   `AOE2DE_INSTALL_PATH` set it is longer and needs more memory per worker: on 2026-12-12 it ran
   1:58 on 3 workers at load 14-28, peaking near 23 GB.

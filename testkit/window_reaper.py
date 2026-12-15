@@ -3,13 +3,13 @@
 A window a test built and never closed outlives it: every referrer is inside
 its own graph (child panels' bound-method callbacks, MapView, ...). Either a
 cycle through a child widget's C++ parent link, invisible to Python's
-collector, or `_freeze_loaded_document()`'s `gc.freeze()` keeps it; which one
-dominates was not established. Left alone, a worker reached 45-52k top-level
+collector, or a `gc.freeze()` keeps it (the app's load freeze; in the suite,
+testkit/gc_amortize.py's); which one dominates was not established. Left alone, a worker reached 45-52k top-level
 widgets, each live window re-inked its icons on every palette change, and
 per-test cost grew about 10x with a worker's age. tests/conftest.py's
 pytest_runtest_teardown calls reap() after every test's own finalizers.
 
-The Python graph can survive until gc_amortize's periodic collection. Empty
+The Python graph can survive until gc_amortize's next periodic collection. Empty
 its render stores before deleting the widget so the buffers do not wait for
 that collection. Add new large per-window render stores to this cleanup.
 

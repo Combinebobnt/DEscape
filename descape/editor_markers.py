@@ -9,8 +9,8 @@ free.
 
 numpy + Pillow + asset_source only, never unit_sprites (which imports this),
 so there is no cycle. This module builds the untinted layers; the team tint
-and the SpriteDraw wrapper live in unit_sprites.marker_for(), next to the
-_tinted() multiply real sprites go through.
+and the SpriteDraw wrapper live in unit_sprites.marker_for(), a plain
+multiply (team_tint.multiplied()), not the team shader real sprites go through.
 
 **Where the art comes from.** The game ships exactly one usable image:
 VISIBILITY_ICON_SUBPATH, the lobby's visibility-setting eye, used for
@@ -28,8 +28,7 @@ so it reads as one barrier. Flat draws a multi-tile const as a rectangle
 filling its footprint rect, the symbol again at one tile's size
 (rect_marker_layers); a 1x1 const keeps the one-tile diamond contain-fitted
 into its square, so Flat's 1x1 icons are unchanged. Filled mid-grey and semi-opaque with an opaque ring, both marked in
-the coverage layer so the owner's colour multiplies onto them the way it does
-onto a sprite's player-colour mask. The symbol sits upright on top, white
+the coverage layer so the owner's colour multiplies onto them. The symbol sits upright on top, white
 with a dark outline and outside the coverage, so it reads the same for every
 owner. Generated glyphs are drawn at _SUPERSAMPLE x and LANCZOS-downsampled,
 which is deterministic: the same inputs give the same bytes.

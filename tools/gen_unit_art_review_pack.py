@@ -11,9 +11,10 @@ matches looks rather than naming them. References draw through the lookup the
 injects change, so they are always rendered clean: fixed exemplars.
 
 Scenes come from the in-game probe (`tools/gen_unit_art_probe.py`, whose
-output this script regenerates when it is missing) and Joan co-op 2, whose P2
-is Teutons with Franks architecture: east sails by civilization, west by
-architecture.
+output this script regenerates when it is missing). Scene 4 is its P3
+(Athenians civilization, Britons architecture) on the shore of its water strip:
+an archer, a monk and a transport ship, whose antiquity and west looks differ
+in body, not only in team colour.
 
 Run:
     tools/gen_unit_art_review_pack.py
@@ -49,25 +50,26 @@ from testkit import review_pack as rp
 
 PACK_ID = "unit_art"
 OUT_DIR = grp.OUT_DIR
-JOAN_2 = civ_pack.JOAN_2
 
-MONK, KING, TRADE_CART, MERCHANT = probe.MONK, probe.KING, probe.TRADE_CART, probe.MERCHANT
+ARCHER, MONK, KING, TRADE_CART, MERCHANT = probe.ARCHER, probe.MONK, probe.KING, probe.TRADE_CART, probe.MERCHANT
 GALLEY, TRANSPORT_SHIP, FISHING_SHIP = probe.GALLEY, probe.TRANSPORT_SHIP, probe.FISHING_SHIP
 REGIONAL = (MONK, KING, TRADE_CART, MERCHANT)
 SHIPS = (GALLEY, TRANSPORT_SHIP, FISHING_SHIP)
 
-BRITONS, FRANKS, TEUTONS, CHINESE, ATHENIANS = 1, 2, 4, 6, 47
-# Joan co-op 2's P2 owns no ship, so the scene places these on open water south of its land.
-_JOAN_SHIPS = ((GALLEY, 100.0, 108.0), (TRANSPORT_SHIP, 106.0, 108.0))
+BRITONS, CHINESE, ATHENIANS = 1, 6, 47
+# Land units west of the probe's water strip (x 60..80), the ship on it: (const, dx from the strip's west edge).
+_SHORE = ((ARCHER, -4.5), (MONK, -2.5), (TRANSPORT_SHIP, 2.0))
+_SHORE_CONSTS = tuple(c for c, _dx in _SHORE)
+_P3_Y, _SHORE_REF_Y = probe.ROW_Y0 + 2 * probe.ROW_GAP + 0.5, 112.5
 # Reference rows: land on the building pack's sand, ships on the probe's water strip.
 _REF_LAND, _REF_WATER = (60.0, 60.0), (64.0, 112.0)
 
-# scene id -> (scenario, player_id, consts kept, or None to place _JOAN_SHIPS)
+# scene id -> (scenario, player_id, consts kept, or None to place _SHORE)
 _SCENES = {
     "s1": ("probe", 1, REGIONAL),   # Britons civ, Chinese architecture
     "s2": ("probe", 2, REGIONAL),   # Chinese civ, Briton architecture
     "s3": ("probe", 4, SHIPS),      # Britons civ, Athenian architecture
-    "s4": (JOAN_2, 2, None),        # Teutons civ, Franks architecture
+    "s4": ("probe", 3, None),       # Athenians civ, Briton architecture
     "s5": ("probe", 5, REGIONAL),   # Britons and Britons: the specificity frame
 }
 
@@ -76,7 +78,7 @@ _REFERENCES = {
     "r1a": (REGIONAL, CHINESE, _REF_LAND), "r1b": (REGIONAL, BRITONS, _REF_LAND),
     "r2a": (REGIONAL, BRITONS, _REF_LAND), "r2b": (REGIONAL, CHINESE, _REF_LAND),
     "r3a": (SHIPS, BRITONS, _REF_WATER), "r3b": (SHIPS, ATHENIANS, _REF_WATER),
-    "r4a": ((GALLEY, TRANSPORT_SHIP), TEUTONS, _REF_WATER), "r4b": ((GALLEY, TRANSPORT_SHIP), FRANKS, _REF_WATER),
+    "r4a": (None, BRITONS, None), "r4b": (None, ATHENIANS, None),
     "r5a": (REGIONAL, BRITONS, _REF_LAND), "r5b": (REGIONAL, CHINESE, _REF_LAND),
 }
 
@@ -130,6 +132,11 @@ def _base(name: str):
     return _probe() if name == "probe" else civ_pack._loaded(name)
 
 
+def _shore(y: float, ref0: int) -> list:
+    x0 = float(probe.WATER_X[0])
+    return [civ_pack._unit(const, x0 + dx, y, ref0 + i) for i, (const, dx) in enumerate(_SHORE)]
+
+
 def _row(consts, x: float, y: float, ref0: int) -> list:
     """`consts` in a block two wide from (x, y), so small units fill the frame."""
     step = 1 + max(tile_span(c, render_units.NON_BUILDING_SPAN)[0] for c in consts)
@@ -144,7 +151,7 @@ def _scene(scene_id: str) -> np.ndarray:
     loaded = _base(name)
     units = [[] for _ in loaded.unit_manager.units]
     if consts is None:
-        units[player_id] = [civ_pack._unit(c, x, y, 7000 + i) for i, (c, x, y) in enumerate(_JOAN_SHIPS)]
+        units[player_id] = _shore(_P3_Y, 7000)
     else:
         # The probe's own units, regrouped into a row where its first one stands.
         placed = sorted((u for u in loaded.unit_manager.units[player_id] if u.unit_const in consts), key=lambda u: u.x)
@@ -157,10 +164,11 @@ def _scene(scene_id: str) -> np.ndarray:
 
 
 def _reference(ref_id: str) -> np.ndarray:
-    consts, civ, (x, y) = _REFERENCES[ref_id]
-    base = civ_pack._blank() if (x, y) == _REF_LAND else _probe()
+    consts, civ, origin = _REFERENCES[ref_id]
+    base = civ_pack._blank() if origin == _REF_LAND else _probe()
     units = [[] for _ in base.unit_manager.units]
-    units[1] = _row(consts, x, y, 8000)
+    # The shore pair draws at the scene's offsets on the probe's empty row below P5.
+    units[1] = _shore(_SHORE_REF_Y, 8000) if consts is None else _row(consts, *origin, 8000)
     art = (civ, civ_art.DARK_AGE, civ)
     player_art = (civ_art.GAIA_ART, art, *(civ_art.GAIA_ART,) * (len(units) - 2))
     return civ_pack._render_units(base, units, player_art, headroom=3)
@@ -255,7 +263,7 @@ def _scene_entries_follow_the_key() -> list[str]:
     for scene_id, (name, player_id, consts) in _SCENES.items():
         art_civ, _age, tech_civ = civ_art.player_art(_base(name))[player_id]
         table = unit_sprites.building_art()
-        for const in consts or tuple(c for c, _x, _y in _JOAN_SHIPS):
+        for const in consts or _SHORE_CONSTS:
             drawn = unit_sprites.resolve_entry(const, art_civ, 2, tech_civ)
             wanted = table.unit_art.get(art_civ, {}).get(const) or unit_sprites.graphic_map()[const]
             if drawn is not wanted:

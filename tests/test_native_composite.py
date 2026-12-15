@@ -591,7 +591,7 @@ def test_two_pass_backends_agree(native_kernel, ink_sprite, synthetic_textures, 
     the sprite's ink touches, and one rect across all their seams."""
     heights, base, occluding = TWO_PASS_CASES[case]
     cache = chunk_cache(style, scenario_map(heights, base=base, marks=((UX - 2, UY + 1), (UX + 2, UY - 2))))
-    ((draw, ax, ay, _rise, _order),) = cache._level(0).sprites.by_anchor[(UX, UY)]
+    ((draw, ax, ay, _rise, _order),) = render_sprites.unpacked(cache._level(0).sprites.by_anchor[(UX, UY)])
     x0, y0 = ax - draw.hotspot_x, ay - draw.hotspot_y
     x1, y1 = x0 + INK_W, y0 + INK_H
     rects = [
@@ -979,7 +979,7 @@ def test_bulk_pending_refresh_keeps_derived_tiles_and_shared_inputs(native_backe
     anchors = dict(layer.by_anchor)
     for key in sprite_tiles:
         anchors[key] = [
-            (dataclasses.replace(draw, rgba=draw.rgba.copy()), ax + 7, ay - 3, rise, order)
+            ((draw[0].copy(), *draw[1:]), ax + 7, ay - 3, rise, order)
             for draw, ax, ay, rise, order in anchors[key]
         ]
     cleared = next(iter(sprite_tiles))

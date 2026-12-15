@@ -152,6 +152,19 @@ def _list_order_sprites() -> None:
     set_render_global(pytest.MonkeyPatch(), "SUBTILE_SPRITE_ORDER", False)
 
 
+def _tie_art_on_footprint() -> None:
+    """Put the pre-TASK-779 draw back: a building half a tile off its span's parity on both axes paints its art
+    on its footprint centre, not its stored point."""
+    import pytest
+
+    from testkit.render_family import render_global_bound, set_render_global
+
+    if not render_global_bound("TIE_ART_AT_STORED_POINT"):
+        raise SystemExit(f"render_sprites.TIE_ART_AT_STORED_POINT is gone: update its patch in {Path(__file__).name}")
+    # This worker renders once and exits, so the patch is never undone.
+    set_render_global(pytest.MonkeyPatch(), "TIE_ART_AT_STORED_POINT", False)
+
+
 def _fixed_512_textures() -> None:
     """Put the pre-GH #326 texture back: every level crops one 512 px resize of the file (AoE2's old size)."""
     from descape import asset_source
@@ -225,6 +238,38 @@ def _gaia_unit_art() -> None:
 
     _require(civ_art, "unit_art_civ")
     civ_art.unit_art_civ = lambda _group, _art_civ, _tech_civ: None
+
+
+def _multiply_team_tint() -> None:
+    """Put the pre-GH #82 tint back: player colour multiplies MAIN by the team colour, and GAIA's white is identity."""
+    from descape import smx_decoder, unit_sprites
+
+    _require(unit_sprites, "_tinted")
+
+    def tinted(main, playercolor, team, row=None):
+        if playercolor is None or (team == (255, 255, 255) and row is None):
+            return main
+        out = main.copy()
+        if team != (255, 255, 255):
+            covered = (playercolor[..., 3] > 0) & (playercolor[..., 0] > 0)
+            rgb = main[covered, :3].astype(np.float32)
+            cov = (playercolor[covered, 0].astype(np.float32) / 255.0)[:, None]
+            t = np.array(team, dtype=np.float32) / 255.0
+            out[covered, :3] = np.clip(rgb * (1 - cov) + rgb * t * cov, 0, 255).astype(np.uint8)
+        if row is not None:
+            smx_decoder.apply_palette_team(out, playercolor, row)
+        return out
+
+    unit_sprites._tinted = tinted
+
+
+def _gaia_table_buildings() -> None:
+    """Put the pre-TASK-274 GAIA draw back: GAIA's art is GAIA_ART whatever its stored fields say."""
+    from descape import civ_art
+
+    _require(civ_art, "player_art")
+    real = civ_art.player_art
+    civ_art.player_art = lambda loaded, pending=None: (civ_art.GAIA_ART, *real(loaded, pending)[1:])
 
 
 # ---------------------------------------------------------------------------
@@ -324,6 +369,29 @@ NEUTRALIZATIONS: tuple[Neutralization, ...] = (
         since="v0.11", control_file=LELOI,
         must_fail=SPRITES_ON,
         patch=_gaia_unit_art,
+    ),
+    Neutralization(
+        "gaia-art",
+        "GH #331 (TASK-274): GAIA's buildings and regional unit art draw in GAIA's own architecture and starting age",
+        since="v0.11", control_file=OLD_ALLIES,
+        must_fail=SPRITES_ON,
+        patch=_gaia_table_buildings,
+    ),
+    Neutralization(
+        "tie-art",
+        "TASK-779: a building half a tile off its span's parity on both axes (Mills, Castles, Ruins) draws its art at "
+        "its stored point, as AoE2:DE does, half a tile left of its footprint",
+        since="v0.11", control_file=JOAN,
+        must_fail=frozenset({("stepped", True), ("sloped", True)}),
+        patch=_tie_art_on_footprint,
+    ),
+    Neutralization(
+        "team-shader",
+        "GH #82 (TASK-010): player colour on sprites follows AoE2:DE's team shader (an overlay pivoted on each "
+        "colour's luma) instead of a multiply, GAIA's white included",
+        since="v0.11", control_file=OLD_ALLIES,
+        must_fail=SPRITES_ON,
+        patch=_multiply_team_tint,
     ),
 )
 

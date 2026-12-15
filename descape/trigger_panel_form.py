@@ -31,6 +31,7 @@ from descape import (
 from descape.button_grid import ButtonGrid
 from descape.facet_preview import FacetPreview
 from descape.instruction_preview import InstructionPreview
+from descape.script_check_row import ScriptCheckRow
 from descape.text_edits import ProseTextEdit, XsTextEdit, _MultiLineEdit
 from descape.value_picker import ValueLineEdit
 from descape.viewer_common import (
@@ -328,6 +329,8 @@ class _TriggerPanelFormMixin:
                 if label is not None:
                     label.setToolTip(spec.tooltip)
             self._rows.append((spec, kind, entry_index, widget))
+            if isinstance(widget, XsTextEdit) and len(entries) == 1 and kind != "trigger" and not widget.isReadOnly():
+                self._add_script_check_row(spec, refs, widget, kind, entry_index)
             if kind == "trigger" and spec.name == "short_description" and hasattr(widget, "toPlainText"):
                 widget.textChanged.connect(
                     lambda w=widget: self.on_short_typing(self.selected_trigger_indices(), w.toPlainText())
@@ -396,6 +399,18 @@ class _TriggerPanelFormMixin:
             return None
         exclude = (manager.triggers[trigger_index].trigger_id, effect_index)
         return lambda player: train_locations.player_context(self._manager(), self._loaded, player, exclude)
+
+    def _add_script_check_row(self, spec, refs, widget: XsTextEdit, kind: str, entry_index: int) -> None:
+        """TASK-784: Check Script under one Script Call body; the window lints every script with it."""
+        trigger_index = self.current_trigger_index()
+
+        def check() -> str:
+            self._xs_changed(spec, refs, widget)
+            return self.check_script(trigger_index, kind, entry_index)
+
+        row = ScriptCheckRow(check)
+        widget.textChanged.connect(row.clear)
+        self._add_form_row(trigger_form_layout.SCRIPT_CHECK, row)
 
     def _add_instruction_preview(self, entry) -> None:
         """GH #140: a full-width, observe-only preview row under the fields."""

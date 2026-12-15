@@ -16,7 +16,7 @@ from testkit import render_family
 DESCAPE = Path(__file__).resolve().parent.parent / "descape"
 MIXINS = (_ChunkCacheMipMixin, _ChunkCacheUnitsMixin, _ChunkCachePatchMixin)
 _LEAVES = {"render_cache_common", "render_cache_splice"}
-_MIXIN_MODULES = {"render_cache_mip", "render_cache_units", "render_cache_patch"}
+_MIXIN_MODULES = {"render_cache_mip", "render_cache_units", "render_cache_patch", "render_cache_provisional"}
 # Each render_cache module and the render_cache modules it may import: only those below it.
 ALLOWED = {
     "render_cache_common": set(),

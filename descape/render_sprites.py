@@ -5,7 +5,6 @@ from __future__ import annotations
 from collections.abc import Generator, Mapping
 from dataclasses import dataclass, field
 from types import MappingProxyType
-from typing import Self
 
 import numpy as np
 
@@ -29,12 +28,15 @@ from descape.render_units import (
     garrison_host_ids,
     player_art_for,
     stored_rotation,
+    unit_footprint_centre,
     unit_occupied_tiles,
     unit_tile_bounds,
     wall_variant_rotation_overrides,
 )
 from descape.scenario_io import LoadedScenario
 from descape.terrain_palette import (
+    BUILDING_TILE_OFFSETS,
+    BUILDING_TILE_SPANS,
     DOODAD_TILE_SPANS,
     FOUNDATION_TERRAIN,
     HERO_GLOW_CONSTS,
@@ -43,6 +45,26 @@ from descape.terrain_palette import (
     tile_span,
 )
 from descape.unit_filter import UnitFilter
+
+# A layer or contribution entry is (draw, px, py, rise_px, order), its draw a SpriteDraw's `packed`
+# exact tuple indexed by these; a moved column slice's alone has MOVED_KEY (TASK-031.106). Exact
+# tuples of untracked values, so gc untracks them before they reach gen 2.
+RGBA, HOTSPOT_X, HOTSPOT_Y, MOVED_KEY = 0, 1, 2, 3
+
+
+def is_moved(draw: tuple) -> bool:
+    """Whether an entry's packed draw is a moved column slice (unit_sprites.MovedSlice)."""
+    return len(draw) == 4
+
+
+def unpack(draw: tuple) -> unit_sprites.SpriteDraw:
+    """An entry's packed draw as a new SpriteDraw, or MovedSlice for a moved slice, for cold readers."""
+    return unit_sprites.MovedSlice(*draw) if len(draw) == 4 else unit_sprites.SpriteDraw(*draw)
+
+
+def unpacked(entries) -> list[tuple[unit_sprites.SpriteDraw, int, int, int, float]]:
+    """A layer value's (or a contribution's run of) entries with each draw unpack()ed, for cold readers."""
+    return [(unpack(entry[0]), *entry[1:]) for entry in entries]
 
 
 def _ink_floor(tiles: list, units_by_tile: dict, sprites: SpriteLayer, mark_rise) -> int:
@@ -109,8 +131,11 @@ def unit_sprite_draws_at(
     if contribution is None:
         return []
     # by_anchor entries also carry the base rise and order; callers here place by pixel only.
-    by_anchor = contribution.by_anchor
-    return [entry[:3] for key in sorted(by_anchor, key=lambda k: (k[1], k[0])) for entry in by_anchor[key]]
+    by_anchor = contribution_by_anchor(contribution)
+    return [
+        (unpack(entry[0]), entry[1], entry[2])
+        for key in sorted(by_anchor, key=lambda k: (k[1], k[0])) for entry in by_anchor[key]
+    ]
 
 
 @dataclass(frozen=True)
@@ -120,9 +145,10 @@ class SpriteLayer:
     building_bboxes already are -- resolving and decoding a sprite per chunk
     would dominate a chunk's cost outright.
 
-    by_anchor maps a tile to the sprites that paint AT that tile, in
+    by_anchor maps a tile to a tuple of the sprites that paint AT that tile, in
     sub-tile depth order with moved column slices last
     (_accumulate_contribution()), each as (draw, px, py, rise_px, order): the
+    draw a SpriteDraw's `packed` tuple (RGBA..MOVED_KEY above), the
     anchor pixel, the unit's base rise, which decides what terrain may cover
     its ink (_paint_candidates_iso), and the merge's _sprite_order(). A
     multi-tile piece contributes one entry per column run
@@ -139,6 +165,12 @@ class SpriteLayer:
     the scenario holds every unit alive for the whole life of this snapshot,
     and by_anchor/units_by_tile are built from those same objects.
 
+    by_anchor's values are tuples, never lists, once a layer is built
+    (freeze_anchors(), TASK-031.106): with the packed draws they hold, gc
+    untracks them, so a full collection skips them. Only a builder still
+    merging into its own dict holds lists there, transiently: the walk
+    before its freeze phase, the unit splice between its thaw and refreeze.
+
     farm_by_tile is the farm-terrain counterpart (P3 farm-terrain plan):
     unlike a sprite, a farm has no
     single anchor tile worth compositing at -- it repaints its OWN terrain
@@ -154,7 +186,7 @@ class SpriteLayer:
     coloured slab must not draw underneath.
     """
 
-    by_anchor: dict[tuple[int, int], list[tuple[object, int, int, int, float]]]
+    by_anchor: dict[tuple[int, int], tuple[tuple[tuple, int, int, int, float], ...]]
     bboxes: dict[tuple[int, int], tuple[int, int, int, int]]
     skip_ids: frozenset[int]
     farm_by_tile: dict[tuple[int, int], tuple[int | None, tuple[int, int, int], int]]
@@ -194,6 +226,40 @@ def draped_sprite_consts() -> frozenset[int]:
     """The active game's DRAPED_SPRITE_CONSTS, read at call time so a
     monkeypatch.setitem() of one game's set holds."""
     return _DRAPED_BY_GAME.active()
+
+
+def keeps_stored_point(unit_const: int, x: float, y: float) -> bool:
+    """Whether a building's art paints at its stored point rather than its
+    footprint centre (TASK-779): a square building wider than one tile whose
+    x and y each sit on the half grid and each off its span's parity (`.5`
+    for an even span, `.0` for an odd one). AoE2:DE was measured drawing
+    such 2x2 Mills and a 4x4 Market there; odd spans follow unmeasured.
+
+    False for mixed and (n, 1) shapes, the diagonal gates (BUILDING_TILE_OFFSETS,
+    whose art stays on its wall run) and the draped consts (pastures, whose
+    art stays on its drape): they keep _sprite_axis_centre() per axis. Draw
+    only: the footprint, picking and every write path ignore it. Here, not in
+    render_units, because the draped set is this module's."""
+    if unit_const not in BUILDING_TILE_SPANS or unit_const in BUILDING_TILE_OFFSETS:
+        return False
+    span_x, span_y = tile_span(unit_const, NON_BUILDING_SPAN)
+    if span_x != span_y or span_x <= 1:
+        return False
+    parity = span_x % 2
+    for v in (x, y):
+        twice = float(v) * 2
+        if not twice.is_integer() or int(twice) % 2 == parity:
+            return False
+    return unit_const not in draped_sprite_consts()
+
+
+def unit_drawn_centre(unit) -> tuple[float, float]:
+    """The continuous map point a unit's art is drawn centred on: its stored
+    point for a both-axes tie (keeps_stored_point()), else
+    render_units.unit_footprint_centre(). Ignores TIE_ART_AT_STORED_POINT."""
+    if keeps_stored_point(unit.unit_const, unit.x, unit.y):
+        return unit.x, unit.y
+    return unit_footprint_centre(unit)
 
 
 # Revert switch: False drapes a ghosted farm's terrain at full strength, only its outline greyed.
@@ -364,14 +430,17 @@ def sprite_draws_by_anchor(
 
 _NO_ENTRIES: Mapping = MappingProxyType({})
 
+# One unit's resolved contribution to a SpriteLayer: an exact tuple, so gc untracks it (TASK-031.106).
+Contribution = tuple
 
-class _SpriteContribution(tuple):
+
+def make_contribution(skip_id: int, by_anchor: Mapping, bboxes: Mapping, farm_tiles: Mapping) -> Contribution:
     """One unit's resolved contribution to a SpriteLayer -- Batch D's D2
     extraction, so D4's splice can re-resolve a single edited unit against
     an already-built layer instead of re-walking every unit. Exactly one of
     (by_anchor, farm_tiles) is ever non-empty: a unit resolves to a real sprite,
     a farm-terrain override, or (returned as None by the resolver, never as
-    an instance of this class) nothing at all -- see _resolve_unit_sprite().
+    a contribution) nothing at all -- see _resolve_unit_sprite().
     The one exception is DRAPED_SPRITE_CONSTS (pastures), which carry both.
 
     by_anchor/bboxes are keyed per PIECE depth slot, and a multi-tile piece
@@ -382,52 +451,54 @@ class _SpriteContribution(tuple):
     this unit's alone.
 
     Stored flat (TASK-031.86): (skip_id, farm_tiles, then per anchor in
-    by_anchor's order: anchor, bbox, n, its n draw entries). The memo holds
-    one per unit per level, and the per-unit dict, list and instance this
-    replaces were objects every full collection walked. runs() is the merge's
-    view; by_anchor and bboxes build fresh dicts for colder readers."""
+    by_anchor's order: anchor, bbox, n, its n draw entries), farm_tiles a
+    tuple of (tile, value) pairs, () for none. The memo holds one per unit
+    per level. An exact tuple of exact tuples (TASK-031.106, entries' draws
+    packed), so gc untracks it before it reaches gen 2: a full collection
+    walks none of it. contribution_runs() is the merge's view;
+    contribution_by_anchor() and contribution_bboxes() build fresh dicts for
+    colder readers."""
+    flat: list = [skip_id, tuple(farm_tiles.items()) if farm_tiles else ()]
+    for key, entries in by_anchor.items():
+        flat += (key, bboxes[key], len(entries), *entries)
+    return tuple(flat)
 
-    __slots__ = ()
 
-    def __new__(cls, skip_id: int, by_anchor: Mapping, bboxes: Mapping, farm_tiles: Mapping) -> Self:
-        flat: list = [skip_id, farm_tiles or _NO_ENTRIES]
-        for key, entries in by_anchor.items():
-            flat += (key, bboxes[key], len(entries), *entries)
-        return super().__new__(cls, flat)
+def contribution_farm_tiles(
+    contribution: Contribution,
+) -> dict[tuple[int, int], tuple[int | None, tuple[int, int, int], int]]:
+    """A contribution's farm tiles as a fresh dict, {} for none."""
+    return dict(contribution[1])
 
-    @property
-    def skip_id(self) -> int:
-        return self[0]
 
-    @property
-    def farm_tiles(self) -> Mapping[tuple[int, int], tuple[int | None, tuple[int, int, int], int]]:
-        return self[1]
+def contribution_runs(
+    contribution: Contribution,
+) -> Generator[tuple[tuple[int, int], tuple[int, int, int, int], int, int], None, None]:
+    """(anchor, bbox, start, stop) per anchor, the entries being contribution[start:stop]."""
+    at, end = 2, len(contribution)
+    while at < end:
+        n = contribution[at + 2]
+        yield contribution[at], contribution[at + 1], at + 3, at + 3 + n
+        at += 3 + n
 
-    def runs(self) -> Generator[tuple[tuple[int, int], tuple[int, int, int, int], int, int], None, None]:
-        """(anchor, bbox, start, stop) per anchor, the entries being self[start:stop]."""
-        at, end = 2, len(self)
-        while at < end:
-            n = self[at + 2]
-            yield self[at], self[at + 1], at + 3, at + 3 + n
-            at += 3 + n
 
-    def lifted(self, dy: int, rise_px: int) -> Self:
-        """A copy moved `dy` screen pixels down with every entry's rise set to
-        `rise_px` (TASK-050): a height-only memo miss. Draws, x, order, keys
-        and farm tiles are shared, never copied or mutated."""
-        flat: list = [self[0], self[1]]
-        for key, bbox, start, stop in self.runs():
-            flat += (key, (bbox[0], bbox[1] + dy, bbox[2], bbox[3] + dy), stop - start)
-            flat += [(e[0], e[1], e[2] + dy, rise_px, e[4]) for e in self[start:stop]]
-        return tuple.__new__(type(self), flat)
+def contribution_lifted(contribution: Contribution, dy: int, rise_px: int) -> Contribution:
+    """A copy moved `dy` screen pixels down with every entry's rise set to
+    `rise_px` (TASK-050): a height-only memo miss. Draws, x, order, keys
+    and farm tiles are shared, never copied or mutated."""
+    flat: list = [contribution[0], contribution[1]]
+    for key, bbox, start, stop in contribution_runs(contribution):
+        flat += (key, (bbox[0], bbox[1] + dy, bbox[2], bbox[3] + dy), stop - start)
+        flat += [(e[0], e[1], e[2] + dy, rise_px, e[4]) for e in contribution[start:stop]]
+    return tuple(flat)
 
-    @property
-    def by_anchor(self) -> dict[tuple[int, int], list[tuple[object, int, int, int, float]]]:
-        return {key: list(self[start:stop]) for key, _bbox, start, stop in self.runs()}
 
-    @property
-    def bboxes(self) -> dict[tuple[int, int], tuple[int, int, int, int]]:
-        return {key: bbox for key, bbox, _start, _stop in self.runs()}
+def contribution_by_anchor(contribution: Contribution) -> dict[tuple[int, int], list[tuple[tuple, int, int, int, float]]]:
+    return {key: list(contribution[start:stop]) for key, _bbox, start, stop in contribution_runs(contribution)}
+
+
+def contribution_bboxes(contribution: Contribution) -> dict[tuple[int, int], tuple[int, int, int, int]]:
+    return {key: bbox for key, bbox, _start, _stop in contribution_runs(contribution)}
 
 
 def _sprite_keeps_own_point(unit_const: int) -> bool:
@@ -451,6 +522,14 @@ SPRITE_COLUMN_SLICING = True
 # revert switch for tests, injects and the release diff. Not a memo invariant: only the merge reads it.
 SUBTILE_SPRITE_ORDER = True
 
+# TASK-779: a both-axes tie building's art paints at its stored point (keeps_stored_point()).
+# False paints it on its footprint centre again, the revert switch for tests, injects and the release diff.
+TIE_ART_AT_STORED_POINT = True
+
+# TASK-802: a tie's left-column strips key one tile right (_sprite_columns(tie=True)), so a unit on its
+# art's left face line draws whole. False is the half-covered slicing, the revert switch for tests and injects.
+TIE_FACE_LINE_IN_FRONT = True
+
 _EDGE_EPS = 1e-6
 
 
@@ -472,7 +551,12 @@ def _sprite_order(piece: unit_sprites.SpritePiece, fx: float, fy: float, span: t
 
 
 def _sprite_columns(
-    occupied: list[tuple[int, int]], key: tuple[int, int], x0: int, w: int, proj: iso_geometry.IsoProjection
+    occupied: list[tuple[int, int]],
+    key: tuple[int, int],
+    x0: int,
+    w: int,
+    proj: iso_geometry.IsoProjection,
+    tie: bool = False,
 ) -> list[tuple[tuple[int, int], int, int, bool]]:
     """Where a multi-tile sprite piece's columns paint (TASK-221), as
     (anchor, c0, c1, moved) runs over its rgba's columns [0, w), the rgba's
@@ -490,7 +574,13 @@ def _sprite_columns(
     the larger key exactly when it is nearer. A strip outside the occupied
     range (art overhanging the footprint, or a footprint clamped at the map
     edge) keeps `key`, as does a strip with no front at all. Adjacent strips
-    with one anchor merge; moved is anchor != key."""
+    with one anchor merge; moved is anchor != key.
+
+    With `tie` (a both-axes tie's art, TASK-802), a strip its front heads
+    (strip == x + y) anchors one tile right of it where that tile is
+    occupied: tile (x - 1, y - 1) shares the strip at the same depth, and
+    stands on the art's left face, so it must sort after the art there."""
+    occupied_set = set(occupied) if tie else None
     fronts: dict[int, tuple[int, int]] = {}
     for tx, ty in occupied:
         for s in (tx + ty, tx + ty + 1):
@@ -511,8 +601,11 @@ def _sprite_columns(
         anchor = key
         if lo <= strip <= hi:
             front = fronts.get(strip, front)
-            if front is not None and (front[1] - front[0], front[0]) < key_depth:
-                anchor = front
+            cand = front
+            if tie and cand is not None and strip == cand[0] + cand[1] and (cand[0] + 1, cand[1]) in occupied_set:
+                cand = (cand[0] + 1, cand[1])
+            if cand is not None and (cand[1] - cand[0], cand[0]) < key_depth:
+                anchor = cand
         if runs and runs[-1][0] == anchor:
             runs[-1][2] = end
         else:
@@ -524,12 +617,25 @@ def _sprite_columns(
     return [(anchor, c0, c1, anchor != key) for anchor, c0, c1 in runs]
 
 
+def _tie_art(unit, span_x: int, span_y: int) -> bool:
+    """Whether a building's art leaves its footprint centre for its stored
+    point (keeps_stored_point(), TASK-779) while TIE_ART_AT_STORED_POINT holds."""
+    return TIE_ART_AT_STORED_POINT and span_x == span_y > 1 and keeps_stored_point(unit.unit_const, unit.x, unit.y)
+
+
+def _tie_column_offset(unit, span_x: int, span_y: int, half_w: int) -> int:
+    """How far right of a piece's left edge its columns slice (_sprite_columns()):
+    half_w for a tie, whose art paints that far left of its footprint, else 0."""
+    return half_w if _tie_art(unit, span_x, span_y) else 0
+
+
 def _sprite_paint_point(unit, span_x: int, span_y: int, own_point: bool) -> tuple[float, float]:
     """(fx, fy): where a unit's sprite paints, in continuous tile coords. The
     UNCLAMPED footprint centre, so a building hanging off a map edge still
     anchors on its true centre, or the stored point for
-    _sprite_keeps_own_point() consts (`own_point`)."""
-    if own_point:
+    _sprite_keeps_own_point() consts (`own_point`) and a both-axes tie
+    building (_tie_art())."""
+    if own_point or _tie_art(unit, span_x, span_y):
         return unit.x, unit.y
     return _sprite_axis_centre(unit.x, span_x), _sprite_axis_centre(unit.y, span_y)
 
@@ -566,7 +672,7 @@ def _resolve_unit_sprite(
     sliced: bool = True,
     fold: np.ndarray | None = None,
     ctx: sprite_walk_ctx.WalkContext | None = None,
-) -> _SpriteContribution | None:
+) -> Contribution | None:
     """Resolves ONE unit to its sprite or farm-terrain-override contribution
     -- the per-unit body sprite_draws_by_anchor_sliced()'s loop inlined
     before Batch D's D2, extracted verbatim (byte-identical prereq) so a
@@ -602,7 +708,11 @@ def _resolve_unit_sprite(
     SPRITE_COLUMN_SLICING hold: a column run anchored off the piece's own key
     is a unit_sprites.slice_draw() of it, keyed on its column's front tile,
     with a bbox from its own shape. `sliced=False` keeps whole pieces, for
-    unit_sprite_draws_at()'s ghost.
+    unit_sprite_draws_at()'s ghost. A both-axes tie (_tie_art()) paints at
+    its stored point, half_w left of its footprint centre, and slices its
+    columns from `x0 + half_w`, as the same building on parity would; its
+    occupied tiles, anchor and slots stay the footprint's. Its left-column
+    strips key one tile right so a face-line unit draws whole (TASK-802).
 
     `ctx` (the walk's sprite_walk_ctx.WalkContext, TASK-031.24) supplies the
     per-player and per-const constants and memoizes piece lists; its
@@ -653,9 +763,7 @@ def _resolve_unit_sprite(
     if not pieces:
         if not farm_tiles:
             return None
-        return _SpriteContribution(
-            skip_id=id(unit), by_anchor=_NO_ENTRIES, bboxes=_NO_ENTRIES, farm_tiles=farm_tiles
-        )
+        return make_contribution(id(unit), _NO_ENTRIES, _NO_ENTRIES, farm_tiles)
     if ctx is not None:
         assert flag_hosts is None, "a walk context carries its own flag_hosts"
         flag_hosts = ctx.flag_hosts
@@ -682,11 +790,15 @@ def _resolve_unit_sprite(
     occupied = None if own_point else unit_occupied_tiles(unit, tile_w, tile_h)
     anchor = (ux, uy) if own_point else unit_sprites.sprite_anchor_tile(occupied)
     columns = sliced and SPRITE_COLUMN_SLICING and occupied is not None and len(occupied) > 1
+    # A tie's art paints half_w left of its footprint; its columns slice as the footprint's (TASK-779).
+    slice_dx = _tie_column_offset(unit, span_x, span_y, half_w) if columns else 0
+    # Not slice_dx != 0: the review pack's `unshifted` inject patches _tie_column_offset() alone.
+    tie_face = columns and TIE_FACE_LINE_IN_FRONT and _tie_art(unit, span_x, span_y)
     tile_x0, tile_x1, tile_y0, tile_y1 = bounds
     # The unclamped footprint start, matching how a slot offset was derived;
     # bounds is already map-clamped and is the wrong origin to add to.
     slot_x0, slot_y0 = _span_start(unit.x, span_x), _span_start(unit.y, span_y)
-    by_anchor: dict[tuple[int, int], list[tuple[object, int, int, int, float]]] = {}
+    by_anchor: dict[tuple[int, int], list[tuple[tuple, int, int, int, float]]] = {}
     bboxes: dict[tuple[int, int], tuple[int, int, int, int]] = {}
     span = (span_x, span_y)
     for piece in pieces:
@@ -702,13 +814,13 @@ def _resolve_unit_sprite(
         draw = piece.draw
         h, w = draw.rgba.shape[:2]
         x0, y0 = px - draw.hotspot_x, py - draw.hotspot_y
-        runs = _sprite_columns(occupied, key, x0, w, proj) if columns else ((key, 0, w, False),)
+        runs = _sprite_columns(occupied, key, x0 + slice_dx, w, proj, tie=tie_face) if columns else ((key, 0, w, False),)
         for run_key, c0, c1, moved in runs:
             if c0 == 0 and c1 == w and not moved:
                 run_draw = draw
             else:
                 run_draw = unit_sprites.slice_draw(draw, c0, c1, key if moved else None)
-            by_anchor.setdefault(run_key, []).append((run_draw, px, py, rise_px, order))
+            by_anchor.setdefault(run_key, []).append((run_draw.packed, px, py, rise_px, order))
             run_bbox = (x0 + c0, y0, x0 + c1, y0 + h)
             bbox = bboxes.get(run_key)
             bboxes[run_key] = run_bbox if bbox is None else (
@@ -717,14 +829,12 @@ def _resolve_unit_sprite(
                 max(bbox[2], run_bbox[2]),
                 max(bbox[3], run_bbox[3]),
             )
-    return _SpriteContribution(
-        skip_id=id(unit), by_anchor=by_anchor, bboxes=bboxes, farm_tiles=farm_tiles
-    )
+    return make_contribution(id(unit), by_anchor, bboxes, farm_tiles)
 
 
 @dataclass(frozen=True)
 class SpriteMemo:
-    """Per-unit _SpriteContribution memo for one chunk-cache level, so a
+    """Per-unit contribution (make_contribution()) memo for one chunk-cache level, so a
     wholesale sprite-layer rebuild re-resolves only the units whose inputs
     changed and re-merges the rest (2026-09-25 sprite-contribution memo plan).
 
@@ -757,7 +867,8 @@ def _sprite_memo_invariants(
     return (
         proj, mm.map_width, mm.map_height, corner_rise is not None, with_farms, tree_scale, hero_glow, wall_alpha,
         mod_graphics.generation(), unit_sprites.hi_res_generation(), game_dataset.generation(),
-        SPRITE_COLUMN_SLICING, GHOST_FARM_OUTLINE_ONLY, sprite_fade.FADE_SLOTTED_IN_PLACE,
+        SPRITE_COLUMN_SLICING, GHOST_FARM_OUTLINE_ONLY, sprite_fade.FADE_SLOTTED_IN_PLACE, TIE_ART_AT_STORED_POINT,
+        TIE_FACE_LINE_IN_FRONT,
     )
 
 
@@ -815,9 +926,9 @@ def _sprite_memo_key(
 
 
 def _reanchor_contribution(
-    contribution: _SpriteContribution | None, unit, proj, elevations, corner_rise, fold,
+    contribution: Contribution | None, unit, proj, elevations, corner_rise, fold,
     ctx: sprite_walk_ctx.WalkContext,
-) -> _SpriteContribution | None:
+) -> Contribution | None:
     """A memoized contribution moved to its unit's live ground height
     (TASK-050), for a key that differs from the memo's in its height sample
     only. Nothing a sprite resolves (art, pieces, column slices, keys, order,
@@ -837,12 +948,33 @@ def _reanchor_contribution(
         iso_geometry.map_point_to_screen(fx, fy, new_rise, proj)[1]
         - iso_geometry.map_point_to_screen(fx, fy, old_rise, proj)[1]
     )
-    return contribution.lifted(dy, new_rise)
+    return contribution_lifted(contribution, dy, new_rise)
+
+
+def memo_contribution(
+    entry, key: tuple, scenario, proj, elevations, unit_filter, corner_rise, overrides, with_farms: bool,
+    player_id: int, i: int, unit, tree_scale: float, hero_glow: bool, wall_alpha: float, fold, ctx,
+) -> Contribution | None:
+    """A filter-visible unit's contribution given its old memo `entry` and
+    fresh `key`: the entry's on an exact hit, re-anchored on a height-only
+    miss (TASK-050), else resolved. The walk's memo branch and the provisional
+    view job (render_cache_provisional) share it, so the two cannot differ."""
+    if entry is not None and entry[0] is unit and entry[1] == key:
+        return entry[2]
+    if (
+        entry is not None and entry[0] is unit and key[-1] is not None
+        and entry[1][-1] is not None and entry[1][:-1] == key[:-1]
+    ):
+        return _reanchor_contribution(entry[2], unit, proj, elevations, corner_rise, fold, ctx)
+    return _resolve_unit_sprite(
+        scenario, proj, elevations, unit_filter, corner_rise, overrides, with_farms,
+        player_id, i, unit, tree_scale, hero_glow, wall_alpha, fold=fold, ctx=ctx,
+    )
 
 
 def _accumulate_contribution(
-    contribution: _SpriteContribution,
-    by_anchor: dict[tuple[int, int], list],
+    contribution: Contribution,
+    by_anchor: dict[tuple[int, int], list | tuple],
     bboxes: dict[tuple[int, int], tuple[int, int, int, int]],
     skip_ids: set[int],
     farm_by_tile: dict[tuple[int, int], tuple[int | None, tuple[int, int, int], int]],
@@ -850,10 +982,13 @@ def _accumulate_contribution(
     """Merges one unit's contribution into a layer's four collections, in
     place. The wholesale walk and the chunk caches' unit splice both call it,
     so a splice that feeds units in walk order builds the walk's exact layer.
-    Copies out of the contribution, never aliasing its lists.
+    Copies out of the contribution, never aliasing it, and never mutates a
+    built layer's tuple: a key whose value is a tuple is thawed first, a new
+    list stored back under the key and merged into (TASK-031.106). The caller
+    refreezes (freeze_anchors()).
 
     A by_anchor list is its unmoved entries, then its moved column slices
-    (unit_sprites.MovedSlice, TASK-221) stable-sorted by their piece's own
+    (is_moved(), unit_sprites.MovedSlice, TASK-221) stable-sorted by their piece's own
     key in depth order: each moved slice paints after every unmoved entry at
     its tile, and moved ones keep the order they painted in when each sat at
     its own key (pasture slots are not in depth order in the piece list).
@@ -868,44 +1003,49 @@ def _accumulate_contribution(
     appended after a Town Center's front piece is the known exception. Off, unmoved
     entries append in walk order. This merge is the order's only source:
     every consumer paints by_anchor as it stands."""
-    if contribution.farm_tiles:
+    if contribution[1]:
         # Later unit wins on overlap -- overlapping farms can't
         # happen in-game, but a scenario file can contain them, and a
         # byte-identity test needs a deterministic answer.
-        farm_by_tile.update(contribution.farm_tiles)
-    moved_type = unit_sprites.MovedSlice
+        farm_by_tile.update(contribution[1])
     ordered = SUBTILE_SPRITE_ORDER
-    # contribution.runs() inlined: this is the warm walk's per-unit hot path.
+    # contribution_runs() inlined: this is the warm walk's per-unit hot path. A packed
+    # draw of length 4 is a moved slice (is_moved()), its [3] its piece's own key.
     stop, end = 2, len(contribution)
     while stop < end:
         key, own, start = contribution[stop], contribution[stop + 1], stop + 3
         stop = start + contribution[stop + 2]
-        merged = by_anchor.setdefault(key, [])
+        merged = by_anchor.get(key)
+        if merged is None:
+            merged = by_anchor[key] = []
+        elif type(merged) is tuple:
+            merged = by_anchor[key] = list(merged)
         # Where this contribution's next unmoved entry may go, at the earliest.
         lo = 0
         for i in range(start, stop):
             entry = contribution[i]
             draw = entry[0]
-            if ordered and type(draw) is not moved_type:
+            if ordered and len(draw) != 4:
                 at, n, order = lo, len(merged), entry[4]
-                while at < n and type((other := merged[at])[0]) is not moved_type and other[4] <= order:
+                while at < n and len((other := merged[at])[0]) != 4 and other[4] <= order:
                     at += 1
                 merged.insert(at, entry)
                 lo = at + 1
                 continue
-            if type(draw) is moved_type:
-                depth = (draw.key[1] - draw.key[0], draw.key[0])
+            if len(draw) == 4:
+                own_key = draw[3]
+                depth = (own_key[1] - own_key[0], own_key[0])
                 at = len(merged)
-                while at and type(prev := merged[at - 1][0]) is moved_type and (
-                    prev.key[1] - prev.key[0], prev.key[0]
+                while at and len(prev := merged[at - 1][0]) == 4 and (
+                    (prev_key := prev[3])[1] - prev_key[0], prev_key[0]
                 ) > depth:
                     at -= 1
-            elif not merged or type(merged[-1][0]) is not moved_type:
+            elif not merged or len(merged[-1][0]) != 4:
                 merged.append(entry)
                 continue
             else:
                 at = len(merged) - 1
-                while at and type(merged[at - 1][0]) is moved_type:
+                while at and len(merged[at - 1][0]) == 4:
                     at -= 1
             merged.insert(at, entry)
         bbox = bboxes.get(key)
@@ -915,7 +1055,24 @@ def _accumulate_contribution(
             max(bbox[2], own[2]),
             max(bbox[3], own[3]),
         )
-    skip_ids.add(contribution.skip_id)
+    skip_ids.add(contribution[0])
+
+
+def freeze_anchors(by_anchor: dict[tuple[int, int], list | tuple], keys=None) -> None:
+    """Turns each list value of `by_anchor` among `keys` (every key when None)
+    into a tuple, in place (TASK-031.106): a built layer's values are tuples,
+    which gc untracks. A key absent from the dict is skipped, so a splice may
+    pass keys it cleared. Values only, so `keys` may be a live view."""
+    for key in by_anchor if keys is None else keys:
+        value = by_anchor.get(key)
+        if type(value) is list:
+            by_anchor[key] = tuple(value)
+
+
+# The walk's freeze phase: keys per step (about 0.3 ms), read at call time so a test can patch it.
+ANCHOR_FREEZE_SLICE = 2048
+# What the walk yields before each freeze slice, so Perf Trace names the step `<label> freeze`.
+FREEZE_STEP = object()
 
 
 def sprite_draws_by_anchor_sliced(
@@ -935,7 +1092,11 @@ def sprite_draws_by_anchor_sliced(
     unit, so level_warm.LevelWarmer can advance it a few milliseconds at a
     time and resume on the next event-loop tick. Each yield hands out the
     unit about to be resolved (no allocation; every drain ignores it), which
-    Perf Trace's level-warm `max step` names. See that function for what
+    Perf Trace's level-warm `max step` names. After the last unit, a freeze
+    phase turns by_anchor's lists into tuples (freeze_anchors(), TASK-031.106),
+    ANCHOR_FREEZE_SLICE keys per step, each step preceded by a FREEZE_STEP
+    yield: ceil(keys / ANCHOR_FREEZE_SLICE) more yields, none for no keys.
+    See that function for what
     the result actually is; this is a pure control-flow extraction of its
     body, and it is the ONLY copy of that walk (the public function above is
     a thin drain of this one), so the two can't drift.
@@ -954,7 +1115,7 @@ def sprite_draws_by_anchor_sliced(
     memo (a SpriteMemo, possibly empty): reuse its contributions for units
     whose key is unchanged and return (layer, fresh memo) instead of the
     layer alone. None keeps the exact memo-free walk. The merge below copies
-    out of every contribution, never aliasing its lists, so a memoized one
+    out of every contribution into its own lists, so a memoized one
     stays untouched by later layer splices."""
     iso_geometry.require_fold(corner_rise, fold, "sprite_draws_by_anchor()")
     overrides = wall_variant_rotation_overrides(scenario)
@@ -990,22 +1151,18 @@ def sprite_draws_by_anchor_sliced(
                         entries[id(unit)] = entry
                     continue
                 key = _sprite_memo_key(scenario, heights, sloped, overrides, player_id, i, unit, ctx, folds)
-                entry = old.get(id(unit))
-                if entry is not None and entry[0] is unit and entry[1] == key:
-                    contribution = entry[2]
-                elif (
-                    entry is not None and entry[0] is unit and key[-1] is not None
-                    and entry[1][-1] is not None and entry[1][:-1] == key[:-1]
-                ):
-                    contribution = _reanchor_contribution(entry[2], unit, proj, elevations, corner_rise, fold, ctx)
-                else:
-                    contribution = _resolve_unit_sprite(
-                        scenario, proj, elevations, unit_filter, corner_rise, overrides, with_farms,
-                        player_id, i, unit, tree_scale, hero_glow, wall_alpha, fold=fold, ctx=ctx,
-                    )
+                contribution = memo_contribution(
+                    old.get(id(unit)), key, scenario, proj, elevations, unit_filter, corner_rise, overrides,
+                    with_farms, player_id, i, unit, tree_scale, hero_glow, wall_alpha, fold, ctx,
+                )
                 entries[id(unit)] = (unit, key, contribution)
             if contribution is not None:
                 _accumulate_contribution(contribution, by_anchor, bboxes, skip_ids, farm_by_tile)
+    # The freeze phase: a yield BEFORE each slice, so the first never shares the last unit's step.
+    keys, step = list(by_anchor), ANCHOR_FREEZE_SLICE
+    for at in range(0, len(keys), step):
+        yield FREEZE_STEP
+        freeze_anchors(by_anchor, keys[at:at + step])
     layer = SpriteLayer(
         by_anchor=by_anchor, bboxes=bboxes, skip_ids=frozenset(skip_ids), farm_by_tile=farm_by_tile
     )

@@ -33,6 +33,7 @@ and renders off-engine.
 .venv/bin/python3 tools/gen_ground_zoom_review_pack.py --check   # needs examples/ + install
 .venv/bin/python3 tools/gen_waterfall_review_pack.py --check   # needs examples/ + install
 .venv/bin/python3 tools/gen_unit_art_review_pack.py --check   # needs examples/ + install
+.venv/bin/python3 tools/gen_clipped_sprite_review_pack.py --check   # needs install
 .venv/bin/python3 tools/gen_wall_shapes_review_pack.py --pack shapes --check   # needs examples/ + install
 .venv/bin/python3 tools/gen_wall_shapes_review_pack.py --pack junctions --check   # needs examples/ + install
 .venv/bin/python3 tools/gen_wedge_review_pack.py --source before.aoe2scenario --expect after.aoe2scenario --check   # needs install, drives Qt
@@ -41,6 +42,18 @@ and renders off-engine.
 .venv/bin/python3 tools/gen_hd_review_pack.py --check   # needs the HD Edition install
 .venv/bin/python3 tools/gen_aoe1_review_pack.py --check   # needs the Age of Empires install and two of its scenarios
 ```
+
+### Where `--check` runs
+
+The full suite runs every generator's `--check`: `tests/test_review_pack_checks.py`
+holds one row per command line and runs each in its own child process, under
+isolated settings. A new generator, or a new `choices=` value, adds its row; the
+quick-tier lint in the same file fails until it does. A row whose prerequisite
+is missing skips with its reason. The legacy installs and private sources are
+opt-in environment variables: `AOC_INSTALL_PATH`, `HD_INSTALL_PATH`,
+`AOE1_INSTALL_PATH`, `DESCAPE_PACK_AOEDE_IDMAP` (Corlis.aoescn) and
+`DESCAPE_PACK_MOD_PROFILE` (a profile with the mod art pack's mods enabled). The
+wedge pack's row builds its source map with `testkit/wedge_source.py`.
 
 A pack whose subject is a widget over the map rather than scene content cannot
 render off-engine: `scene.render()` leaves it out. Such a pack is its own script,
@@ -143,6 +156,14 @@ inject stays too, for `--check`'s reach and bound assertions only.
   answered `SMALL` as the unscaled runs did. Size against a footprint is
   countable: `tests/test_aoe1_corpus.py` holds the widest 3 x 3 building to
   its footprint at the art's scale.
+- **The tie building pack's face-line cover checks (`q2`, `q3`).** Three
+  rounds, the knight facing into the building, away from it, then head-on:
+  every clean run but two answered `RIGHT-SIDE` with the knight's measured
+  cover at 0.00. A unit on the art's left face line ends where the wall's
+  left edge begins, and reviewers read that edge as the building cut over
+  it, while the `stored-off` run (the art half a tile right) read `NONE`.
+  The cover is countable: `--check` gates it on real art, and
+  `tests/test_drawn_centre.py` pins it on synthetic art.
 
 ## What a verdict may not close
 

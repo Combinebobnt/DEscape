@@ -333,7 +333,7 @@ class ObjectivesPanel(QWidget):
         tree.setDefaultDropAction(Qt.MoveAction)
         tree.setItemDelegate(_Delegate(self))
         tree.setHeaderLabels(["Order", *(label for _c, label, _a, _t in FLAG_COLUMNS), "", "Short description", "Trigger"])
-        tree.headerItem().setIcon(COL_PREVIEW, ui_icons.icon(PREVIEW_ICON))
+        tree.headerItem().setIcon(COL_PREVIEW, ui_icons.header_icon(PREVIEW_ICON, ui_icons.header_face(tree.header())))
         tree.headerItem().setToolTip(COL_PREVIEW, "Shown in the preview (not saved): untick a row to leave it out of the box")
         tree.headerItem().setToolTip(COL_ORDER, "Description Order: higher is listed first. Double-click to type one")
         for column, _label, _attr, tip in FLAG_COLUMNS:
@@ -755,7 +755,7 @@ class ObjectivesPanel(QWidget):
 
     def refresh_icons(self) -> None:
         """A theme change: the eye column's header icon in the new colours."""
-        self.tree.headerItem().setIcon(COL_PREVIEW, ui_icons.icon(PREVIEW_ICON))
+        self.tree.headerItem().setIcon(COL_PREVIEW, ui_icons.header_icon(PREVIEW_ICON, ui_icons.header_face(self.tree.header())))
 
     def restore_columns(self, state: bytes | None) -> None:
         """A saved column order and widths; one that will not restore, or names

@@ -186,6 +186,9 @@ def test_the_preview_line_shows_the_plan_and_a_refusal_disables_swap(probe, befo
         plan = window._plan_swap(A, B, dialog.choice()[2])
         assert isinstance(plan, SwapPlan), "unticking diplomacy lifts the refusal"
         assert dialog.swap_button.isEnabled() and dialog.preview_label.text() == plan.summary()
+        assert dialog.units_check.isChecked() and "Moves" in dialog.preview_label.text()
+        dialog.units_check.setChecked(False)
+        assert not dialog.choice()[2].units and "Moves" not in dialog.preview_label.text()
         dialog.deleteLater()
     finally:
         _close(window)

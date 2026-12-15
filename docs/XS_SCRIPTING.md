@@ -95,6 +95,16 @@ That is the main reason to author XS outside the game.
   callbacks. The `xs*` builtin functions are part of the engine, so there is
   no local header to check a call against. Use the UGC guide's function
   reference.
+- **ASCII only.** The game's XS parser failed on a UTF-8 `é` inside a
+  string literal of a script file: it reported `Token Error 0008: string
+  not terminated` and then `Error 0047: could not parse the code for 'main'
+  function`, and no script ran. The same script with only ASCII loaded. A
+  non-ASCII script *file name* works. Map Analysis flags a non-ASCII
+  character in Script Call bodies, an embedded script and the named script
+  file. Whether one inside a comment, a lone Windows-1252 byte or a
+  byte-order mark fails too is untested; Map Analysis lists those as Info
+  (a Windows-1252 byte only in a script file: inside the scenario it reads
+  as any other non-ASCII character).
 - **Function names share one namespace.** Every Script Call body in the
   scenario lands in the same `default0.xs`, so two effects defining the same
   function name would collide there.
@@ -132,7 +142,32 @@ Points to note:
   variable 3. No further XS is needed.
 - As stored in the file, each line break in the first body is a single `\r`.
 
-## 6. Further reading
+## 6. Checking a script in DEscape
+
+Tools > Map Analysis and the Check Script button under a Script Call body
+check XS before the game runs it. Both read the scenario's XS the way
+section 1 describes the game joining it: the named script file when it is
+found (else the embedded script), then every Script Call definition body in
+trigger order. The order the game itself uses is not measured.
+
+- **Script Call bodies the game will not run** is DEscape's own check and
+  always runs: a bare call with arguments (documented to fail silently, see
+  section 4), a call to a function nothing defines, and a function two
+  bodies both define.
+- **XS script errors** runs [xs-check](https://github.com/Divy1211/xs-check)
+  by Alian713 (GPL-3.0), the linter AoE2ScenarioParser bundles, over the
+  joined script: undefined names, wrong types and syntax errors, each placed
+  on its body and line. An xs-check error is a warning row, an xs-check
+  warning an info row. A syntax error in one body leaves the others
+  unchecked, and they are reported as such.
+- xs-check runs on Windows and on Linux x86-64 with glibc 2.34 or newer.
+  Elsewhere (macOS, ARM, an older Linux) the check reports itself
+  unavailable rather than clean, unless the `DESCAPE_XS_CHECK_PATH`
+  environment variable names an xs-check build for that system.
+- xs-check does not catch non-ASCII characters (section 4); Map Analysis has
+  a separate check for those.
+
+## 7. Further reading
 
 - [AoE2DE UGC Guide, XS section](https://divy1211.github.io/AoE2DE_UGC_Guide/general/xs/beginner/):
   syntax, types, and the builtin function reference.

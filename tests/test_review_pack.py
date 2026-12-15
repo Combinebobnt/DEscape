@@ -108,6 +108,17 @@ def test_sprite_grow_pack_check_passes() -> None:
     gen.check("sprite_grow")
 
 
+@pytest.mark.corpus
+def test_clipped_sprite_pack_check_passes() -> None:
+    """Needs the real install and the native kernel: tall objects on real art, and the
+    rise frame's clean object kept off the sand past the blend band."""
+    gen = conftest.load_verify_module("gen_clipped_sprite_review_pack")
+    reason = gen.prerequisites()
+    if reason:
+        pytest.skip(reason)
+    gen.check()
+
+
 def test_sprite_grow_text_leaks_nothing_and_lands_in_a_neutral_directory() -> None:
     gen = conftest.load_verify_module("gen_review_pack")
     spec = gen.PACKS["sprite_grow"]()

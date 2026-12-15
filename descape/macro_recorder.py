@@ -164,6 +164,18 @@ class MacroRecorder:
             stroke.last.update(changed)
         stroke.events.append(event)
 
+    def release_options(self, options: dict) -> None:
+        """A change made after the stroke's last event (TASK-793's Facing flip before the
+        release): kept as the stroke's `release_options`, which a replay applies after
+        the last event's tiles, as the hand drag had it."""
+        stroke = self._stroke
+        if stroke is None or not stroke.events:
+            return
+        changed = {k: v for k, v in options.items() if stroke.last.get(k, object()) != v}
+        if changed:
+            stroke.data["release_options"] = changed
+            stroke.last.update(changed)
+
     @property
     def stroke_open(self) -> bool:
         return self._stroke is not None

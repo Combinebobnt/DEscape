@@ -663,9 +663,10 @@ class UnitPack:
                     continue
                 t = y * w + x
                 if pending[t]:
+                    # draw: a packed (rgba, hotspot_x, hotspot_y[, key]), render_sprites.RGBA..MOVED_KEY.
                     for draw, ax, ay, rise, _order in draws:
                         keys.append(t * 2 + 1)
-                        gathered.append((ROW_SPRITE, ay - draw.hotspot_y, ax - draw.hotspot_x, draw.rgba, rise))
+                        gathered.append((ROW_SPRITE, ay - draw[2], ax - draw[1], draw[0], rise))
             for (x, y), farm in sprites.farm_by_tile.items():
                 if 0 <= x < w and 0 <= y < h and pending[y * w + x]:
                     farm_ts.append(y * w + x)
@@ -725,11 +726,11 @@ class UnitPack:
                 rows.append(self._mark_row(unit, color, key))
         slot_of = self._slots.get
         for draw, ax, ay, rise, _order in anchor_get(key, ()):
-            rgba = draw.rgba
+            rgba = draw[0]  # a packed draw, as in derive_pending()'s gather
             slot = slot_of(id(rgba))
             if slot is None:
                 slot = self._slot(rgba)
-            rows.append((ROW_SPRITE, ay - draw.hotspot_y, ax - draw.hotspot_x, slot, rise))
+            rows.append((ROW_SPRITE, ay - draw[2], ax - draw[1], slot, rise))
 
     def _write_tiles(self, tiles) -> None:
         sprites = self._sprites

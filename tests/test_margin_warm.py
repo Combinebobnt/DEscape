@@ -52,6 +52,8 @@ class _FakeCache:
         # Mips whose unit pack is cold; build_pack() warms one, a chunk there builds it inline.
         self.cold_packs: set[int] = set()
         self.calls: list[tuple] = []
+        # A non-resident mip's provisional range, inclusive (TASK-031.108 B3).
+        self.ready: dict[int, tuple[int, int, int, int]] = {}
 
     def pack_cold(self, mip: int) -> bool:
         return mip in self.cold_packs and mip in self._resident_mips
@@ -71,6 +73,15 @@ class _FakeCache:
 
     def is_level_resident(self, mip: int) -> bool:
         return mip in self._resident_mips
+
+    def chunks_ready(self, mip: int, chunks) -> bool:
+        """render_cache's rule: residency, or a provisional range in `ready` holding `chunks`."""
+        if mip in self._resident_mips:
+            return True
+        rng = self.ready.get(mip)
+        return chunks is not None and rng is not None and (
+            rng[0] <= chunks[0] and rng[1] <= chunks[1] and chunks[2] <= rng[2] and chunks[3] <= rng[3]
+        )
 
     def level_warmed(self, mip: int) -> bool:
         """render_cache's rule: primed, or any chunk composited at the mip."""
@@ -249,6 +260,30 @@ def test_margin_warmer_refuses_to_start_when_the_level_is_not_resident() -> None
     warmer.start(cache, 0, [(1, 1)])
     assert not warmer.is_active
     assert cache.get_chunk_calls == []
+
+
+def test_a_non_resident_level_keeps_its_provisionally_ready_chunks_and_drops_the_rest() -> None:
+    """TASK-031.108 B3: per chunk, not all or nothing, so a one-chunk pan's ring keeps its ready part."""
+    cache = _FakeCache({0: (20 * 512, 20 * 512)}, resident_mips=set())
+    cache.ready[0] = (1, 1, 2, 2)
+    drained = []
+    warmer = margin_warm.MarginWarmer()
+    warmer.start(cache, 0, [(0, 1), (1, 1), (3, 2), (2, 2)], on_drained=lambda: drained.append(True))
+    assert warmer._queue == [(1, 1), (2, 2)]
+    warmer.run_to_completion()
+    assert cache.get_chunk_calls == [(0, 1, 1), (0, 2, 2)] and drained == [True]
+
+
+def test_a_chunk_that_stops_being_ready_is_dropped_not_built() -> None:
+    """The provisional state dropped under a queued entry: tick() drops its chunks and still drains."""
+    cache = _FakeCache({0: (20 * 512, 20 * 512)}, resident_mips=set())
+    cache.ready[0] = (0, 0, 3, 3)
+    drained = []
+    warmer = margin_warm.MarginWarmer()
+    warmer.start(cache, 0, [(1, 1), (2, 2)], on_drained=lambda: drained.append(True))
+    del cache.ready[0]
+    warmer.run_to_completion()
+    assert cache.get_chunk_calls == [] and drained == [True] and not warmer.is_active
 
 
 def test_margin_warmer_empty_chunk_list_is_a_no_op() -> None:

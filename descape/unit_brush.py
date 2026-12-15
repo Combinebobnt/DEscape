@@ -18,7 +18,9 @@ ticked, else rotation_for() of the pending placement rotation (AGENTS.md,
 
 Walls, gates and cliffs are refused at the press (is_refused_const()): each
 is placed as a run or a chain by its own tool, and a per-tile copy would
-write shapes the game re-derives. Qt-free; the viewer owns the model edit.
+write shapes that disagree with their neighbours: the game re-derives a
+wall's, but keeps a cliff's frame as written. Qt-free; the viewer owns the
+model edit.
 """
 
 from __future__ import annotations

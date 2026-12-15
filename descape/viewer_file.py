@@ -661,7 +661,7 @@ class _ViewerFileMixin:
         self.recent_menu.addSeparator()
         clear_action = QAction("&Clear Recent Files", self)
         clear_action.setToolTip("Empty this list. The files themselves are not touched")
-        clear_action.setIcon(ui_icons.icon(ui_icons.CLEAR_RECENT_ICON))
+        clear_action.setIcon(ui_icons.menu_icon(ui_icons.CLEAR_RECENT_ICON, ui_icons.menu_faces(self.recent_menu)))
         clear_action.triggered.connect(self._clear_recent_files)
         self.recent_menu.addAction(clear_action)
         self.clear_recent_action = clear_action
@@ -1519,7 +1519,7 @@ class _ViewerFileMixin:
         if self.mode == "view":
             self._apply_left_pane_floor()  # the emptied table's
         self._refresh_player_labels()  # back to the bare defaults, with no swatches
-        self.units_panel.refresh_portrait_civs()  # GAIA's portraits, with no document
+        self.units_panel.refresh_portrait_civs()  # the standard portraits, with no document
         self.trigger_panel.clear_document()
         self.map_options_panel.clear_document()
         self.players_panel.clear_document()

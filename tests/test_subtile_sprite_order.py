@@ -169,7 +169,7 @@ def test_a_composites_own_pieces_keep_list_order_on_one_tile(art, backend):  # n
     scn = _players([], [(BUILDING, 5.5, 5.5)])
     layer, proj = _layer(scn)
     pieces = unit_sprites.sprite_pieces_for(BUILDING, 0.0, 1, proj.half_w)
-    unmoved = [e for e in layer.by_anchor[(5, 5)] if type(e[0]) is not unit_sprites.MovedSlice]
+    unmoved = [e for e in layer.by_anchor[(5, 5)] if not render_sprites.is_moved(e[0])]
     assert [_piece_of(e[0], pieces) for e in unmoved] == [0, 1]
     assert unmoved[0][4] > unmoved[1][4], "the pieces' orders do not decrease, so this proves nothing"
     for style in STYLES:

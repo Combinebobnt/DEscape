@@ -301,8 +301,8 @@ def test_rotating_changes_the_rendered_sprite_and_leaves_its_neighbour_alone():
         shapes = {}
         for anchor, draws in layer.by_anchor.items():
             for item in draws:
-                draw = item[0] if isinstance(item, tuple) else item
-                shapes[anchor] = (draw.rgba.shape, int((draw.rgba[..., 3] > 0).sum()))
+                rgba = item[0][render_sprites.RGBA]
+                shapes[anchor] = (rgba.shape, int((rgba[..., 3] > 0).sum()))
         return shapes
 
     archer_anchor = (int(archer.x), int(archer.y))

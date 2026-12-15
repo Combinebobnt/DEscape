@@ -183,7 +183,7 @@ def _scenario(*, overlap: bool = False) -> FakeScenario:
 def _shapes(scn, **kwargs) -> dict[tuple[int, int], tuple[int, int]]:
     elevations, proj = render_iso.elevations_and_proj(scn)
     layer = render_sprites.sprite_draws_by_anchor(scn, proj, elevations, **kwargs)
-    return {tile: draws[0][0].rgba.shape[:2] for tile, draws in layer.by_anchor.items()}
+    return {tile: draws[0][0][render_sprites.RGBA].shape[:2] for tile, draws in layer.by_anchor.items()}
 
 
 def test_only_hero_consts_are_ringed(install):
@@ -204,7 +204,9 @@ def test_the_render_default_is_byte_identical_to_passing_false(install):
     passed = render_sprites.sprite_draws_by_anchor(scn, proj, elevations, hero_glow=False)
     assert omitted.bboxes == passed.bboxes
     for tile, draws in omitted.by_anchor.items():
-        for (draw, px, py, _rise, _order), (pdraw, ppx, ppy, _prise, _porder) in zip(draws, passed.by_anchor[tile], strict=True):
+        for (draw, px, py, _rise, _order), (pdraw, ppx, ppy, _prise, _porder) in zip(
+            render_sprites.unpacked(draws), render_sprites.unpacked(passed.by_anchor[tile]), strict=True
+        ):
             assert (px, py) == (ppx, ppy)
             assert np.array_equal(draw.rgba, pdraw.rgba)
 
@@ -277,7 +279,7 @@ def test_the_ring_survives_a_unit_splice(install):
     assert (5, 5) not in by_anchor
     plain = _shapes(scn)[(8, 8)]
     pad = 2 * HERO_GLOW_RADIUS
-    assert by_anchor[(8, 8)][0][0].rgba.shape[:2] == (plain[0] + pad, plain[1] + pad)
+    assert by_anchor[(8, 8)][0][0][render_sprites.RGBA].shape[:2] == (plain[0] + pad, plain[1] + pad)
 
 
 def test_a_sprite_in_front_hides_the_ring(install):
@@ -291,7 +293,7 @@ def test_a_sprite_in_front_hides_the_ring(install):
     off = _whole_canvas(cache).copy()
 
     layer = cache._level(0).sprites
-    (draw, px, py, _rise, _order), = layer.by_anchor[(6, 6)]
+    (draw, px, py, _rise, _order), = render_sprites.unpacked(layer.by_anchor[(6, 6)])
     x0, y0 = px - draw.hotspot_x, py - draw.hotspot_y
     h, w = draw.rgba.shape[:2]
     cover = draw.rgba[..., 3] == 255
@@ -302,7 +304,7 @@ def test_a_sprite_in_front_hides_the_ring(install):
     front = np.zeros(on.shape[:2], dtype=bool)
     front[y0:y0 + h, x0:x0 + w] = cover
     cache.set_layers(LayerState())
-    (hero, hpx, hpy, _rise, _order), = cache._level(0).sprites.by_anchor[(5, 5)]
+    (hero, hpx, hpy, _rise, _order), = render_sprites.unpacked(cache._level(0).sprites.by_anchor[(5, 5)])
     hh, hw = hero.rgba.shape[:2]
     ring = np.all(hero.rgba[..., :3] == HERO_GLOW_GOLD, axis=2) & (hero.rgba[..., 3] > 0)
     hx0, hy0 = hpx - hero.hotspot_x, hpy - hero.hotspot_y

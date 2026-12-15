@@ -123,7 +123,7 @@ class PlayerContext:
     start_age: int | None = None
     # The raw civilization value, for a data mod's age names (GH #263).
     civ_value: object = None
-    # The civ whose unit portraits the player shows (GH #372, civ_art.portrait_civ()), None for GAIA's.
+    # The civ whose unit portraits the player shows (GH #372, civ_art.portrait_civ()), None for the standard ones.
     portrait_civ: int | None = None
     # Behind a portrait's player-colour region: the player's portrait colour, GAIA's without one player.
     team_rgb: tuple[int, int, int] = PORTRAIT_COLORS[0]

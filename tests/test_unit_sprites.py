@@ -36,7 +36,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from descape import asset_source, composite_backend, sld_decoder, sprite_fade, unit_sprites
+from descape import asset_source, composite_backend, sld_decoder, sprite_fade, team_tint, unit_sprites
 from testkit.review_pack import components
 
 MAGIC = b"SLDX"
@@ -722,13 +722,13 @@ def test_a_gated_const_resolves_a_different_frame_than_an_ungated_one(install):
     it onto frame 2, the same frame rotation 2.0 selects, so a lone post drew
     the tall tower. Asserted through real decoded frame colours rather than
     through either function's return value, so the test measures what actually
-    got drawn. GAIA (player 0) keeps the tint identity so the frame's own
-    colour survives.
+    got drawn. No PLAYERCOLOR layer, so no tint, so the frame's own colour
+    survives.
 
     Non-vacuity: emptying _ROTATION_VARIANT_CONSTS turns this red, verified by
     mutation rather than assumed.
     """
-    install.write(build_sld(15))
+    install.write(build_sld(15, playercolor=False))
     install.register(angle_count=5, frame_count=3, const=117, rotation_is_variant=True)
 
     def colour(rotation):
@@ -752,12 +752,11 @@ def test_a_gated_const_resolves_a_different_frame_than_an_ungated_one(install):
 def test_frame_index_is_angle_major(install):
     """frames[angle * frame_count], not frames[angle]. Consecutive frames are
     animation steps of one facing, so the two differ by a whole pose."""
-    install.write(build_sld(12))
+    install.write(build_sld(12, playercolor=False))
     install.register(angle_count=4, frame_count=3)
     quarter = 2 * math.pi / 4
-    # GAIA, so the tint is identity and the frame's own colour survives to be
-    # compared -- a real player's multiply would flatten these synthetic
-    # single-channel colours to black.
+    # No PLAYERCOLOR layer, so no tint and the frame's own colour survives to be
+    # compared: the team shader would flatten these synthetic colours.
     got = [unit_sprites.sprite_for(CONST, quarter * a, 0, 32) for a in range(4)]
     assert all(g is not None for g in got)
     # Frame colours vary per frame index; angle-major picks 0, 3, 6, 9, so four
@@ -859,24 +858,8 @@ def test_a_frame_that_fails_to_decode_falls_back(install, monkeypatch):
 # --- player colour ----------------------------------------------------
 
 
-def test_gaia_is_the_untinted_sprite(install):
-    """TEAM_COLORS[0] is (255, 255, 255), so GAIA multiplies to identity and
-    needs no special case anywhere in the render path."""
-    install.write(build_sld(4))
-    # angle_count=1 so rotation is ignored and frame 0 is the one resolved,
-    # whatever ANGLE_ZERO_OFFSET_DEG happens to be. This test is about the
-    # TINT; leaving the angle mapping in the loop just made it fail whenever
-    # the zero offset moved, which says nothing about tinting.
-    install.register(angle_count=1, frame_count=1)
-    gaia = unit_sprites.sprite_for(CONST, 0.0, 0, 32)
-    plain = unit_sprites._tinted(
-        unit_sprites._native_frame(FILE_NAME, 0)[0], None, (255, 255, 255)
-    )
-    # smooth_shrink() off (the module default): the nearest branch at every scale.
-    assert np.array_equal(gaia.rgba[..., :3], unit_sprites._resize_rgba(plain, *gaia.rgba.shape[1::-1])[..., :3])
-
-
-def test_the_tint_is_a_multiply_and_only_inside_the_mask():
+def test_the_tint_stays_inside_the_mask():
+    """The shader's values are tests/test_team_tint.py's; this pins where it applies."""
     main = np.zeros((4, 4, 4), np.uint8)
     main[..., :3] = 200
     main[..., 3] = 255
@@ -885,7 +868,7 @@ def test_the_tint_is_a_multiply_and_only_inside_the_mask():
     mask[:2, :, 3] = 255
 
     red = unit_sprites._tinted(main, mask, (255, 0, 0))
-    assert tuple(red[0, 0, :3]) == (200, 0, 0)  # 200 * (1, 0, 0)
+    assert red[0, 0, 0] > red[0, 0, 1] == red[0, 0, 2]
     assert tuple(red[3, 0, :3]) == (200, 200, 200)  # outside the mask, untouched
 
     blue = unit_sprites._tinted(main, mask, (0, 0, 255))
@@ -906,11 +889,12 @@ def test_partial_coverage_blends_rather_than_switching():
     main = np.zeros((1, 1, 4), np.uint8)
     main[..., :3] = 200
     mask = np.zeros((1, 1, 4), np.uint8)
-    mask[..., 0] = 128
     mask[..., 3] = 255
-    out = unit_sprites._tinted(main, mask, (255, 0, 0))
-    assert out[0, 0, 0] == 200
-    assert 90 < out[0, 0, 1] < 110  # halfway between 200 and 0
+    mask[..., 0] = 255
+    full = unit_sprites._tinted(main, mask, (255, 0, 0))[0, 0, 1]
+    mask[..., 0] = 128
+    half = unit_sprites._tinted(main, mask, (255, 0, 0))[0, 0, 1]
+    assert full < half < 200  # between the full shade and MAIN
 
 
 def _random_layers(rng, h, w):
@@ -980,15 +964,13 @@ def _reference_resize(rgba, width, height):
 
 
 def _reference_tint(main, playercolor, team):
-    """_tinted as it was before 2026-09-29: float32 math over every pixel."""
-    if playercolor is None or team == (255, 255, 255):
+    """The shader over every pixel, kept where covered: the covered-only walk must change nothing else."""
+    if playercolor is None:
         return main
-    rgb = main[..., :3].astype(np.float32)
-    cov = np.where(playercolor[..., 3] > 0, playercolor[..., 0], 0).astype(np.float32) / 255.0
-    cov = cov[..., None]
-    t = np.array(team, dtype=np.float32) / 255.0
+    covered = (playercolor[..., 3] > 0) & (playercolor[..., 0] > 0)
     out = main.copy()
-    out[..., :3] = np.clip(rgb * (1 - cov) + rgb * t * cov, 0, 255).astype(np.uint8)
+    shaded = team_tint._shade(main[..., :3].reshape(-1, 3), playercolor[..., 0].reshape(-1), team)
+    out[..., :3] = np.where(covered[..., None], shaded.reshape((*main.shape[:2], 3)), main[..., :3])
     return out
 
 
@@ -1052,8 +1034,8 @@ def _coverage(rng, pc, kind):
 @pytest.mark.parametrize(("h", "w"), [(23, 17), (1, 1), (8, 31)])
 def test_tint_matches_the_whole_array_float_path(kind, h, w):
     """Byte-identical to the unmasked tint for every TEAM_COLORS entry and a
-    few off-palette teams; inputs untouched; a fresh array past the early
-    return even when nothing is covered, and `main` itself at it."""
+    few off-palette teams; inputs untouched; a fresh array even when nothing
+    is covered, GAIA's included."""
     rng = np.random.default_rng(h * 100 + w)
     main, pc = _random_layers(rng, h, w)
     pc = _coverage(rng, pc, kind)
@@ -1062,10 +1044,7 @@ def test_tint_matches_the_whole_array_float_path(kind, h, w):
         got = unit_sprites._tinted(main, pc, team)
         assert np.array_equal(main, main_before) and np.array_equal(pc, pc_before), "the tint wrote to its inputs"
         assert np.array_equal(got, _reference_tint(main_before, pc_before, team))
-        if team == (255, 255, 255):
-            assert got is main
-        else:
-            assert got is not main and not np.shares_memory(got, main)
+        assert got is not main and not np.shares_memory(got, main)
 
 
 def test_tint_with_no_playercolor_is_main_itself():
@@ -1087,7 +1066,11 @@ def test_marker_tint_matches_on_its_own_coverage(category):
         assert main.ndim == coverage.ndim == 3 and main.shape == coverage.shape and main.shape[2] == 4
         for team_index, team in enumerate(unit_sprites.TEAM_COLORS):
             got = unit_sprites.marker_for(category, team_index, half_w).rgba
-            assert np.array_equal(got, _reference_tint(main, coverage, team))
+            covered = (coverage[..., 3] > 0) & (coverage[..., 0] > 0)
+            m = np.where(covered, coverage[..., 0], 0).astype(np.float32)[..., None] / np.float32(255)
+            rgb = main[..., :3].astype(np.float32)
+            want = np.clip(rgb * (1 - m) + rgb * (np.array(team, np.float32) / 255) * m, 0, 255).astype(np.uint8)
+            assert np.array_equal(got[..., :3], main[..., :3] if team_index == 0 else want), "markers keep the multiply"
 
 
 def _shape_spies(monkeypatch):

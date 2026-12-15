@@ -43,6 +43,7 @@ RENDER_CACHE_MODULES: tuple[str, ...] = (
     "descape.render_cache_mip",
     "descape.render_cache_units",
     "descape.render_cache_patch",
+    "descape.render_cache_provisional",
 )
 
 RENDER = ModuleFamily("render", lambda: RENDER_MODULES)

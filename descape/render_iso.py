@@ -968,10 +968,9 @@ def _paint_objects_iso(
     # earlier (_sprite_columns, TASK-221): every pixel paints exactly once.
     if sprites is not None:
         off_x, off_y = offset
+        # draw: a packed (rgba, hotspot_x, hotspot_y[, key]), render_sprites.RGBA..MOVED_KEY.
         for draw, ax, ay, rise_px, _order in sprites.by_anchor.get((tile.x, tile.y), ()):
-            _clipped_paint_rgba(
-                img, ay - draw.hotspot_y - off_y, ax - draw.hotspot_x - off_x, draw.rgba, ink, rise_px
-            )
+            _clipped_paint_rgba(img, ay - draw[2] - off_y, ax - draw[1] - off_x, draw[0], ink, rise_px)
 
 
 def _occlude_iso(

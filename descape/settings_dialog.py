@@ -251,7 +251,8 @@ class SettingsDialog(_SettingsDialogApplyMixin, _ElevStepRowsMixin, _GameTabMixi
             ("Tools", lambda: self.tool_defaults_page, "scroll"),
             ("Saving", self._build_saving_tab, ""),
             ("Keybinds", self._build_keybinds_tab, ""),
-            ("Advanced", self._build_advanced_tab, ""),
+            # GH #405: its wrapped labels need the scroll area's heightForWidth, or they clip.
+            ("Advanced", self._build_advanced_tab, "see_through"),
         )
 
     @staticmethod

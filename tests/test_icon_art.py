@@ -172,6 +172,8 @@ def test_every_table_name_has_artwork():
         *ui_icons.ACTION_ICONS.values(),
         *ui_icons.WINDOW_ICONS.values(),
         ui_icons.CLEAR_RECENT_ICON,
+        *ui_icons.SUBMENU_ICONS.values(),
+        *ui_icons.PANEL_BUTTON_ICONS.values(),
     }
     assert named - set(icon_art.ICON_SHAPES) == set()
     # And the reverse: artwork nothing asks for is a drawing no one sees.
@@ -298,3 +300,103 @@ def test_icon_is_cached_per_colour_set():
     first = ui_icons.icon("file-open")
     assert ui_icons.icon("file-open").cacheKey() == first.cacheKey()
     assert not first.pixmap(24, 24).isNull()
+
+
+# --- TASK-798: the shaded finish ---
+
+
+@pytest.mark.parametrize("size", (16, 24))
+def test_a_lit_face_is_lighter_up_left_and_darker_at_its_foot(size):
+    """file-save's blue body: past the highlight stop it is lighter than its base, at its foot darker."""
+    from descape import icon_art
+
+    image = icon_art.paint_icon("file-save", size, _black()).toImage()
+    base = icon_art.BLUE
+    # Grid (7, 7) sits near the highlight stop, clear of the grey shutter; (19.5, 19.5) near the foot.
+    upper = image.pixelColor(int(7 * size / 24), int(7 * size / 24))
+    foot = image.pixelColor(int(19.5 * size / 24), int(19.5 * size / 24))
+    assert upper.alpha() == foot.alpha() == 255
+    assert upper.lightness() > base.lightness() > foot.lightness(), (upper.name(), base.name(), foot.name())
+
+
+@pytest.mark.parametrize("menu", [True, False])
+def test_the_lip_rings_the_accents_only_at_full_strength(menu):
+    """At 48 px a pixel just left of the accent square sits fully inside the lip, on menus and toolbars alike."""
+    from PyQt5.QtGui import QColor
+
+    from descape import icon_art
+    from descape.icon_art import Role
+
+    rim = QColor("#ff0000")
+    shapes = (("rect", icon_art.BLUE, (6, 6, 12, 12)), ("rect", Role.INK, (20, 1, 3, 3)))
+
+    def pixel(**kwargs):
+        return icon_art.paint_shapes(shapes, 48, _black(), **kwargs).toImage().pixelColor(11, 24)
+
+    assert pixel().alpha() == 0
+    lipped = pixel(rim=rim, menu=menu)
+    assert lipped.alpha() == 255 and lipped.rgb() == rim.rgb()
+    # The ink part gets no lip of its own.
+    beside_ink = icon_art.paint_shapes(shapes, 48, _black(), rim=rim, menu=menu).toImage().pixelColor(39, 5)
+    assert beside_ink.alpha() == 0
+
+
+def test_an_accent_at_the_grid_edge_keeps_the_other_accents_lip_full_width():
+    """One accent touching the edge once narrowed every lip in the icon (tool-unit_line's corner square)."""
+    from PyQt5.QtGui import QColor
+
+    from descape import icon_art
+
+    rim = QColor("#ff0000")
+    alone = (("rect", icon_art.BLUE, (8, 8, 8, 8)),)
+    edged = (*alone, ("rect", icon_art.GREEN, (20, 20, 4, 4)))
+    # At 24 px (one device px per grid unit) half the lip's width lies outside the accent, over the pixel left of x=8.
+    covered = min(1.0, icon_art._lip_width(24, False) / 2)
+    for shapes in (alone, edged):
+        pixel = icon_art.paint_shapes(shapes, 24, _black(), rim=rim).toImage().pixelColor(7, 12)
+        assert pixel.alpha() >= 255 * covered - 12, (pixel.alpha(), covered)
+
+
+# (name, the centre of the 16 px gap pixel next to the ink, between an accent and that ink)
+_GAPS = (
+    ("select-all", (8.25, 3.75)),
+    ("select-all", (3.75, 15.75)),
+    ("edit-scatter", (3.75, 8.25)),
+    ("edit-scatter", (14.25, 3.75)),
+)
+
+
+@pytest.mark.parametrize(("name", "point"), _GAPS)
+def test_the_menu_lip_keeps_the_gaps_beside_an_accent(name, point):
+    """At 16 px a menu lip reaches over a pixel past its accent; these gaps are drawn wide enough to stay open."""
+    from descape import icon_art
+
+    x, y = (int(c * 16 / 24) for c in point)
+    flat = icon_art.paint_icon(name, 16, _black()).toImage().pixelColor(x, y).alpha()
+    lipped = icon_art.paint_icon(name, 16, _black(), rim=_black(), menu=True).toImage().pixelColor(x, y).alpha()
+    # The lip's antialiased edge may graze the pixel (select-all: 40); a bridged gap reads 255.
+    grazing = 64
+    assert lipped <= flat + grazing, (flat, lipped)
+
+
+def test_ink_soft_keeps_its_alpha_under_a_lip():
+    from PyQt5.QtGui import QColor
+
+    from descape import icon_art
+    from descape.icon_art import Role
+
+    shapes = (("rect", Role.INK_SOFT, (0, 0, 24, 24)), ("rect", icon_art.BLUE, (20, 20, 3, 3)))
+    pixel = icon_art.paint_shapes(shapes, 24, QColor("#112233"), rim=_black(), menu=True).toImage().pixelColor(6, 6)
+    assert pixel.alpha() == icon_art.SOFT_ALPHA
+
+
+def test_a_tool_accent_is_more_saturated_than_the_same_accent_elsewhere():
+    from descape import icon_art
+
+    shapes = (("rect", icon_art.GREEN, (0, 0, 24, 24)),)
+    plain = icon_art.paint_shapes(shapes, 24, _black()).toImage().pixelColor(12, 12)
+    tool = icon_art.paint_shapes(shapes, 24, _black(), tool=True).toImage().pixelColor(12, 12)
+    assert tool.hslSaturation() > plain.hslSaturation()
+    assert abs(tool.hslHue() - plain.hslHue()) <= 2
+    grey = (("rect", icon_art.GREY, (0, 0, 24, 24)),)
+    assert icon_art.paint_shapes(grey, 24, _black(), tool=True).toImage().pixelColor(12, 12).rgb() == icon_art.GREY.rgb()

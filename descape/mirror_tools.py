@@ -40,6 +40,7 @@ from typing import NamedTuple
 
 from descape import (
     bridge_piece_frames,
+    cliff_mirror,
     gate_orientation,
     object_orientation,
     placement_rules,
@@ -885,6 +886,18 @@ def reorient_piece_frame(unit_const: int, rotation, name: Element):
     return float(new_frame)
 
 
+def reorient_cliff(unit_const: int, rotation, name: Element) -> tuple[int, int] | None:
+    """(const, frame) of a cliff's footprint-true image under D4 `name` or
+    its angular equals (cliff_mirror.py, TASK-045), or None where it has none
+    and is copied unchanged. Raises for a non-cliff or another angular element."""
+    name = _D4_EQUIVALENT.get(name, name) if isinstance(name, AngularElement) else name
+    if name not in TRANSFORMS:
+        raise ValueError(f"no cliff image under {name}: cliff arms are tile-cardinal")
+    linear = _linear_part(name)
+    cardinals = tuple((d, linear(*d)) for d in cliff_mirror.CARDINALS)
+    return cliff_mirror.image(unit_const, rotation, cardinals, name in AXIS_SWAPPING)
+
+
 def image_const(unit_const: int, name: Element) -> int:
     """The const of `unit_const`'s image under `name`: a gate's or an
     object's orientation sibling, else the const itself."""
@@ -913,6 +926,8 @@ class UnitImage:
     x: float
     y: float
     rotation: float
+    # A reshaped cliff's frame (reorient_cliff()); None keeps the source's.
+    initial_animation_frame: int | None = None
 
 
 @dataclass
@@ -932,7 +947,8 @@ class UnitMirrorPlan:
     # element (a non-square footprint, or a 2x2 wooden bridge's run axis), because
     # no const carries the swapped shape. Its image keeps the original orientation.
     # Gates and the object_orientation groups CAN (each orientation is its
-    # own const), so they are reoriented rather than listed here.
+    # own const), so they are reoriented rather than listed here, and so are
+    # cliffs under a D4 element (reoriented or cliffs_unmapped, TASK-045).
     unsquare_spans: list[object]
     # Report-only: gates whose image carries a different orientation const
     # than its source (Stage 2b).
@@ -956,8 +972,12 @@ class UnitMirrorPlan:
     # first shared tile. A tree landing on a spilling building names the building.
     overlap_blockers: list[tuple[object, tuple[int, int]]] = field(default_factory=list)
     # Report-only: non-gate units (bridges, chain, longhouse, blockers) whose
-    # image carries another orientation const than its source (TASK-329).
+    # image carries another orientation const than its source (TASK-329), and
+    # cliffs whose image carries another const or frame (TASK-045).
     reoriented: list[object] = field(default_factory=list)
+    # Report-only: cliffs with no shape image under a D4 element
+    # (reorient_cliff() None), copied with their own const and frame.
+    cliffs_unmapped: list[object] = field(default_factory=list)
 
     @property
     def overlap_blocked(self) -> bool:
@@ -1321,7 +1341,7 @@ def plan_mirror_units(
                 return
         blockers.setdefault(id(landed_on), (landed_on, tile))
 
-    def image_of(unit, index: int, element: Element, new_const: int, x: float, y: float) -> UnitImage:
+    def image_of(unit, index: int, element: Element, new_const: int, x: float, y: float, frame=None) -> UnitImage:
         # The one place an image is built, so a placed overlap and a normal copy cannot drift.
         steps = (index - slice_index) % len(elements) * ownership_steps
         return UnitImage(
@@ -1331,7 +1351,8 @@ def plan_mirror_units(
             unit_const=new_const,
             x=x,
             y=y,
-            rotation=_image_rotation(unit, element, file_radian),
+            rotation=_image_rotation(unit, element, file_radian) if frame is None else float(frame),
+            initial_animation_frame=frame,
         )
 
     images: list[UnitImage] = []
@@ -1341,11 +1362,13 @@ def plan_mirror_units(
     gates: list[object] = []
     reoriented: list[object] = []
     off_map: list[tuple[object, Element]] = []
+    cliffs_unmapped: list[object] = []
+    cliff_consts = unit_sprites.cliff_consts()
     piece_gates = {id(gate) for _piece, gate in paired.values()}
     gate_images: dict[int, list[tuple[list[UnitImage], int, UnitImage]]] = {}
 
-    def emit(target: list[UnitImage], unit, index: int, element: Element, new_const: int, x: float, y: float) -> None:
-        image = image_of(unit, index, element, new_const, x, y)
+    def emit(target: list[UnitImage], unit, index: int, element: Element, new_const: int, x, y, frame=None) -> None:
+        image = image_of(unit, index, element, new_const, x, y, frame)
         target.append(image)
         if id(unit) in piece_gates:
             gate_images.setdefault(id(unit), []).append((target, index, image))
@@ -1373,8 +1396,12 @@ def plan_mirror_units(
             # Stage 2b: a gate's or object's orientation lives in its const, so
             # the image gets the sibling the element maps it to -- and its anchor
             # comes from that sibling's own span, which is why the const is
-            # resolved before the position.
-            new_const = image_const(unit.unit_const, element)
+            # resolved before the position. A cliff takes its shape's image, const and frame (TASK-045).
+            new_const, frame = image_const(unit.unit_const, element), None
+            cliff = unit.unit_const in cliff_consts and (element in TRANSFORMS or element in _D4_EQUIVALENT)
+            reshaped = reorient_cliff(unit.unit_const, unit.rotation, element) if cliff else None
+            if reshaped is not None and reshaped != (unit.unit_const, cliff_mirror.stored_frame(unit.rotation)):
+                new_const, frame = reshaped
             x, y = _image_position(unit.unit_const, unit.x, unit.y, n, element, new_const)
             key = _key(x, y)
             if seen.get(key) == new_const:
@@ -1387,16 +1414,18 @@ def plan_mirror_units(
                 continue
             changed = reoriented if not is_gate else gates
             # A DE bridge piece that keeps its const (a reversed end, any square piece) may still turn its frame.
-            turned = new_const != unit.unit_const or (
+            turned = new_const != unit.unit_const or frame is not None or (
                 frame_turns(unit.unit_const)
                 and _image_rotation(unit, element, file_radian) != float(unit.rotation)
             )
             if turned and unit not in changed:
                 changed.append(unit)
             unturned = span_x != span_y or object_orientation.has_unturned_axis(unit.unit_const)
-            if unturned and swaps_axes(element) and not has_siblings and not reported_span:
+            if unturned and swaps_axes(element) and not has_siblings and not cliff and not reported_span:
                 unsquare_spans.append(unit)
                 reported_span = True
+            if cliff and reshaped is None and unit not in cliffs_unmapped:
+                cliffs_unmapped.append(unit)  # where unsquare_spans is: only a copy that gets this far
             collides = new_const not in passable
             owner = _rotated_owner(unit.player, player_ids, (index - slice_index) % len(elements) * ownership_steps)
             if not collides and spot(new_const, owner, x, y) in passable_spots:
@@ -1408,7 +1437,7 @@ def plan_mirror_units(
                     straddling.append(unit)
                 if tiles:
                     blame(unit, unit, sorted(tiles)[0])
-                emit(overlapping, unit, index, element, new_const, x, y)
+                emit(overlapping, unit, index, element, new_const, x, y, frame)
                 continue
             if hits:
                 # An image overlapping a KEPT source unit means the source's
@@ -1421,9 +1450,9 @@ def plan_mirror_units(
                 for tile in hits:
                     for owner in source_owners[tile]:
                         blame(unit, owner, tile)
-                emit(overlapping, unit, index, element, new_const, x, y)
+                emit(overlapping, unit, index, element, new_const, x, y, frame)
                 continue
-            emit(images, unit, index, element, new_const, x, y)
+            emit(images, unit, index, element, new_const, x, y, frame)
     for piece, gate in paired.values():
         for target, index, gate_image in gate_images.get(id(gate), ()):
             x, y = _piece_image_position(piece, gate_image, n)
@@ -1445,6 +1474,7 @@ def plan_mirror_units(
         overlaps=overlaps,
         overlap_blockers=list(blockers.values()),
         reoriented=reoriented,
+        cliffs_unmapped=cliffs_unmapped,
     )
 
 

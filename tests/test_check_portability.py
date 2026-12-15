@@ -40,6 +40,22 @@ def test_floor_passes_above_a_real_binarys_requirement() -> None:
 
 
 @needs_objdump
+def test_only_the_exempt_xs_check_path_passes_over_the_glibc_floor(tmp_path: Path) -> None:
+    ls = Path(shutil.which("ls")).resolve()
+    (exempt,) = check_portability.GLIBC_EXEMPT
+    (tmp_path / exempt).parent.mkdir(parents=True)
+    shutil.copy(ls, tmp_path / exempt)
+    assert check_portability.main([str(tmp_path), "--max-glibc", "2.0"]) == 0
+    other = tmp_path / "_internal" / "other-tool"
+    shutil.copy(ls, other)
+    assert check_portability.check_floor([tmp_path], {"GLIBC": (2, 0)}) == [f"{other} needs GLIBC_" + _glibc_of(ls) + " > 2.0"]
+
+
+def _glibc_of(path: Path) -> str:
+    return check_portability.format_version(check_portability.required_versions(path)["GLIBC"])
+
+
+@needs_objdump
 def test_host_libs_requires_a_qxcb_plugin(tmp_path: Path) -> None:
     errors = check_portability.check_host_libs(tmp_path)
     assert errors == [f"expected exactly one libqxcb.so under {tmp_path}, found 0"]

@@ -1,0 +1,2 @@
+Failed to read path '/work/xs/inc/bad.xs', details: stream did not contain valid UTF-8
+Finished analysing file '/work/xs/unit.xs'.

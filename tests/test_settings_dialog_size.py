@@ -174,20 +174,82 @@ def test_game_and_mods_never_scroll_sideways(monkeypatch, tmp_path) -> None:
         conftest.close_window(window)
 
 
+def _bump_ui_font_to_max(dialog) -> None:
+    from descape import settings
+
+    dialog.ui_font_size_spin.setValue(settings.UI_FONT_SIZE_MAX)
+    dialog._ui_font_apply_timer.stop()
+    dialog._apply_ui_font()
+    _pump()
+
+
 def test_a_live_ui_font_bump_widens_the_dialog_not_the_page(font_baseline) -> None:
     """The UI font spin lives on this very tab, and a bigger font widens the
     page; the dialog must grow with it rather than scroll sideways."""
-    from descape import settings
-
     dialog, window = conftest.dialog_and_window()
     try:
         scroll = _shown_appearance(dialog)
         width_before = dialog.width()
-        dialog.ui_font_size_spin.setValue(settings.UI_FONT_SIZE_MAX)
-        dialog._ui_font_apply_timer.stop()
-        dialog._apply_ui_font()
-        _pump()
+        _bump_ui_font_to_max(dialog)
         assert dialog.width() > width_before
+        _assert_no_sideways_scroll(scroll)
+    finally:
+        dialog.accept()  # shown and changed, so a close would ask about the unapplied font (GH #191)
+        conftest.close_window(window)
+
+
+def _clipped_wrapped_labels(dialog, index: int) -> list[str]:
+    """Each visible word-wrapped label on tab `index` shorter than its own text needs."""
+    from PyQt5.QtWidgets import QLabel, QTabWidget
+
+    tabs = dialog.findChild(QTabWidget)
+    tabs.setCurrentIndex(index)
+    _pump()
+    page = tabs.widget(index)
+    return [
+        f"{tabs.tabText(index)}: {label.text()[:40]!r} {label.height()} px, needs {label.heightForWidth(label.width())}"
+        for label in page.findChildren(QLabel)
+        if label.wordWrap() and label.text() and label.isVisibleTo(page)
+        and label.height() < label.heightForWidth(label.width())
+    ]
+
+
+def _all_clipped_wrapped_labels(dialog) -> list[str]:
+    from PyQt5.QtWidgets import QTabWidget
+
+    return [line for i in range(dialog.findChild(QTabWidget).count()) for line in _clipped_wrapped_labels(dialog, i)]
+
+
+def test_no_wrapped_label_clips_at_the_minimum_width() -> None:
+    """GH #405: at the dialog's narrowest, a wrapped label gets the lines its text needs."""
+    dialog, window = conftest.dialog_and_window()
+    try:
+        # Saving's worst case: a long autosave folder status wraps to several lines.
+        dialog.autosave_dir_status_label.setText("A long autosave folder status message. " * 5)
+        dialog.show()
+        dialog.resize(dialog.minimumSizeHint().width(), 640)
+        _pump()
+        assert _all_clipped_wrapped_labels(dialog) == []
+    finally:
+        dialog.close()
+        conftest.close_window(window)
+
+
+def test_no_wrapped_label_clips_at_the_largest_ui_font(font_baseline) -> None:
+    """GH #405: the largest UI font neither clips a wrapped label nor grows the dialog off a 768 px screen."""
+    from PyQt5.QtWidgets import QScrollArea
+
+    dialog, window = conftest.dialog_and_window()
+    try:
+        _shown_appearance(dialog)
+        _bump_ui_font_to_max(dialog)
+        assert _all_clipped_wrapped_labels(dialog) == []
+        assert dialog.height() < MAX_MIN_HEIGHT
+        tabs, index = _tab(dialog, "Advanced")
+        scroll = tabs.widget(index)
+        assert isinstance(scroll, QScrollArea)
+        tabs.setCurrentIndex(index)
+        _pump()
         _assert_no_sideways_scroll(scroll)
     finally:
         dialog.accept()  # shown and changed, so a close would ask about the unapplied font (GH #191)

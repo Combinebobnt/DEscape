@@ -201,6 +201,42 @@ def test_a_dependent_repeat_is_refused_not_mis_repaired() -> None:
     assert not same_layout(out.structure, truth)
 
 
+def test_a_gap_only_one_input_shows_refuses_rather_than_absorbing_it() -> None:
+    # A trailing field after `tail`: under the base only the end anchor misses, by 4 bytes.
+    base = base_structure()
+    truth = si.apply_edit(base, si.Edit(("S",), 3, 0, [("new", {"type": "s32"})], "insert s32"))
+    data = encode(truth, {"n_items": 6})
+    for ref in (None, reference_for(truth, data)):
+        out = search(base, data, ref)
+        assert out.refused is not None and "only synthetic shows a gap" in out.refused, out.refused
+        assert "Add a game-saved sample" in out.refused
+        assert out.edits == []
+    # Two inputs that both show it cross-check each other: the search proceeds.
+    inputs = [
+        si.SegmentInput(f"in{n}", d, 0, si._end_anchor(len(d)), si.FilterContext(), None)
+        for n, d in ((6, encode(truth, {"n_items": 6}, seed=0)), (4, encode(truth, {"n_items": 4}, seed=500)))
+    ]
+    out = si.SegmentSearch("S", ["S"], inputs, si.Names("9.9"), si.DEFAULT_BUDGET, [0]).run(base)
+    assert out.refused is None
+    ((kept, choice, _),) = out.edits
+    assert any(same_layout(si.apply_edit(base, e), truth) for e in [kept, *choice.rivals])
+
+
+def test_retype_and_merge_growth_stay_within_raw_insert_max() -> None:
+    # TASK-790's Alaric run: a 4-byte field "retyped" to 76938 bytes to close an anchor gap.
+    base = base_structure()
+    compiled = sw.compile_structure(base)
+    at_a = [si.Position(ITEM, 0, 0, 1)]
+
+    def kinds(delta: int) -> list[str]:
+        return [e.kind for e in si.candidates(base, compiled, at_a, delta, si.Names("9.9"))]
+
+    huge = kinds(76934)
+    assert not any(k.startswith("merge") for k in huge) and "retype s32 -> 76938" not in huge
+    small = kinds(12)
+    assert "retype s32 -> 16" in small and "merge 2 into raw 20" in small
+
+
 def _never_wrong(out: si.SegmentOutcome, base: dict, truth: dict) -> None:
     """The plan's WRONG: a result with no ambiguous edit whose layout isn't the truth."""
     if out.refused is None and not any(c.ambiguous for _, c, _ in out.edits):
@@ -275,7 +311,8 @@ def _fuzz(seeds: range, blind: bool = False) -> tuple[list, int]:
 
 
 # Refused counts measured 2026-11-21: a rise means retries stopped recovering what they did.
-FUZZ_REFUSED = {(40, False): 8, (40, True): 0, (300, False): 48, (300, True): 0}  # greedy: 15, 0, 94, 0
+# Blind 300 is 1 since TASK-790: seed 78 (one insert before `label`) shows only an anchor gap, was AMBIGUOUS.
+FUZZ_REFUSED = {(40, False): 8, (40, True): 0, (300, False): 48, (300, True): 1}  # greedy: 15, 0, 94, 0
 TRIGGER_RECOVERED = 19  # of _trigger_case's 30 seeds, by a retry (greedy refuses all 30)
 
 
@@ -524,12 +561,19 @@ def _frozen_pair(**kwargs) -> si.InferResult:
     )
 
 
-@pytest.mark.test_map
 def test_a_false_reference_break_refuses_rather_than_accepting_junk(monkeypatch: pytest.MonkeyPatch) -> None:
-    # With realignment off, the game's rewrite of player_data_3[0] reads as a layout break that no
-    # edit clears. Before the guard, the "gets furthest" fallback stacked junk inserts on it.
+    # With realignment off, the 2026-10-17 save's rewrite of player_data_3[0] reads as a layout break
+    # no edit clears. Before the guard, the "gets furthest" fallback stacked junk inserts on it.
     monkeypatch.setattr(si, "_realigns", lambda events: np.zeros(len(events.matched), dtype=bool))
-    result = _frozen_pair()
+    fixtures = conftest.ROOT / "tests" / "fixtures"
+    resave = fixtures / "infer_false_break_resave.aoe2scenario"
+    result = si.infer(
+        "1.58",
+        [resave],
+        reference=(fixtures / "infer_false_break_source.aoe2scenario", resave),
+        terrain_ids=TERRAIN_IDS,
+        library_check=None,
+    )
     assert result.status == si.STATUS_REFUSED
     assert result.edits == []
     assert "player_data_3.editor_camera_x" in result.refusal

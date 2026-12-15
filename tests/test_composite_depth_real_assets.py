@@ -221,12 +221,13 @@ def _sprite_layer(style: str, scn):
 
 
 @contextmanager
-def _slicing(sliced: bool, ordered: bool = True):
-    """True leaves render_sprites.SPRITE_COLUMN_SLICING (and SUBTILE_SPRITE_ORDER) as it
-    stands, so flipping either is a revert check."""
+def _slicing(sliced: bool, ordered: bool = True, tie_face: bool = True):
+    """True leaves render_sprites.SPRITE_COLUMN_SLICING (and SUBTILE_SPRITE_ORDER,
+    TIE_FACE_LINE_IN_FRONT) as it stands, so flipping any is a revert check."""
     with pytest.MonkeyPatch.context() as mp:
         set_render_global(mp, "SPRITE_COLUMN_SLICING", render_global("SPRITE_COLUMN_SLICING") and sliced)
         set_render_global(mp, "SUBTILE_SPRITE_ORDER", render_global("SUBTILE_SPRITE_ORDER") and ordered)
+        set_render_global(mp, "TIE_FACE_LINE_IN_FRONT", render_global("TIE_FACE_LINE_IN_FRONT") and tie_face)
         yield
 
 
@@ -234,18 +235,19 @@ def _slicing(sliced: bool, ordered: bool = True):
 @functools.lru_cache(maxsize=48)
 def _render(
     style: str, placed: tuple, patch: tuple | None = None, terrain_id: int = GROUND_TERRAIN,
-    art: tuple | None = None, sliced: bool = True, ordered: bool = True,
+    art: tuple | None = None, sliced: bool = True, ordered: bool = True, tie_face: bool = True,
 ) -> np.ndarray:
     """One style's composite over _box(style). `placed` is ((const, x, y), ...)
     in list order; `patch` is ("keep", const, indices) or ("no-slots", const);
     `art` is PLAYER's building art (see _scenario); `sliced=False` is the
     single-anchor render from before TASK-221 (render_sprites.SPRITE_COLUMN_SLICING),
-    `ordered=False` the list-order merge from before TASK-016 (SUBTILE_SPRITE_ORDER)."""
+    `ordered=False` the list-order merge from before TASK-016 (SUBTILE_SPRITE_ORDER),
+    `tie_face=False` a tie's half-covered face line from before TASK-802 (TIE_FACE_LINE_IN_FRONT)."""
     const, transform = _transform(patch)
     scn = _scenario(placed, terrain_id, art)
     mm = scn.map_manager
     box = _box(style)
-    with _patched(const, transform, art), _slicing(sliced, ordered):
+    with _patched(const, transform, art), _slicing(sliced, ordered, tie_face):
         if style == "flat":
             draws = render_flat._flat_unit_draws(scn, TILE_PX)
             icons, _rows = render_flat._flat_icon_layer(scn, TILE_PX)
@@ -641,9 +643,15 @@ def test_flat_draws_the_pasture_and_every_corner_unit():
 # TASK-221: (building, unit const, in-front tiles, behind control tile). The
 # Barracks covers 60..62 and the town centre 58..61; the first two in-front
 # tiles of each are the ones the single anchor got wrong (343 and 14 px, 99 and
-# 191 px, measured 2026-10-20).
+# 191 px, measured 2026-10-20; the Barracks' 213 and 4 px on 2026-12-15). The
+# Barracks sits on its odd span's parity (x.5): at (61.0, 61.0) it is a
+# both-axes tie whose art paints half a tile left of its footprint (TASK-779),
+# leaving (62, 63) off its ink. "barracks-tie" is that placement: (59, 61) and
+# (59, 60) stand on the art's left face line (TASK-802) and the single anchor
+# covers them (446 and 431 px, 2026-12-15); (59, 62) is just in front of it.
 FACE_CASES = {
-    "barracks": ((BARRACKS, 61.0, 61.0), ARCHER, [(59, 61), (62, 63), (61, 63), (59, 63)], (63, 59)),
+    "barracks": ((BARRACKS, 61.5, 61.5), ARCHER, [(59, 61), (62, 63), (61, 63), (59, 63)], (63, 59)),
+    "barracks-tie": ((BARRACKS, 61.0, 61.0), ARCHER, [(59, 61), (59, 60), (59, 62)], (63, 59)),
     "town-centre": ((TOWN_CENTRE, CENTRE, CENTRE), VILLAGER, [(57, 59), (60, 62)], (62, 57)),
 }
 _SINGLE_ANCHOR_WRONG = 2
@@ -653,13 +661,15 @@ def _face_unit(const: int, tile: tuple[int, int]) -> tuple:
     return (const, tile[0] + 0.5, tile[1] + 0.5)
 
 
-def _face_covered(style: str, building: tuple, unit: tuple, unit_first: bool, sliced: bool = True) -> tuple[int, int]:
+def _face_covered(
+    style: str, building: tuple, unit: tuple, unit_first: bool, sliced: bool = True, tie_face: bool = True,
+) -> tuple[int, int]:
     """(covered, overlap): the unit's opaque ink the building paints over, and
     the part of that ink lying over the building at all."""
     placed = (unit, building) if unit_first else (building, unit)
     mask = _unit_mask(style, unit)
     overlap = mask & _changed(_render(style, (building,)), _render(style, ()))
-    covered = mask & _changed(_render(style, placed, sliced=sliced), _render(style, (unit,)))
+    covered = mask & _changed(_render(style, placed, sliced=sliced, tie_face=tie_face), _render(style, (unit,)))
     return int(covered.sum()), int(overlap.sum())
 
 
@@ -697,6 +707,19 @@ def test_the_single_anchor_revert_breaks_the_face_oracle(case, style):
             assert covered, f"unit on {tile}: the single anchor left the face oracle green"
 
 
+@pytest.mark.parametrize("style", ["stepped", "sloped"])
+def test_the_face_line_revert_breaks_the_tie_face_oracle(style):
+    """The tie's own control: with TIE_FACE_LINE_IN_FRONT off, the art's left
+    column strips key on the footprint's left column again and cover the
+    face-line units (404 to 418 px of 432 to 446, measured 2026-12-15)."""
+    _require_install()
+    building, unit_const, in_front, _behind = FACE_CASES["barracks-tie"]
+    for tile in in_front[:_SINGLE_ANCHOR_WRONG]:
+        for unit_first in (True, False):
+            covered, _ = _face_covered(style, building, _face_unit(unit_const, tile), unit_first, tie_face=False)
+            assert covered, f"unit on {tile}: the half-covered face line left the tie face oracle green"
+
+
 # (const, art) for buildings drawn alone: slotted composites (town centre art
 # sets, pasture) and single-piece ones.
 ALONE_CASES = [
@@ -714,7 +737,7 @@ def test_a_building_drawn_alone_is_byte_identical_to_the_single_anchor(const, ar
     _require_install()
     building = ((const, CENTRE, CENTRE),)
     _e, _c, layer = _sprite_layer(style, _scenario(building, GROUND_TERRAIN, art))
-    moved = sum(type(d) is unit_sprites.MovedSlice for v in layer.by_anchor.values() for d, *_ in v)
+    moved = sum(render_sprites.is_moved(d) for v in layer.by_anchor.values() for d, *_ in v)
     assert moved, "no slice moved off its piece's key, so this proves nothing"
     sliced = _render(style, building, art=art)
     single = _render(style, building, art=art, sliced=False)

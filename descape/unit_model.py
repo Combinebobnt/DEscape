@@ -958,13 +958,13 @@ class UnitEditModel:
         assign the value as given (unit_variant.cycle_step()/random_variant()
         produce it), and refuse loudly, never a silent no-op, any const
         unit_variant.is_cyclable() rejects. Walls, cliffs and gates stay
-        verbatim because the game re-derives their index from neighbours; a
-        value derived from those neighbours goes through set_wall_variant()
-        or set_cliff_frame() instead. On a unit_variant.frame_follows_variant()
-        const (AoE2 type 10) `initial_animation_frame` takes the same index, as
-        the game stores it; every other const keeps its stored frame. The
-        Selection transform is a caller too, for a DE bridge piece's turned
-        frame (mirror_tools.reorient_piece_frame(), TASK-705).
+        verbatim: their index must agree with their neighbours (the game
+        re-derives a wall's, keeps a written cliff frame), so a value derived
+        from them goes through set_wall_variant() or set_cliff_frame(). On a
+        unit_variant.frame_follows_variant() const (AoE2 type 10) `initial_animation_frame`
+        takes the same index, as the game stores it; every other const keeps
+        its stored frame. The Selection transform is a caller too, for a DE
+        bridge piece's turned frame (mirror_tools.reorient_piece_frame(), TASK-705).
         """
         if not unit_variant.is_cyclable(unit.unit_const):
             raise ValueError(
@@ -1078,10 +1078,10 @@ class UnitEditModel:
         a survivor left joined to exactly one neighbour takes that arm's end
         cap at its own size (cliff_chain.erase_rewrites()).
 
-        An exception to AGENTS.md's "verbatim" rule on set_wall_variant()'s
-        ground: the value is derived from the neighbours the piece now has,
-        not picked. Deliberately not a loosening of set_variant(), which
-        still excludes cliffs.
+        An exception to AGENTS.md's "verbatim" rule: the value is derived from the neighbours
+        the piece now has, not picked. Unlike set_wall_variant()'s it converges with no game
+        re-derivation (AoE2:DE keeps a written cliff frame), so this write is what joins the run
+        in the game. Deliberately not a loosening of set_variant(), which still excludes cliffs.
 
         Scope, refused loudly rather than silently no-op'd: a cliff const,
         and a frame inside that const's own frame count and under 24 (with

@@ -29,7 +29,7 @@ The buttons under the list:
 - **New** adds a trigger at the end of the list. **Delete** removes the selected triggers.
 - **Copy** puts the selected triggers on the clipboard, and **Paste** puts them below the current trigger. Links between the copied triggers point at the pasted copies.
 - **Duplicate** copies the selected triggers in place. Their trigger links still point at the originals; use Copy and Paste to re-link a block.
-- ▲ and ▼ move the selected triggers one place in display order. Shift+click moves them five places, and Ctrl+click to the top or bottom of their section (of the list, if it has no sections). ⇈ and ⇊ move the selected trigger's whole section past the next one.
+- **Move Up** and **Move Down** (the up and down arrows beside Duplicate) move the selected triggers one place in display order. Shift+click moves them five places, and Ctrl+click to the top or bottom of their section (of the list, if it has no sections). **Section Up** and **Section Down** (the double arrows) move the selected trigger's whole section past the next one.
 
 Moving needs an empty filter and tag; a greyed button's tooltip says why. You can't drag rows to reorder them. In a file whose Map Options trigger execution order is Legacy, moving in Display order changes the list but not which trigger runs first, and the status log under the map says so on the first move. To make such a file run in the listed order, arrange the list and then right-click and choose **Renumber IDs to Display Order**: every trigger gets the ID of its place in the list, so File order matches Display order, and trigger links (Activate Trigger, Deactivate Trigger and Trigger Active) follow their triggers. It is one undo step.
 
@@ -47,7 +47,7 @@ The lower pane lists a **Trigger** row, which holds the trigger's own fields (na
 
 - **New** opens a list of every condition and effect type. Filter it, then double-click a type or press **Add**. With Conditions or Effects highlighted first, the other group starts collapsed.
 - **Type…** changes the selected condition or effect to another type. Fields the new type lacks are dropped, and the status log under the map names them.
-- **Duplicate**, **Delete**, ▲ and ▼ act on the selected ones, with the same Shift and Ctrl clicks as the trigger list.
+- **Duplicate**, **Delete**, **Move Entry Up** and **Move Entry Down** (the arrows) act on the selected ones, with the same Shift and Ctrl clicks as the trigger list.
 - Right-click for Cut, Copy, Paste, the moves and **Select Same Type**. Conditions and effects have their own clipboard and paste into any trigger. With this list focused, the Edit menu reads **Edit > Cut Conditions/Effects**, **Edit > Copy Conditions/Effects** and **Edit > Paste Conditions/Effects**.
 
 Each condition and effect's Detail reads as a short sentence, such as `P2 to P1, visible` for Set Player Visibility or `"Wave 2"` for Activate Trigger. Underlined parts are links:
@@ -113,6 +113,8 @@ Drag rows, or use the up and down buttons, to reorder them. DEscape gives a move
 ## Script Call and XS
 
 A Script Call effect or condition holds XS script in a monospace box with no line wrapping. DEscape sets no limit on its length, so a script can be longer than the in-game editor accepts. The [XS scripting notes](https://github.com/Combinebobnt/DEscape/blob/main/docs/XS_SCRIPTING.md) explain how XS reaches the game and the rules a script must follow. A scenario-wide script file is named in Map Options instead.
+
+**Check Script**, under a single Script Call's box, checks that script the way Map Analysis does: together with every other Script Call body and the scenario's script file, as the game joins them. It lists this body's problems by line and column, and counts the problems in other scripts, which Tools > Map Analysis lists. Editing the script clears the result. When the bundled xs-check linter can't run, it says so instead of reporting the script clean.
 
 ## Find and Replace
 

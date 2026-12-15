@@ -405,6 +405,11 @@ class MirrorDialog(QDialog):
                         f"{len(unit_plan.unsquare_spans)} object(s) have no turned form "
                         f"and keep their orientation"
                     )
+                if unit_plan.cliffs_unmapped:
+                    parts.append(
+                        f"{len(unit_plan.cliffs_unmapped)} cliff(s) have no mirrored shape "
+                        f"and are copied unchanged"
+                    )
                 if unit_plan.overlapping:
                     fate = "will be skipped" if unit_plan.overlaps == OVERLAPS_SKIP else "will be placed overlapping"
                     parts.append(f"{len(unit_plan.overlapping)} unit cop(ies) overlap the source and {fate}")

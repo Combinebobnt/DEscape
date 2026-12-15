@@ -101,6 +101,8 @@ class _ChunkCachePatchMixin:
         px0, py0, px1, py1 = bbox
         # Before the early return too: the caller may have written elevations in place.
         self._mutation_epoch += 1
+        # A pending level's provisional chunks would recomposite through a stale state (TASK-031.108 B5).
+        self.drop_provisional()
         if px1 <= px0 or py1 <= py0:
             return False
         self._refresh_terrain_ids(bbox)
@@ -490,6 +492,7 @@ class _ChunkCachePatchMixin:
         the rects lost to that pooled union by 12-30 ms (2026-12-07,
         old-allies at 1:1, the rows in ViewerWindow._patch_terrain_rects())."""
         self._mutation_epoch += 1
+        self.drop_provisional()
         self._refresh_source_caches(set(), splice_levels=rebuild_levels)
         self._evict_rects(rects, [mip for mip in self.resident_levels() if mip not in levels])
         self.patch_composite_rects(rects, levels, rebuild_levels, pool_min_tiles=pool_min_tiles)

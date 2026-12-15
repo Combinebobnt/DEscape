@@ -23,6 +23,8 @@ pytestmark = [
 
 def _icon_problems(window) -> list[str]:
     """Every menu bar menu plus the Filters and More Tools popups."""
+    from descape import ui_icons
+
     menus = [(top.text(), top.menu()) for top in window.menuBar().actions() if top.menu() is not None]
     menus += [("Filters", window.filters_button.menu()), ("More Tools", window.more_tools_menu)]
     problems = []
@@ -31,7 +33,9 @@ def _icon_problems(window) -> list[str]:
             has_icon = not action.icon().isNull() and action.isIconVisibleInMenu()
             # Open Recent's file entries carry their path as data; the placeholder is disabled.
             recent_entry = action in window.recent_menu.actions() and action is not window.clear_recent_action
-            bare = action.menu() is not None or action.isCheckable() or recent_entry
+            # A submenu header has an icon only when SUBMENU_ICONS names it (TASK-798).
+            header = action.menu() is not None and action.menu().objectName() not in ui_icons.SUBMENU_ICONS
+            bare = header or action.isCheckable() or recent_entry
             if bare and has_icon:
                 problems.append(f"{where}: has an icon")
             elif not bare and not has_icon:
@@ -100,7 +104,7 @@ def _icon_bytes(action) -> bytes:
 
 
 def test_a_theme_switch_re_inks_the_icons():
-    from PyQt5.QtWidgets import QApplication
+    from PyQt5.QtWidgets import QApplication, QMenu
 
     from descape.viewer_dialogs import apply_theme
 
@@ -108,14 +112,15 @@ def test_a_theme_switch_re_inks_the_icons():
         window = conftest.blank_window(load=False)
         try:
             undo = window._keybind_actions["edit_undo"]
+            # TASK-798: a submenu header and a trigger panel arrow re-ink too.
+            others = (window.findChild(QMenu, "scripts_menu").menuAction(), window.trigger_panel.section_up_button)
             apply_theme(app, "light", {})
             QApplication.processEvents()
-            light = _icon_bytes(window.pan_action), _icon_bytes(undo)
+            light = [_icon_bytes(a) for a in (window.pan_action, undo, *others)]
             apply_theme(app, "dark", {})
             QApplication.processEvents()
-            dark = _icon_bytes(window.pan_action), _icon_bytes(undo)
-            assert light[0] != dark[0]
-            assert light[1] != dark[1]
+            dark = [_icon_bytes(a) for a in (window.pan_action, undo, *others)]
+            assert [before != after for before, after in zip(light, dark, strict=True)] == [True] * 4
         finally:
             conftest.close_window(window)
 
@@ -253,3 +258,144 @@ def test_the_appearance_combo_applies_the_style_live():
     finally:
         dialog.close()
         conftest.close_window(window)
+
+
+# --- TASK-798: per-mode icons resolved against the face Qt paints ---
+
+
+def _contours_pass(pixmap, face, name) -> bool:
+    from PyQt5.QtGui import QImage, QPainter
+
+    from descape import icon_art, themes
+    from tools import icon_sheet
+
+    size = pixmap.width()
+    image = QImage(size, size, QImage.Format_RGB32)
+    image.fill(face)
+    painter = QPainter(image)
+    painter.drawPixmap(0, 0, pixmap)
+    painter.end()
+    path = icon_art.structure_path(icon_art.ICON_SHAPES[name])
+    scores = icon_sheet.contour_scores(path, image, themes.relative_luminance(face.name()), size)
+    return all(s["passing"] >= icon_sheet.CONTOUR_PASS * s["samples"] for s in scores)
+
+
+def test_a_highlighted_menu_row_gets_its_own_legible_art():
+    """Wood (red)'s ink is 2.49:1 on its Highlight: the Active pixmap must clear the floor there, Normal on the menu face."""
+    from PyQt5.QtCore import QSize
+    from PyQt5.QtGui import QIcon
+
+    from descape import ui_icons
+    from descape.viewer_dialogs import apply_theme
+
+    with conftest.restoring_app_theme() as app:
+        apply_theme(app, "editor_parchment_red", {})
+        window = conftest.blank_window(load=False)
+        try:
+            ui_icons.apply_icons(window)
+            plain, highlighted = ui_icons.window_menu_faces(window)
+            installed = window._keybind_actions["help_about"].icon()
+            normal = installed.pixmap(QSize(16, 16), QIcon.Normal)
+            active = installed.pixmap(QSize(16, 16), QIcon.Active)
+            assert _contours_pass(normal, plain, "help-about")
+            assert _contours_pass(active, highlighted, "help-about")
+            # Control: the Normal art on the highlighted row is what the finish fixes.
+            assert not _contours_pass(normal, highlighted, "help-about")
+        finally:
+            conftest.close_window(window)
+
+
+def test_a_checked_face_the_ink_fails_on_gets_a_contrasting_ink():
+    """No preset's checked face fails the 8:1 ink, so a synthetic one: the On art turns to black or white."""
+    from PyQt5.QtCore import QSize
+    from PyQt5.QtGui import QColor, QIcon
+
+    from descape import icon_art, ui_icons
+
+    ink = icon_art.ink_colour()
+    rest = QColor("#ffffff") if ink.lightness() < 128 else QColor("#000000")
+    faces = (rest, rest, QColor(ink), QColor(ink))
+    built = ui_icons.toolbar_icon("tool-move", faces)
+    normal = built.pixmap(QSize(24, 24), QIcon.Normal, QIcon.Off).toImage()
+    on = built.pixmap(QSize(24, 24), QIcon.Normal, QIcon.On).toImage()
+    # tool-move's arrow is all ink; its tip at grid (12, 3).
+    assert normal.pixelColor(12, 3).rgb() == ink.rgb()
+    assert on.pixelColor(12, 3).rgb() in (QColor("#000000").rgb(), QColor("#ffffff").rgb())
+    assert on.pixelColor(12, 3).rgb() != ink.rgb()
+
+
+def test_disabled_is_left_to_qt_and_differs_from_normal():
+    from PyQt5.QtCore import QSize
+    from PyQt5.QtGui import QIcon
+    from PyQt5.QtWidgets import QApplication, QStyleOption
+
+    from descape import ui_icons
+
+    built = ui_icons.icon("edit-undo")
+    normal = built.pixmap(QSize(16, 16), QIcon.Normal)
+    disabled = built.pixmap(QSize(16, 16), QIcon.Disabled)
+    generated = QApplication.style().generatedIconPixmap(QIcon.Disabled, normal, QStyleOption())
+    assert disabled.toImage() != normal.toImage()
+    assert disabled.toImage() == generated.toImage()
+
+
+def test_a_theme_round_trip_reinstalls_the_same_icons():
+    """A to B to A: the installed icons change and come back, read off the actions, with no refresh called here."""
+    from PyQt5.QtWidgets import QApplication
+
+    from descape.viewer_dialogs import apply_theme
+
+    with conftest.restoring_app_theme() as app:
+        window = conftest.blank_window(load=False)
+        try:
+            keys = []
+            for preset in ("editor_parchment_red", "dark", "editor_parchment_red"):
+                apply_theme(app, preset, {})
+                QApplication.processEvents()
+                keys.append((window._keybind_actions["edit_undo"].icon().cacheKey(), window.pan_action.icon().cacheKey()))
+            assert keys[0] != keys[1]
+            assert keys[2] == keys[0]
+        finally:
+            conftest.close_window(window)
+
+
+@pytest.mark.parametrize("table", ["ACTION_ICONS", "SUBMENU_ICONS"])
+def test_apply_icons_refuses_a_table_entry_the_window_lacks(monkeypatch, table):
+    """A renamed action or submenu must fail loudly rather than silently lose its icon."""
+    from descape import ui_icons
+
+    window = conftest.blank_window(load=False)
+    try:
+        monkeypatch.setitem(getattr(ui_icons, table), "no_such_entry", "edit-undo")
+        with pytest.raises(KeyError, match="no_such_entry"):
+            ui_icons.apply_icons(window)
+    finally:
+        conftest.close_window(window)
+
+
+def test_reinstalled_icons_keep_their_surface_states(tmp_path):
+    from PyQt5.QtCore import QSize
+    from PyQt5.QtGui import QIcon
+
+    from descape import ui_icons
+    from descape.scenario_io import BLANK_TEMPLATE_PATH
+    from descape.viewer_dialogs import apply_theme
+
+    with conftest.restoring_app_theme() as app:
+        apply_theme(app, "editor_parchment_red", {})
+        settings.set_toolbar_style("text")
+        window = conftest.shown_terrain_window(width=settings.MIN_WINDOW_WIDTH)
+        try:
+            settings.add_recent_file(BLANK_TEMPLATE_PATH)
+            window._rebuild_recent_files_menu()
+            clear = window.clear_recent_action.icon()
+            assert clear.pixmap(QSize(16, 16), QIcon.Active).toImage() != clear.pixmap(QSize(16, 16), QIcon.Normal).toImage()
+            faces = ui_icons.toolbar_faces(window.main_toolbar)
+            overflowed = next(
+                t for t in settings.TOOLS if getattr(window, f"{t.tool_id}_action") in window.more_tools_menu.actions()
+            )
+            for tool_id, name in ((overflowed.tool_id, ui_icons.TOOL_ICONS[overflowed.tool_id]), ("pan", "more-tools")):
+                window._on_tool_selected(tool_id)
+                assert window.more_tools_button.icon().cacheKey() == ui_icons.toolbar_icon(name, faces).cacheKey()
+        finally:
+            conftest.close_window(window)

@@ -98,7 +98,7 @@ class _LevelCache:
     def pack_warm_job(self, mip, after_level_warm=False, slice_tiles=None):
         return None
 
-    def native_prime_job(self, mip, after_level_warm=False):
+    def native_prime_job(self, mip, after_level_warm=False, before_level=False):
         return None
 
     def _walk(self):
@@ -115,6 +115,9 @@ class _ChunkCache:
         self.built: list = []
 
     def is_level_resident(self, mip) -> bool:
+        return True
+
+    def chunks_ready(self, mip, chunks) -> bool:
         return True
 
     def pack_cold(self, mip) -> bool:

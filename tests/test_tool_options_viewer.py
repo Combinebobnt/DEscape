@@ -82,6 +82,7 @@ def _non_defaults(window) -> dict:
         "cliff_family": family,
         "cliff_piece": piece,
         "cliff_frame": 2,
+        "cliff_facing": "back",
         "unit_brush_density": 40,
         "unit_brush_random": False,
         "unit_shape_kind": "right_triangle",

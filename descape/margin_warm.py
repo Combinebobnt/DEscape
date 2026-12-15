@@ -491,11 +491,15 @@ class MarginWarmer(_IdleTimerDriver):
         including "an empty/refused start leaves is_active False and
         schedules no timer at all".
 
-        Refuses outright, queuing nothing, if the level isn't resident
-        (cache.is_level_resident(mip) is False): see that method's own
+        At a level that isn't resident (cache.is_level_resident(mip) is
+        False) it keeps only the chunks cache.chunks_ready() passes, a
+        pending level's provisional range (TASK-031.108 B3), and refuses
+        outright, queuing nothing, when none is: see is_level_resident()'s
         docstring for the freeze this precondition exists to prevent --
         get_chunk() on a not-yet-visited level would build the WHOLE level
         synchronously inside a tick, with no user action to blame it on.
+        Per chunk, not all or nothing: a one-chunk pan's ring keeps its
+        ready chunks, and tick() drops a chunk that stopped being ready.
 
         `on_drained`, if given, is called with no arguments once this
         queue empties (2026-09-07 plan's load-time margin warm, Step 3) --
@@ -509,7 +513,9 @@ class MarginWarmer(_IdleTimerDriver):
         margin_warm._now() deadline that ends the cold-first defer (D7) or
         None for no bound; without one the defer is unbounded."""
         self.cancel()
-        if not chunks or not cache.is_level_resident(mip):
+        if chunks and not cache.is_level_resident(mip):
+            chunks = [(cx, cy) for cx, cy in chunks if cache.chunks_ready(mip, (cx, cy, cx, cy))]
+        if not chunks:
             return
         self._cache = cache
         self._mip = mip
@@ -626,6 +632,10 @@ class MarginWarmer(_IdleTimerDriver):
                     chunks += 1
                     continue
                 cx, cy = self._queue.pop(0)
+                if not self._cache.chunks_ready(self._mip, (cx, cy, cx, cy)):
+                    # The level left residency or its provisional range (TASK-031.108 B3): never build it here.
+                    self._release(cx, cy)
+                    continue
                 parked = False
                 try:
                     with nullcontext() if self._sync else mask_queue.live(self._holder(cx, cy), self._on_mask):

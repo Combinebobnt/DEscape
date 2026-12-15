@@ -175,6 +175,21 @@ class _ChunkCacheMipMixin:
         predicate, _LeveledChunkCache (Stepped and Sloped) and FlatChunkCache."""
         return True
 
+    def chunks_ready(self, mip: int, chunks: tuple[int, int, int, int] | None) -> bool:
+        """Whether every chunk of the inclusive range `chunks` (None: any)
+        composites without building the level. Residency here;
+        _ProvisionalMixin adds a pending level's provisional range (TASK-031.108)."""
+        return self.is_level_resident(mip)
+
+    def has_provisional(self, mip: int) -> bool:
+        return False
+
+    def view_warm_job(self, mip: int, chunks: tuple[int, int, int, int]):
+        """A pending level's view job (TASK-031.108 B1); None outside _LeveledChunkCache."""
+
+    def drop_provisional(self, mip: int | None = None) -> None:
+        """No provisional layer outside _LeveledChunkCache: nothing to drop."""
+
     def paints_without_build(self, mip: int) -> bool:
         """Whether a composite at `mip` builds nothing level-wide: what a
         pre-rendered zoom frame needs (TASK-031.71). is_level_resident() on
@@ -266,7 +281,9 @@ class _ChunkCacheMipMixin:
             pack.ensure(pending[i : i + n])
             i += n
 
-    def native_prime_job(self, mip: int, after_level_warm: bool = False) -> LevelWarmJob | None:
+    def native_prime_job(
+        self, mip: int, after_level_warm: bool = False, before_level: bool = False
+    ) -> LevelWarmJob | None:
         """The level's native composite inputs, primed an atom per step
         (TASK-031.85), so a first chunk there finds them built. None on the
         base: top-down Flat has no native composite. _LeveledChunkCache

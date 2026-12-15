@@ -83,8 +83,7 @@ PALETTE_MARK = 255
 
 # Without rows (a palette missing from the install), the fallback: MAIN gets
 # the near-grey the .sld MAIN layer carries under its PLAYERCOLOR mask and
-# the SLD tint applies (unit_sprites' docstring, "How player colour is
-# applied"): PLAYER_SHADE_SCALE times playercolor_white.pal's mean channel.
+# the SLD tint applies (team_tint's docstring): PLAYER_SHADE_SCALE times playercolor_white.pal's mean channel.
 # Fitted on 2026-10-15 against the install .sld of the same graphic over the
 # four range mods' 54k player pixels: k = 0.508, RMSE 21.3 against 21.4 for a
 # per-index median (the noise floor) and 35.3 for one constant grey.

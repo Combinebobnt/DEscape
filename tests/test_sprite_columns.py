@@ -120,7 +120,7 @@ def _unit_rect(style: str, scn) -> tuple[int, int, int, int]:
     _img, elevations, corner_rise, proj = _full(style, scn, with_sprites=True)
     layer = render_sprites.sprite_draws_by_anchor(scn, proj, elevations, corner_rise=corner_rise)
     for entries in layer.by_anchor.values():
-        for draw, ax, ay, _rise, _order in entries:
+        for draw, ax, ay, _rise, _order in render_sprites.unpacked(entries):
             if tuple(draw.rgba[0, 0, :3]) == UNIT_COLOUR:
                 h, w = draw.rgba.shape[:2]
                 return ax - draw.hotspot_x, ay - draw.hotspot_y, ax - draw.hotspot_x + w, ay - draw.hotspot_y + h
@@ -198,7 +198,7 @@ def test_a_moved_slice_paints_after_a_unit_on_its_own_tile(art, backend):  # noq
     scn = _units([building])
     _img, elevations, _corner_rise, proj = _full("stepped", scn, with_sprites=True)
     layer = render_sprites.sprite_draws_by_anchor(scn, proj, elevations)
-    assert any(type(d) is unit_sprites.MovedSlice for d, *_ in layer.by_anchor[(4, 4)]), "no slice moved to (4, 4)"
+    assert any(render_sprites.is_moved(d) for d, *_ in layer.by_anchor[(4, 4)]), "no slice moved to (4, 4)"
     for unit_first in (False, True):
         covered, own = _covered("stepped", building, (4, 4), True, unit_first)
         assert covered == own > 0
@@ -213,7 +213,7 @@ def test_a_composite_drawn_alone_is_byte_identical_to_the_single_anchor(art, bac
     scn = _units([(BUILDING, 5.5, 5.5)])
     layer, _proj = _layer(scn)
     assert any(
-        sum(type(d) is unit_sprites.MovedSlice for d, *_ in v) >= 2 for v in layer.by_anchor.values()
+        sum(render_sprites.is_moved(d) for d, *_ in v) >= 2 for v in layer.by_anchor.values()
     ), "no tile holds moved slices of two pieces, so this proves nothing"
     for style in STYLES:
         for stitched in (False, True):
@@ -230,7 +230,7 @@ def _layer(scn):
 
 
 def _piece_of(draw, pieces) -> int:
-    [index] = [i for i, p in enumerate(pieces) if np.shares_memory(draw.rgba, p.draw.rgba)]
+    [index] = [i for i, p in enumerate(pieces) if np.shares_memory(draw[render_sprites.RGBA], p.draw.rgba)]
     return index
 
 
@@ -241,7 +241,7 @@ def test_moved_slices_at_one_tile_keep_their_pieces_depth_order(art):
     pieces = unit_sprites.sprite_pieces_for(BUILDING, 0.0, 1, proj.half_w)
     # (4, 4) is the front of the leftmost column: every piece's key is later, so all three move there.
     order = [_piece_of(d, pieces) for d, *_ in layer.by_anchor[(4, 4)]]
-    assert all(type(d) is unit_sprites.MovedSlice for d, *_ in layer.by_anchor[(4, 4)])
+    assert all(render_sprites.is_moved(d) for d, *_ in layer.by_anchor[(4, 4)])
     # Keys (4, 5), (5, 6) and (4, 6) in depth order: pieces 2, 0, 1.
     assert order == [2, 0, 1]
 
@@ -279,8 +279,8 @@ def test_slices_partition_each_piece_inside_the_footprint(art, const, at, overha
     moved = overhung = 0
     for k, entries in layer.by_anchor.items():
         assert k in tiles
-        for draw, px, _py, _rise, _order in entries:
-            i = _piece_of(draw, pieces)
+        for draw, px, _py, _rise, _order in render_sprites.unpacked(entries):
+            i = _piece_of(draw.packed, pieces)
             parent = pieces[i].draw
             own = own_key(pieces[i])
             c0 = parent.hotspot_x - draw.hotspot_x
@@ -309,12 +309,27 @@ def test_a_strip_with_no_tile_takes_its_left_neighbours_front():
     assert runs == [((0, 0), 0, 6 * hw, True), ((3, 3), 6 * hw, 8 * hw, False)]
 
 
+def test_a_tie_keys_its_left_column_strips_one_tile_right():
+    """_sprite_columns(tie=True) on a 2x2 footprint at tiles 5-6, key (5, 6): strips 10 and 11,
+    headed by the left-column tiles (5, 5) and (5, 6), key on (6, 5) and (6, 6) (TASK-802); strips
+    12-13 keep tie=False's runs."""
+    proj = _layer(_units([]))[1]
+    hw = proj.half_w
+    occupied = [(5, 5), (5, 6), (6, 5), (6, 6)]
+    x0 = proj.origin_x + 10 * hw
+    plain = render_sprites._sprite_columns(occupied, (5, 6), x0, 4 * hw, proj)
+    tie = render_sprites._sprite_columns(occupied, (5, 6), x0, 4 * hw, proj, tie=True)
+    assert plain == [((5, 5), 0, hw, True), ((5, 6), hw, 3 * hw, False), ((6, 6), 3 * hw, 4 * hw, True)]
+    assert tie == [((6, 5), 0, hw, True), ((6, 6), hw, 2 * hw, True), ((5, 6), 2 * hw, 3 * hw, False),
+                   ((6, 6), 3 * hw, 4 * hw, True)]
+
+
 def test_one_tile_units_and_own_point_doodads_paint_whole(art):
     scn = _units([(UNIT, 2.5, 2.5), (OWN_POINT, 8.5, 8.5)])
     layer, proj = _layer(scn)
     entries = [e for v in layer.by_anchor.values() for e in v]
     assert len(entries) == 2
-    whole = {id(p.draw) for c in (UNIT, OWN_POINT) for p in unit_sprites.sprite_pieces_for(c, 0.0, 1, proj.half_w)}
+    whole = {id(p.draw.packed) for c in (UNIT, OWN_POINT) for p in unit_sprites.sprite_pieces_for(c, 0.0, 1, proj.half_w)}
     assert {id(d) for d, *_ in entries} == whole
     assert tile_span(OWN_POINT, render_units.NON_BUILDING_SPAN)[0] > 1, "the doodad is one tile, so this proves nothing"
 
@@ -342,7 +357,7 @@ def test_moving_a_building_beside_a_unit_splices_like_a_fresh_render(art, style,
         return {k: [(id(d), px, py, rise, order) for d, px, py, rise, order in v] for k, v in layer.by_anchor.items()}
 
     layer = _sprite_layer(cache)
-    assert any(type(d) is unit_sprites.MovedSlice for v in layer.by_anchor.values() for d, *_ in v)
+    assert any(render_sprites.is_moved(d) for v in layer.by_anchor.values() for d, *_ in v)
     assert keyed(layer) == keyed(_sprite_layer(_make_cache(style, scenario, sprites=True)))
     stitched = cache.render_rect(0, 0, canvas_w, canvas_h, mip=0)
     assert np.array_equal(stitched, _oracle(style, scenario, sprites=True)[:canvas_h, :canvas_w])

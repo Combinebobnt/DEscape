@@ -5,7 +5,7 @@ ViewerWindow wiring is tested separately in tests/test_cliff_tool_viewer.py).
 Expected pieces below are typed in from the measured shape table of the
 facing model (GH #44 round 2), never read back off the resolver: a piece's
 size is which way its face points. A free drag takes the side that makes
-its first step tall, so a straight is front-facing whichever way it is drawn
+its first real leg tall (`_front()`), so a straight is front-facing whichever way it is drawn
 (GH #44); on side 1 an edge drawn east or south is tall (T), one drawn west
 or north thin (t), side -1 the reverse, and a node's piece is the table's for
 its typed arms. A test that needs a given facing passes `side=`. Where the table gives a
@@ -100,8 +100,11 @@ def _table_piece(arms):
 
 
 def _front(steps):
-    """The side a free drag takes: the one that makes its first step tall."""
-    return 1 if steps[0] in (E, S) else -1
+    """The side a free drag takes: the one that makes its first leg of two or
+    more steps tall, else its first E or W step, else its first step (TASK-793)."""
+    leg = next((a for a, b in pairwise(steps) if a == b), None)
+    first = leg or next((d for d in steps if d in (E, W)), steps[0])
+    return 1 if first in (E, S) else -1
 
 
 def _typed_arms(steps, side=None):
@@ -289,6 +292,128 @@ def test_the_back_facing_side_is_the_thin_ridge(step, suffix, caps, twins):
     assert [nodes[0].rotation, nodes[-1].rotation] == list(caps)
     assert [n.rotation for n in nodes[1:-1]] == [_twin(twins, n.bounds) for n in nodes[1:-1]]
     _assert_on_the_table(nodes, [step] * 4, side=1)
+
+
+# -- the Facing pick and the first-real-leg rule (TASK-793) -----------------
+
+
+def _back_path(press, steps, back=True, **kwargs):
+    stroke = cliff_chain.ChainStroke(
+        map_width=120, map_height=120, existing=list(kwargs.pop("existing", ())),
+        fallback_const=DEFAULT_01, fallback_frame=3, back=back,
+    )
+    stroke.set_path(press, steps)
+    return stroke
+
+
+@pytest.mark.parametrize("step", [E, W, S, N], ids=["east", "west", "south", "north"])
+def test_a_back_straight_is_thin_whichever_way_it_is_drawn(step):
+    """Facing Back lays the side opposite to Front's for the same path: every
+    node thin, the table's pieces for that side."""
+    stroke = _back_path((40, 40), [step] * 4)
+    nodes = stroke.nodes()
+    assert set(_suffixes(nodes)) == ({3} if step[0] else {2})
+    _assert_on_the_table(nodes, [step] * 4, side=-_front([step] * 4))
+    assert not stroke.pick_overridden()
+
+
+def test_a_back_straight_east_is_the_front_one_s_thin_mirror():
+    """Front east is 264 capped 16/17 on the 4/5 twins, Back 266 capped 20/21 on the 10/11 twins."""
+    front = _path((40, 40), [E] * 4)
+    back = _back_path((40, 40), [E] * 4).nodes()
+    assert [(n.unit_const, n.rotation) for n in front] == [
+        (264, f) for f in (16, *(_twin((4, 5), n.bounds) for n in front[1:-1]), 17)
+    ]
+    assert [(n.unit_const, n.rotation) for n in back] == [
+        (266, f) for f in (20, *(_twin((10, 11), n.bounds) for n in back[1:-1]), 21)
+    ]
+
+
+def _side(steps, back=False):
+    return _back_path((60, 60), steps, back=back).side
+
+
+@pytest.mark.parametrize(
+    ("steps", "side"),
+    [
+        ((W, S, W, S, W, S), -1), ((S, W, S, W, S, W), -1),
+        ((E, N, E, N, E, N), 1), ((N, E, N, E, N, E), 1),
+        ((S, W, S, S, S), 1), ((S, S, W, S), 1), ((W, S, S, S), 1),
+        ((S, W, W, W), -1), ((S, S, W, W), 1),
+        ((E, S, E, S), 1), ((S, E, S, E), 1), ((W, N, W, N), -1), ((N, W, N, W), -1),
+    ],
+)
+def test_the_side_comes_from_the_first_real_leg_and_back_flips_it(steps, side):
+    """D5's pinned outcomes: a W/S or E/N staircase faces the same way
+    whichever step a wobble took first; a run's first two-step leg is tall."""
+    assert _side(list(steps)) == side
+    assert _side(list(steps), back=True) == -side
+
+
+def test_a_staircase_walked_either_way_lays_the_same_pieces():
+    """A W/S staircase and the same staircase walked E/N from its far end
+    lay the same (const, frame, bounds) set, Front and Back alike."""
+    steps = [W, S] * 4
+    for back in (False, True):
+        forward = _back_path((60, 60), steps, back=back).nodes()
+        reverse = _back_path(_centre(forward[-1].bounds), _reversed(steps), back=back).nodes()
+        assert {(n.unit_const, n.rotation, n.bounds) for n in forward} == {
+            (n.unit_const, n.rotation, n.bounds) for n in reverse
+        }
+
+
+def test_setting_back_mid_path_changes_the_run_and_setting_it_back_restores_it():
+    stroke = _back_path((40, 40), [E, E, E], back=False)
+    front = _rows(stroke.nodes())
+    stroke.back = True
+    assert _rows(stroke.nodes()) != front
+    assert stroke.side == -1
+    stroke.back = False
+    assert _rows(stroke.nodes()) == front
+
+
+def test_back_does_not_move_an_end_cap_anchor_s_side_and_reports_the_override():
+    """D4: joins win. A tall cap continued in line keeps its size under Back."""
+    existing = _end_cap(W, True)
+    for back in (False, True):
+        stroke = _back_path((existing[0].bounds[0], existing[0].bounds[2]), [E, E], back=back, existing=existing)
+        assert stroke.anchor == 0
+        assert _suffixes(stroke.nodes()) == [1, 1]
+        assert stroke.pick_overridden() is back
+
+
+def test_back_does_not_move_a_lone_piece_with_a_cap_for_the_leaving_arm():
+    existing = [_cliff(1, (40, 43, 40, 43), rotation=3)]
+    front = _back_path((40, 40), [W, W], back=False, existing=existing)
+    back = _back_path((40, 40), [W, W], back=True, existing=existing)
+    assert _rows(back.nodes()) == _rows(front.nodes())
+    assert back.side == front.side == -1
+    assert back.pick_overridden() and not front.pick_overridden()
+
+
+def test_a_cap_whose_join_fails_either_way_is_no_override():
+    """Front dragged west off a tall cap whose run arm is north: the cap's side wins, but
+    no corner joins it on either side, so the pick was not what failed."""
+    existing = _end_cap(N, True)
+    stroke = _back_path((existing[0].bounds[0], existing[0].bounds[2]), [W, W], back=False, existing=existing)
+    assert (stroke.rewrites(), stroke.unjoined()) == ([], 1)
+    assert not stroke.pick_overridden()
+
+
+def test_back_flips_a_mid_run_anchor():
+    tall = [_cliff(1, (40, 43, 40, 43), rotation=19), _cliff(1, (40, 43, 37, 40)), _cliff(1, (40, 43, 43, 46))]
+    stroke = _back_path((40, 40), [E, E], existing=tall)
+    assert stroke.side == -1
+    assert _suffixes(stroke.nodes()) == [3, 3]
+    assert not stroke.pick_overridden()
+
+
+def test_a_back_start_beside_a_tall_cliff_falls_back_to_the_side_that_joins_it():
+    """Under a 3x3 only the tall side joins: Back falls back to it and says so."""
+    stroke = _back_path((10, 10), [S, S], existing=[_cliff(1, (9, 12, 6, 9), rotation=19)])
+    assert stroke.side == 1
+    assert _suffixes(stroke.nodes()) == [1, 1, 1]
+    assert stroke.pick_overridden()
 
 
 def test_a_straight_drag_steps_one_footprint_at_a_time():

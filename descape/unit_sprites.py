@@ -34,22 +34,12 @@ and sprite_art has its facing map, zero point and palette-row player colour.
 ## How player colour is applied
 
 The MAIN layer renders the player-coloured region in near-grey, and the
-PLAYERCOLOR layer is a per-pixel COVERAGE mask (its interior sits at 255, its
-boundary ramps -- it is antialiasing, not a shade index). The tint is a plain
-multiply by one RGB per player:
-
-    out = lerp(main, main * team_rgb, coverage)
-
-TEAM_COLORS below are the game's own, read from its
-resources/_common/palettes/spritecolors.json. The 256-entry playercolor_*.pal
-files are the legacy SLP path and must NOT be used for the tint: their entries
-128..255 are all black, while MAIN's luminance under the mask reaches 247, so
-indexing them by luminance paints most sprites black. A mod's .smx is the
-exception: it stores a real playercolor index per pixel, and the game's
-.smx shader reads that entry of the owner's playercolor_*.pal and nothing
-more. smx_decoder marks those pixels and _tinted() writes the owner's
-palette row (mod_graphics.player_rows()) there; without the palettes it
-falls back to a grey from playercolor_white.pal under the multiply above.
+PLAYERCOLOR layer is its coverage mask. _tinted() is team_tint.tinted(), the
+game's own team shader (GH #82), whose docstring has the formula; TEAM_COLORS
+below are the game's own, read from its
+resources/_common/palettes/spritecolors.json. A mod's .smx takes the owner's
+palette row (mod_graphics.player_rows()) instead; without the palettes it
+falls back to a grey from playercolor_white.pal under that shader.
 """
 
 from __future__ import annotations
@@ -84,14 +74,15 @@ from descape import (
     mod_graphics,
     particle_art,
     perf_trace,
-    smx_decoder,
     sprite_art,
+    team_tint,
     terrain_palette,
     unit_kind,
     unit_rotation,
 )
 from descape.sld_decoder import LayerKind, SLDError, load_sld
 from descape.smx_decoder import load_smx
+from descape.team_tint import tinted as _tinted
 
 GRAPHIC_MAP_PATH = Path(__file__).resolve().parent / "unit_graphic_map.json"
 BUILDING_ART_PATH = Path(__file__).resolve().parent / "building_art_map.json"
@@ -383,6 +374,11 @@ class SpriteDraw:
     rgba: np.ndarray
     hotspot_x: int
     hotspot_y: int
+
+    def __post_init__(self) -> None:
+        # A layer entry's draw (render_sprites.RGBA..MOVED_KEY): an exact tuple, so gc untracks it (TASK-031.106).
+        packed = (self.rgba, self.hotspot_x, self.hotspot_y)
+        object.__setattr__(self, "packed", packed if type(self) is SpriteDraw else (*packed, self.key))
 
 
 @dataclass(frozen=True)
@@ -2211,7 +2207,7 @@ def _uncached_reach(key, entries, hi_res: bool, directory: Path | None, data_mod
 
 def _active_mod_reach() -> tuple[int, int, int, int]:
     """The farthest any active mod's drawn art reaches, (left, right, up,
-    down) native px; zeros when mod art is off. Recomputed per _reach_key():
+    down) native px; zeros, unwalked, with no drawn sprite mod (resolve_sprite() answers no other). Recomputed per _reach_key():
     mod_graphics.generation(), hi_res_generation() and clear_caches(). With
     set_background_reach() on, a stale answer starts a worker and is
     PENDING_REACH each way until it lands; a key whose worker raised walks
@@ -2220,7 +2216,7 @@ def _active_mod_reach() -> tuple[int, int, int, int]:
     key = _reach_key()
     if _mod_reach is not None and _mod_reach[0] == key:
         return _mod_reach[1]
-    if not mod_graphics.live():
+    if not mod_graphics.drawn_sprite_mods():
         _mod_reach = (key, (0, 0, 0, 0))
         return _mod_reach[1]
     if _background_reach and _reach_failed != key:
@@ -2284,52 +2280,6 @@ def _team_tint(slot: int) -> tuple[tuple[int, int, int], np.ndarray | None]:
     """_tinted()'s (team, row) for a TEAM_COLORS slot, under the active game."""
     rows = sprite_art.player_rows()
     return sprite_art.team_colors()[slot], None if rows is None else rows[slot]
-
-
-_NO_ROW = np.zeros((0, 3), dtype=np.uint8)
-
-
-def _tinted(
-    main: np.ndarray, playercolor: np.ndarray | None, team: tuple[int, int, int], row: np.ndarray | None = None,
-):
-    """main * team, applied through playercolor's coverage. See the module
-    docstring for why this is a multiply and not a palette lookup. With the
-    team's (256, 3) palette `row`, a pixel a mod .smx marked
-    (smx_decoder.palette_marked()) then takes the row's colour at its index,
-    GAIA's included.
-
-    Only covered pixels (alpha > 0 and a non-zero strength) run the float
-    math. An uncovered pixel's result is exactly its own rgb (integers up to
-    255 are exact in float32), so skipping it leaves the same bytes. Past the
-    early returns the result is always a copy, even with nothing covered. The
-    native kernel's tint_rgba() is the same float32 math, op for op (GH #254:
-    the box path tints at native size)."""
-    if playercolor is None:
-        return main
-    if team == (255, 255, 255):
-        marked = None if row is None else smx_decoder.palette_marked(playercolor)
-        if marked is None or not marked.any():
-            return main
-        out = main.copy()
-        out[marked, :3] = row[playercolor[marked, 1]]
-        return out
-    kernel = composite_backend.native
-    if kernel is not None:
-        out = np.array(main, order="C")
-        kernel.tint_rgba(
-            out, np.ascontiguousarray(playercolor), *team,
-            _NO_ROW if row is None else np.ascontiguousarray(row, dtype=np.uint8),
-        )
-        return out
-    out = main.copy()
-    covered = (playercolor[..., 3] > 0) & (playercolor[..., 0] > 0)
-    rgb = main[covered, :3].astype(np.float32)
-    cov = (playercolor[covered, 0].astype(np.float32) / 255.0)[:, None]
-    t = np.array(team, dtype=np.float32) / 255.0
-    out[covered, :3] = np.clip(rgb * (1 - cov) + rgb * t * cov, 0, 255).astype(np.uint8)
-    if row is not None:
-        smx_decoder.apply_palette_team(out, playercolor, row)
-    return out
 
 
 def _resize_rgba(rgba: np.ndarray, width: int, height: int) -> np.ndarray:
@@ -2635,7 +2585,7 @@ def _draw_for_entry(
     height = max(1, round(main.shape[0] * scale))
     if _area_path(scale, from_x2):
         # A nearest gather drops whole rows and columns shrinking (thin lines break), or doubles every few
-        # enlarging (uneven blocks). Tinted at native: an area average does not commute with the tint's multiply.
+        # enlarging (uneven blocks). Tinted at native: an area average does not commute with the tint.
         rgba = _box_resize_rgba(_tinted(main, playercolor, *team), width, height)
     else:
         # The nearest path tints the decimated pair: a gather and a per-pixel tint commute
@@ -2657,12 +2607,16 @@ def _draw_for_entry(
 @lru_cache(maxsize=512)
 def marker_for(category: str, team_index: int, half_w: int, span: tuple[int, int] = (1, 1)) -> SpriteDraw:
     """An invisible object's editor-only marker (GH #53 Part B), tinted for its
-    owner through the same _tinted() multiply a sprite gets, shaped to its
+    owner by team_tint.multiplied(), shaped to its
     footprint `span` (GH #121). The hotspot is the footprint's centre, where the
     coloured mark sat. See editor_markers."""
     main, coverage, hx, hy = editor_markers.marker_layers(category, half_w, span)
-    team = sprite_art.team_colors()[team_index % len(TEAM_COLORS)]
-    return SpriteDraw(rgba=_tinted(main, coverage, team), hotspot_x=hx, hotspot_y=hy)
+    return SpriteDraw(rgba=_marker_tinted(main, coverage, team_index), hotspot_x=hx, hotspot_y=hy)
+
+
+def _marker_tinted(main: np.ndarray, coverage: np.ndarray, team_index: int) -> np.ndarray:
+    """A marker's tint: team_tint.multiplied(), not the sprite shader (its docstring says why)."""
+    return team_tint.multiplied(main, coverage, sprite_art.team_colors()[team_index % len(TEAM_COLORS)])
 
 
 def _marker_icon(
@@ -2686,8 +2640,7 @@ def rect_marker_for(category: str, team_index: int, w: int, h: int, half_w: int)
     """Flat's multi-tile marker: editor_markers.rect_marker_layers() tinted for its
     owner like marker_for(). hotspot 0, as icon_for() returns."""
     main, coverage = editor_markers.rect_marker_layers(category, w, h, half_w)
-    team = sprite_art.team_colors()[team_index % len(TEAM_COLORS)]
-    return SpriteDraw(rgba=_tinted(main, coverage, team), hotspot_x=0, hotspot_y=0)
+    return SpriteDraw(rgba=_marker_tinted(main, coverage, team_index), hotspot_x=0, hotspot_y=0)
 
 
 def sprite_for(

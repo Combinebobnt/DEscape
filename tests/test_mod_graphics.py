@@ -575,6 +575,7 @@ def test_mod_reach_widens_sprite_reach(tmp_path, monkeypatch):
     from descape.smx_decoder import SMXFile
 
     wide = SMXFile(_file(_frame([(0, [(DRAW, [(1, 0)])])], width=2000, hotspot=(1000, 0))))
+    _tree(tmp_path, monkeypatch)  # drawn mods that ship sprites, so the walk runs
     monkeypatch.setattr(unit_sprites, "referenced_entries", lambda: [("b_wide_x1", 0, 0)])
     monkeypatch.setattr(unit_sprites, "_mod_index", lambda name: (wide, Path("w"), "smx"))
     monkeypatch.setattr(unit_sprites, "sld_frame_count", lambda name: 1)
@@ -584,6 +585,73 @@ def test_mod_reach_widens_sprite_reach(tmp_path, monkeypatch):
     assert up == unit_sprites.MAX_SPRITE_REACH_UP and down == unit_sprites.MAX_SPRITE_REACH_DOWN
     mod_graphics.set_enabled(False)
     assert unit_sprites.sprite_reach()[0] == unit_sprites.MAX_SPRITE_REACH_LEFT
+
+
+def test_drawn_sprite_mods(tmp_path, monkeypatch):
+    profile = _tree(tmp_path, monkeypatch)
+    assert not mod_graphics.drawn_sprite_mods(), "off"
+    mod_graphics.set_enabled(True)
+    assert mod_graphics.drawn_sprite_mods()
+    every = {"subscribed//1_High", "subscribed//2_Low", "local//Loose", "subscribed//9_Unlisted"}
+    mod_graphics.set_excluded(every)
+    assert not mod_graphics.drawn_sprite_mods(), "every sprite mod opted out; 3_Off is disabled in game"
+    mod_graphics.set_included({"subscribed//3_Off"})
+    assert mod_graphics.drawn_sprite_mods(), "the opt-in of a disabled mod draws"
+    mod_graphics.set_included(set())
+    _mod(profile, "4_TexOnly", {"terrain/textures/2x/g_x.dds": b"t"})
+    status = json.loads((profile / PID / "mods" / "mod-status.json").read_text())
+    status["Mods"].append({"Enabled": True, "Path": "subscribed//4_TexOnly", "Priority": 5})
+    (profile / PID / "mods" / "mod-status.json").write_text(json.dumps(status))
+    mod_graphics.clear()
+    assert "subscribed//4_TexOnly" in {m.status_path for m in mod_graphics.mods_with_art()}
+    assert not mod_graphics.drawn_sprite_mods(), "a drawn mod with textures but no sprite"
+
+
+def _spied_reach(monkeypatch) -> list:
+    calls = []
+    real = unit_sprites.referenced_entries
+    monkeypatch.setattr(unit_sprites, "referenced_entries", lambda: calls.append(1) or real())
+    unit_sprites.set_background_reach(True)
+    return calls
+
+
+@pytest.mark.parametrize("why", ["no drawn root", "drawn roots ship no sprite"])
+def test_no_reach_walk_when_no_drawn_mod_ships_a_sprite(tmp_path, monkeypatch, why):
+    """TASK-791: mod art on, but nothing a walk could find: stock reach, no worker, no entry scan."""
+    if why == "drawn roots ship no sprite":
+        profile = tmp_path / "profile"
+        _mod(profile, "1_Ui", {"terrain/textures/2x/g_x.dds": b"t"})
+        status = {"Mods": [{"Enabled": True, "Path": "subscribed//1_Ui", "Priority": 1}]}
+        (profile / PID / "mods" / "mod-status.json").write_text(json.dumps(status))
+        monkeypatch.setenv("AOE2DE_PROFILE_PATH", str(profile))
+        mod_graphics.clear()
+    calls = _spied_reach(monkeypatch)
+    try:
+        mod_graphics.set_enabled(True)
+        assert mod_graphics.live()
+        if why == "drawn roots ship no sprite":
+            assert mod_graphics.drawn_roots()
+        assert PENDING not in unit_sprites.sprite_reach()
+        assert unit_sprites._active_mod_reach() == (0, 0, 0, 0)
+        assert unit_sprites._reach_walk is None and not unit_sprites.reach_pending()
+        assert calls == []
+    finally:
+        unit_sprites.set_background_reach(False)
+
+
+PENDING = unit_sprites.PENDING_REACH
+
+
+def test_a_drawn_sprite_mod_still_starts_the_walk(tmp_path, monkeypatch):
+    _tree(tmp_path, monkeypatch)
+    calls = _spied_reach(monkeypatch)
+    try:
+        mod_graphics.set_enabled(True)
+        assert unit_sprites.sprite_reach() == (PENDING,) * 4
+        assert calls == [1]
+        _join_walk()
+    finally:
+        unit_sprites.set_background_reach(False)
 
 
 # -- a data mod's own art (GH #272) ----------------------------------------------

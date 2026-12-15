@@ -265,6 +265,19 @@ def test_the_diplomacy_box_unticked_leaves_the_grid_alone(before_path, tmp_path)
     assert _grid(doc.save(tmp_path / "after.aoe2scenario")) == grid
 
 
+def test_the_units_box_unticked_leaves_units_on_their_slot(before_path, tmp_path) -> None:
+    """AoE2:DE's own Swap Players leaves units in place (TASK-775 sitting); the settings still cross."""
+    doc = _Doc(before_path)
+    units_a, units_b = _units_of(doc.loaded, A), _units_of(doc.loaded, B)
+    food_a, food_b = _field(doc.loaded, "food", A), _field(doc.loaded, "food", B)
+    assert units_a != units_b and food_a != food_b, "the probe's two players differ in both"
+    plan = doc.swap(A, B, SwapOptions(units=False))
+    assert plan.unit_counts == (0, 0) and "unit" not in plan.summary()
+    after = doc.save(tmp_path / "after.aoe2scenario")
+    assert (_units_of(after, A), _units_of(after, B)) == (units_a, units_b)
+    assert (_field(after, "food", A), _field(after, "food", B)) == (food_b, food_a)
+
+
 # -- triggers ---------------------------------------------------------------------
 
 
@@ -507,6 +520,12 @@ def test_unticking_diplomacy_lifts_its_refusal(before_path) -> None:
     loaded = batch_api.load(before_path)
     plan = plan_swap(loaded, A, B, SwapOptions(diplomacy=False), {}, _gates(before_path, diplomacy=False), parse_triggers(loaded))
     assert isinstance(plan, SwapPlan)
+
+
+def test_unticking_units_lifts_their_refusal(before_path) -> None:
+    loaded = batch_api.load(before_path)
+    plan = plan_swap(loaded, A, B, SwapOptions(units=False), {}, _gates(before_path, units=False), parse_triggers(loaded))
+    assert isinstance(plan, SwapPlan) and not plan.writes_to[1]
 
 
 def test_personality_refuses_when_unwritable_or_a_custom_ai_cannot_move(before_path) -> None:

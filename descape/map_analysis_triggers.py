@@ -1,5 +1,6 @@
 """Map Analysis's trigger checks (GH #282): coordinates, Create Object
-spots, completeness, players and triggers that never start.
+spots, completeness, players and triggers that never start (the XS checks
+are descape/map_analysis_xs.py).
 
 Qt-free, like descape/map_analysis.py, whose CHECKS registry lists these.
 Each returns unavailable, never clean, when the Triggers section does not
@@ -23,7 +24,14 @@ from __future__ import annotations
 from AoE2ScenarioParser.datasets.effects import EffectId
 from AoE2ScenarioParser.objects.managers.trigger_manager import get_trigger_referencing_ce
 
-from descape import library_compat, object_catalog, placement_rules, trigger_geometry, trigger_organize, trigger_status
+from descape import (
+    library_compat,
+    object_catalog,
+    placement_rules,
+    trigger_geometry,
+    trigger_organize,
+    trigger_status,
+)
 from descape.map_analysis_types import CheckResult, Finding, Severity, _capped, _read, _trigger_label, triggers_unavailable
 from descape.player_fields import defined_player_ids
 from descape.scenario_io import LoadedScenario, parse_triggers

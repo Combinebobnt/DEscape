@@ -1,0 +1,8 @@
+[31mError:[0m ParseError
+   [38;5;246m╭[0m[38;5;246m─[0m[38;5;246m[[0m/work/xs/unit.xs:4:11[38;5;246m][0m
+   [38;5;246m│[0m
+ [38;5;246m4 │[0m [38;5;249mv[0m[38;5;249mo[0m[38;5;249mi[0m[38;5;249md[0m[38;5;249m [0m[38;5;249mb[0m[38;5;249m([0m[38;5;249m)[0m[38;5;249m [0m[38;5;249m{[0m[38;5;12m}[0m
+ [38;5;240m  │[0m           [38;5;12m┬[0m  
+ [38;5;240m  │[0m           [38;5;12m╰[0m[38;5;12m─[0m[38;5;12m─[0m found } expected 'export', 'extern', 'const', 'static', 'int', 'bool', 'float', 'string', 'vector', 'break', 'continue', 'breakpoint', 'void', 'label', 'goto', 'dbg', '-', '!', 'include', 'if', 'while', 'for', 'switch', 'mutable', 'return', 'rule', '(', 'class', or '}'
+[38;5;246m───╯[0m
+Finished analysing file '/work/xs/unit.xs'.

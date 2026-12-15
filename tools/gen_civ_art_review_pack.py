@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Review pack for per-civ and per-age building art (GH #48): does each owner's
-building draw the architecture and starting age the scenario stores, does
-Gaia keep the Gaia-table art, and is a town centre drawn as one age.
+building draw the architecture and starting age the scenario stores, Gaia's
+included (GH #331), and is a town centre drawn as one age.
 
 Same protocol as tools/gen_review_pack.py (see tools/REVIEW_PACK.md), kept as
 its own script like tools/gen_pasture_review_pack.py. Needs a real AoE2:DE
@@ -52,6 +52,7 @@ TILE_PX = grp.TILE_PX
 EXAMPLES = ROOT / "examples"
 JOAN_2 = "2_Joan_coop_2_v0_15.aoe2scenario"
 OLD_ALLIES = "old-allies-final-v2.aoe2scenario"
+RING75 = "ring75_v0_scx_resaved.aoe2scenario"
 
 HOUSE, BARRACKS, MILL, TOWN_CENTRE = 70, 12, 68, 109
 # DESERT_SAND, under every reference group.
@@ -70,12 +71,12 @@ _SCENES = {
     "s2": (OLD_ALLIES, 7, lambda u: u.unit_const in (HOUSE, MILL) and 160 <= u.x <= 171 and 74 <= u.y <= 80),
     # 3: Joan P4 (Franks, Castle Age): a row of houses.
     "s3": (JOAN_2, 4, lambda u: u.unit_const == HOUSE and 98 <= u.x <= 108 and 46 <= u.y <= 50),
-    # 4: old-allies Gaia (stored Bohemians, Feudal): a cluster of houses.
+    # 4: old-allies Gaia (stored Bohemians, Feudal), drawn in its own art (GH #331): a cluster of houses.
     "s4": (OLD_ALLIES, 0, lambda u: u.unit_const == HOUSE and 103 <= u.x <= 117 and 113 <= u.y <= 116),
     # 5: Joan P4's town centre (Franks, Castle Age).
     "s5": (JOAN_2, 4, lambda u: u.unit_const == TOWN_CENTRE and abs(u.x - 89.0) < 1 and abs(u.y - 24.0) < 1),
-    # 6: old-allies Gaia's Dark Age town centre, the specificity frame.
-    "s6": (OLD_ALLIES, 0, lambda u: u.unit_const == TOWN_CENTRE and abs(u.x - 108.0) < 1 and abs(u.y - 120.0) < 1),
+    # 6: ring75's P1 Dark Age town centre (art (1, 2)), the specificity frame.
+    "s6": (RING75, 1, lambda u: u.unit_const == TOWN_CENTRE and abs(u.x - 89.0) < 1 and abs(u.y - 56.0) < 1),
 }
 
 # reference id -> (consts in a row, (art_civ, age, tech_civ)). Each pair's two sets differ.
@@ -123,18 +124,9 @@ def _dark_town_centre_annexes(real):
     return resolve_entry
 
 
-def _gaia_as_player(real):
+def _gaia_pinned(real):
     def player_art(loaded, pending=None):
-        art = list(real(loaded, pending))
-        from descape import player_fields
-
-        specs = {s.field_id: s for s in player_fields.specs_for(loaded)}
-        values = [
-            player_fields.current_value(loaded, specs[f], 0) if f in specs else None
-            for f in ("civilization", "architecture", "starting_age")
-        ]
-        art[0] = civ_art.resolve(*values)
-        return tuple(art)
+        return (civ_art.GAIA_ART, *real(loaded, pending)[1:])
     return player_art
 
 
@@ -143,7 +135,7 @@ INJECTS = {
     "arch-from-civ": (civ_art, "resolve", _arch_from_civ),
     "age-forced-dark": (civ_art, "art_age", lambda _real: lambda _value: civ_art.DARK_AGE),
     "tc-dark-annexes": (unit_sprites, "resolve_entry", _dark_town_centre_annexes),
-    "gaia-as-player": (civ_art, "player_art", _gaia_as_player),
+    "gaia-pinned": (civ_art, "player_art", _gaia_pinned),
 }
 COARSE_INJECT = "arch-from-civ"
 
@@ -427,7 +419,7 @@ def check() -> None:
         moved = sorted(set(touched) & set(REFERENCE_FRAMES))
         if moved:
             failures.append(f"inject {name}: moved reference frame(s) {moved}")
-        if "whole_2" in touched and name != "gaia-as-player":
+        if "whole_2" in touched:
             failures.append(f"inject {name}: reached the specificity frame whole_2")
         reach[name] = touched
         shown = ", ".join(f"{fid} {px}px/{comp}max" for fid, (px, comp) in sorted(touched.items()))

@@ -105,6 +105,7 @@ class DataModMenu(QObject):
     def build(self, parent_menu: QMenu) -> QMenu:
         """Adds File > Data Mod to `parent_menu`; its items are rebuilt each time it opens."""
         self.menu = parent_menu.addMenu("Data &Mod")
+        self.menu.setObjectName("data_mod_menu")
         self.menu.menuAction().setToolTip(
             "Show the open scenario with a data mod's units and stats, remembered per scenario"
         )

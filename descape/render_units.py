@@ -67,7 +67,11 @@ def _span_start(coord: float, span: int) -> int:
     half-tile grid and are accepted as quantized, and the own-tile invariant
     holds for any float. AoE2:DE's editor was measured drawing off-grid 2x2,
     3x3 and 4x4 buildings consistently with this rule (GH #163, 2026-11-30:
-    .2 rounds down, .37 up; an exact .25 tie was not probed).
+    .2 rounds down, .37 up; an exact .25 tie was not probed): the footprint
+    always, and the art of a building off the half grid or off its span's
+    parity on one axis. A building half a tile off its parity on both axes
+    keeps this footprint but its art draws at the stored point
+    (render_sprites.keeps_stored_point(), TASK-779).
 
     Per axis, not per unit: a gate segment is (4, 1) and takes both branches.
     Applying the half-tile branch to a span-1 axis would move any unit whose
@@ -97,7 +101,10 @@ def _sprite_axis_centre(coord: float, span: int) -> float:
     A span > 1 axis keeps `_span_start(coord, span) + span / 2`, deliberately.
     Building coordinates are exact multiples of 0.5 (measured: 27,320 axis
     values, nothing else), and a building is drawn as a half-tile-quantized
-    slab on purpose, as the game's editor draws an off-grid one (see _span_start). A class-14 doodad's footprint is
+    slab on purpose, as the game's editor draws an off-grid one's footprint
+    (see _span_start). This is the footprint's centre; a building whose
+    art keeps its stored point (render_sprites.keeps_stored_point(), TASK-779) paints there
+    instead. A class-14 doodad's footprint is
     quantized the same way, but its sprite is not: _resolve_unit_sprite keeps
     the stored point for it (_sprite_keeps_own_point, TASK-134), and for the
     visible static objects with a span (shipwrecks, rubble, TASK-277).
@@ -111,13 +118,16 @@ def _sprite_axis_centre(coord: float, span: int) -> float:
 
 def unit_footprint_centre(unit) -> tuple[float, float]:
     """The continuous map point a unit's footprint is drawn centred on:
-    `_sprite_axis_centre` per axis, the expression the sprite anchor uses.
+    `_sprite_axis_centre` per axis.
 
     For anything outside this module that must sit on the drawn footprint
-    (the range ring, GH #200), so the rounding stays in `_span_start` alone.
+    (the range ring, GH #200, which follows the footprint by decision), so
+    the rounding stays in `_span_start` alone.
     The stored coordinate on a span-1 axis and for a building at `tile +
     span/2`; half a tile from it for a building stored on the other parity.
-    Unclamped, so a building hanging off a map edge keeps its true centre."""
+    Unclamped, so a building hanging off a map edge keeps its true centre.
+    Where the art paints is render_sprites.unit_drawn_centre(), which differs from this for
+    a both-axes tie (TASK-779)."""
     span_x, span_y = tile_span(unit.unit_const, NON_BUILDING_SPAN)
     return _sprite_axis_centre(unit.x, span_x), _sprite_axis_centre(unit.y, span_y)
 
@@ -204,8 +214,9 @@ def created_unit_point(unit_const: int, tile_x: int, tile_y: int) -> tuple[float
     span stays at `tile + 0.5`. Measured in game on 1.59: castle (Place
     Foundation), house, barracks and a (4, 1) gate each spawned inside a
     palisade ring round exactly that footprint. `tile + 0.5` for an even
-    span would round half up in `_span_start` and draw it one tile high on
-    both axes. Every non-building keeps `tile + 0.5`: unmeasured. The other
+    span would round half up in `_span_start` and put its footprint one tile
+    high on both axes (its art half a tile off, render_sprites.keeps_stored_point()).
+    Every non-building keeps `tile + 0.5`: unmeasured. The other
     even shapes (diagonal gates, 8x8, mixed 3x2, 2x1) and Return of Rome
     follow the per-axis rule unmeasured.
     """
@@ -227,11 +238,13 @@ def unit_tile_bounds(unit, tile_w: int, tile_h: int) -> tuple[int, int, int, int
 
     **Size comes from the .dat alone, never from position.** The engine and
     the in-game editor both allow a building to sit on the coordinate parity
-    its size does not "expect" (46 of 158 Mills and 32 of 254 Castles in the
-    example corpus do), so deriving the span from where a unit sits would
+    its size does not "expect" (46 span-2 and 32 span-4 building axis values
+    in the example corpus do), so deriving the span from where a unit sits would
     render every off-grid House 3x3 -- exactly the bug this replaced. Position
-    only picks the anchor; an off-grid building is drawn at its true size,
-    quantized to the nearer tile.
+    only picks the anchor; an off-grid building's footprint is drawn at its
+    true size, quantized to the nearer tile. A both-axes tie's art is not
+    quantized (render_sprites.keeps_stored_point(), TASK-779), but these bounds stay the
+    footprint's.
 
     Which .dat field, though, is per-table: a building's span comes from its
     `clearance_size`, a cliff's from its `collision_size` (every cliff const

@@ -194,13 +194,13 @@ def sprite_install(tmp_path, monkeypatch):
         build_sld(4, canvas=unit_sprites.NATIVE_TILE_W)
     )
     # build_sld() varies each frame's colour by its own index, so which angle a
-    # rotation selects is readable straight off the icon's pixels.
+    # rotation selects is readable straight off the icon's pixels: no PLAYERCOLOR, so no tint.
     (graphics / f"{ANGLE_FILE}.sld").write_bytes(
-        build_sld(ANGLE_COUNT, canvas=unit_sprites.NATIVE_TILE_W)
+        build_sld(ANGLE_COUNT, canvas=unit_sprites.NATIVE_TILE_W, playercolor=False)
     )
-    (graphics / f"{WALL_FILE}.sld").write_bytes(build_sld(5, canvas=unit_sprites.NATIVE_TILE_W))
-    (graphics / f"{GATE_FILE}.sld").write_bytes(build_sld(1, colour_base=10))
-    (graphics / f"{GATE_TURNED_FILE}.sld").write_bytes(build_sld(1, colour_base=20))
+    (graphics / f"{WALL_FILE}.sld").write_bytes(build_sld(5, canvas=unit_sprites.NATIVE_TILE_W, playercolor=False))
+    (graphics / f"{GATE_FILE}.sld").write_bytes(build_sld(1, colour_base=10, playercolor=False))
+    (graphics / f"{GATE_TURNED_FILE}.sld").write_bytes(build_sld(1, colour_base=20, playercolor=False))
 
     def entry(const):
         piece = {"unit_id": const, "file_name": FILE_NAME, "angle_count": 4,
@@ -486,9 +486,9 @@ def test_a_flat_icon_draws_the_frame_the_flat_zero_point_selects(sprite_install,
 
     The expectation is DERIVED from the constant rather than hardcoded or
     monkeypatched, so re-measuring the offset against the game moves this test
-    with it and no clear_caches() dance is needed. team_index 0 is GAIA, whose
-    tint is an identity multiply, so the icon's pixels are the decoded frame's
-    own colour with no tint arithmetic in between.
+    with it and no clear_caches() dance is needed. The fixture's frames carry
+    no PLAYERCOLOR layer, so the icon's pixels are the decoded frame's own
+    colour with no tint arithmetic in between.
 
     All four cardinals, because the shift is a rotation of the whole angle set:
     a mutation that happened to agree at one of them is not a fix.

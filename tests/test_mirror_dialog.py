@@ -1204,3 +1204,36 @@ def test_summary_counts_reoriented_objects_apart_from_gates_and_unsquare_spans()
     finally:
         window.edit_history.mark_saved()
         window.close()
+
+
+def _place_cliff(window, unit_const: int, x: float, y: float, frame: int):
+    model = window._ensure_unit_edits()
+    model.begin_unit_edit([0])
+    unit = model.add(player=0, unit_const=unit_const, x=x, y=y, rotation=float(frame), initial_animation_frame=frame)
+    model.commit_unit_edit("Place unit", window.edit_history)
+    window._after_unit_mutation()
+    return unit
+
+
+def test_a_mirrored_cliff_is_written_with_its_image_frame_in_both_fields() -> None:
+    """TASK-045: the game keeps a written cliff frame, so the copy's rotation
+    and initial_animation_frame both carry the reshaped frame, and the summary
+    counts the corner it cannot reshape under mode 3."""
+    from descape import render_units
+
+    window = _mirror_window()
+    try:
+        _place_cliff(window, 268, *render_units.span_anchor(10, 14, 2, 3), frame=6)  # a {N,W} corner, 2x3
+        before = {u.reference_id for u in _units(window)}
+        dialog = _units_dialog(window, 1)
+        assert "1 object(s) reoriented" in dialog.summary_label.text()
+        dialog._on_apply()
+        [image] = [u for u in _units(window) if u.reference_id not in before]
+        assert (image.unit_const, image.rotation, image.initial_animation_frame) == (269, 0.0, 0)
+        window.undo()
+        dialog = _units_dialog(window, 3)
+        assert "1 cliff(s) have no mirrored shape and are copied unchanged" in dialog.summary_label.text()
+        dialog.reject()
+    finally:
+        window.edit_history.mark_saved()
+        window.close()

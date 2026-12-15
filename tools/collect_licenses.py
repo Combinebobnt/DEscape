@@ -70,6 +70,21 @@ def collect(site_packages: Path, out_dir: Path) -> list[str]:
     return missing
 
 
+def collect_xs_check(out_dir: Path) -> Path:
+    """xs-check ships inside AoE2ScenarioParser's wheel with no dist-info of its own."""
+    from descape.xs_check import TESTED_VERSION
+
+    tag = "v" + ".".join(map(str, TESTED_VERSION))
+    header = (
+        "xs-check, the XS linter bundled with AoE2ScenarioParser and run by DEscape's Map Analysis.\n"
+        f"By Alian713, https://github.com/Divy1211/xs-check (tag {tag}), licensed GPL-3.0:\n\n"
+    )
+    out_dir.mkdir(parents=True, exist_ok=True)
+    dest = out_dir / "xs-check-LICENSE"
+    dest.write_text(header + (ROOT / "LICENSE").read_text(encoding="utf-8"), encoding="utf-8")
+    return dest
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     default_site_packages = ROOT / ".venv" / "lib" / "python3.11" / "site-packages"
@@ -93,6 +108,8 @@ def main() -> int:
         raise SystemExit(f"no such site-packages dir: {site_packages}")
 
     missing = collect(site_packages, args.out)
+    if sys.platform != "darwin":  # packaging/descape.spec ships no xs-check there
+        collect_xs_check(args.out)
     if missing:
         print("collect_licenses: no license text or classifier found for:", ", ".join(missing), file=sys.stderr)
         if args.strict:

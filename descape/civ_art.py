@@ -16,7 +16,9 @@ module derives that triple from the scenario's own player fields. Qt-free.
 - `tech_civ` is the civilization's .dat index, never the architecture's:
   the civ whose tech tree and auto techs upgrade the building (Armenians'
   Fortified Church). None (random, unknown) uses the generic upgrades.
-- GAIA is always `GAIA_ART`, so Gaia's buildings keep today's art.
+- GAIA follows its own fields like P1..P8 (GH #331): AoE2:DE's editor draws
+  GAIA's buildings in GAIA's architecture and starting age. A GAIA value that
+  fails to read falls back to `GAIA_ART` for GAIA alone.
 - A Return of Rome file (GH #67) indexes its own .dat's civs: ints 1..17, and
   tokens through `player_fields.ROR_CIVILIZATIONS` (its PERSIAN-CIV is RoR 9,
   not AoE2's Persians). Its ages are stored 2..6 like AoE2's; its table has
@@ -24,7 +26,8 @@ module derives that triple from the scenario's own player fields. Qt-free.
 - A player's unit and building portraits follow `art_civ` too (GH #372,
   `portrait_civ()`): in play AoE2 shows the architecture civ's portrait,
   though its own editor mostly shows the civilization's. Return of Rome
-  measured mixed and follows the same rule (user decision).
+  measured mixed and follows the same rule (user decision). GAIA follows it
+  too (user decision, GH #331).
 - A non-building unit's art (monks, kings, carts, ship sails, the antiquity
   unit lines, TASK-140) is per civ too, keyed per group by `UNIT_ART_KEY`:
   every group follows `art_civ`, as measured in AoE2:DE's editor and in play
@@ -50,7 +53,7 @@ Art = tuple[int | None, int, int | None]
 """(art_civ, age, tech_civ), one player's building art."""
 
 GAIA_ART: Art = (None, 2, None)
-"""(art_civ, age, tech_civ) for GAIA, and for any player whose values resolve nowhere."""
+"""(art_civ, age, tech_civ) of the Gaia table at Dark Age, for any player whose values resolve nowhere."""
 
 MAX_CIV_INDEX = 62
 """The .dat's last civ index (Danes)."""
@@ -164,10 +167,12 @@ def player_art(
 
     game = game_dataset.file_game(loaded)
 
-    specs = {s.field_id: s for s in player_fields.specs_for(loaded) if s.field_id in _FIELDS}
     pending = pending or {}
-    result = [GAIA_ART]
-    for player_id in range(1, PLAYER_COUNT):
+
+    def one(player_id: int) -> Art:
+        specs = {
+            s.field_id: s for s in player_fields.specs_for_player(loaded, player_id) if s.field_id in _FIELDS
+        }
         values = []
         for field_id in _FIELDS:
             overlay = pending.get(field_id, {})
@@ -177,8 +182,13 @@ def player_art(
                 values.append(player_fields.shown_value(loaded, specs[field_id], player_id))
             else:
                 values.append(None)
-        result.append(resolve(*values, game=game))
-    return tuple(result)
+        return resolve(*values, game=game)
+
+    try:
+        gaia = one(0)
+    except (ValueError, TypeError, LookupError):
+        gaia = GAIA_ART  # GAIA's fields were never read for art before TASK-274: a surprise there spares P1..P8
+    return (gaia, *(one(player_id) for player_id in range(1, PLAYER_COUNT)))
 
 
 # Per unit_groups group (TASK-140): in-game probe 2026-12-11, editor and Test; antiquity unprobed, assumed.
@@ -196,7 +206,8 @@ def unit_art_civ(group: str, art_civ: int | None, tech_civ: int | None) -> int |
 
 def portrait_civ(art: Art | None) -> int | None:
     """The civ whose portraits a player shows (GH #372): `art_civ`, the
-    architecture else the civilization; None for GAIA and for no art."""
+    architecture else the civilization, GAIA's included; None when that
+    resolves nowhere and for no art."""
     return None if art is None else art[0]
 
 

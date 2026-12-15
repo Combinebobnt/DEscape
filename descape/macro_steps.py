@@ -38,6 +38,8 @@ TOOL_FIELDS = ("mode", "tool", "options", "picks")
 
 # The brush rows, which a stroke also reads live on every event (the wheel moves them mid-drag, GH #210).
 BRUSH = ("brush_size", "brush_shape", "brush_thickness")
+# The rows a stroke records per event: they can change mid-drag (the wheel's brush size, TASK-793's Facing flip).
+MID_STROKE_OPTIONS = (*BRUSH, "cliff_facing")
 _BEACH = ("auto_beach", "beach_terrain", "beach_width")
 PLANT = ("paint_trees", "paint_eye_candy")
 _UNIT_SHAPE = ("unit_shape_kind", "unit_shape_filled", "unit_shape_spacing", "unit_shape_random")
@@ -56,7 +58,7 @@ TOOL_OPTIONS: dict[str, tuple[str, ...]] = {
     "unit_brush": (*BRUSH, "free_placement", "off_grid", "unit_brush_density", "unit_brush_random"),
     "convert": (*BRUSH, "convert_sources"),
     "eraser": (*BRUSH, "eraser_targets"),
-    "cliff": ("cliff_family", "cliff_piece", "cliff_frame"),
+    "cliff": ("cliff_family", "cliff_piece", "cliff_frame", "cliff_facing"),
     "place_unit": ("free_placement", "off_grid", "place_random", "walls_skip_occupied", "last_wall"),
     "unit_line": ("free_placement", "walls_skip_occupied", "last_wall", "unit_shape_spacing", "unit_shape_random"),
     "unit_shape": ("free_placement", "walls_skip_occupied", "last_wall", *_UNIT_SHAPE),

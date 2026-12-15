@@ -63,7 +63,8 @@ _PAD = 16
 _FIGURE_W, _FIGURE_H = 288, 224
 
 # Footprints: Barracks 60..62 on both axes, town centre 58..61, gate x 60..63 on y 60.
-_BARRACKS = (BARRACKS, 61.0, 61.0)
+# The Barracks sits on its odd span's parity: at (61.0, 61.0) it is a tie whose art leaves the footprint (TASK-779).
+_BARRACKS = (BARRACKS, 61.5, 61.5)
 _TOWN_CENTRE = (TOWN_CENTRE, 60.0, 60.0)
 _GATE = (GATE, 62.0, 60.5)
 
@@ -185,9 +186,9 @@ def _rekeyed(back_on_key):
     own key wherever back_on_key(s, key) holds."""
     real = render_sprites._sprite_columns
 
-    def columns(occupied, key, x0, w, proj):
+    def columns(occupied, key, x0, w, proj, tie=False):
         runs: list[list] = []
-        for anchor, c0, c1, _moved in real(occupied, key, x0, w, proj):
+        for anchor, c0, c1, _moved in real(occupied, key, x0, w, proj, tie):
             a = c0
             while a < c1:
                 strip = (x0 + a - proj.origin_x) // proj.half_w

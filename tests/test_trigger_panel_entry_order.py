@@ -218,12 +218,13 @@ def test_gh213_the_entry_row_ends_in_a_named_glyph_pair() -> None:
         moves = row.itemAt(row.count() - 1).layout()
         assert _row_widgets(moves) == [panel.entry_move_up_button, panel.entry_move_down_button]
         assert moves.spacing() == 2
-        for button, glyph, name in (
-            (panel.entry_move_up_button, "▲", "Move Entry Up"),
-            (panel.entry_move_down_button, "▼", "Move Entry Down"),
+        for button, name in (
+            (panel.entry_move_up_button, "Move Entry Up"),
+            (panel.entry_move_down_button, "Move Entry Down"),
         ):
             assert isinstance(button, QToolButton)
-            assert (button.text(), button.accessibleName()) == (glyph, name)
+            assert button.accessibleName() == name
+            assert not button.icon().isNull()
         # Apart from the trigger row's pair, which an AT-SPI locator finds by name.
         assert panel.trigger_move_up_button.accessibleName() == "Move Up"
     finally:

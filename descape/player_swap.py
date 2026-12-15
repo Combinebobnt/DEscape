@@ -9,8 +9,9 @@ change, and a tool or batch script runs the same code as the viewer.
 
 What swaps:
 
-- Always: the two unit lists (UnitEditModel.swap_players()), every Players
-  mode field (player_fields.specs_for(), less AI type, which Personality
+- With SwapOptions.units: the two unit lists (UnitEditModel.swap_players()).
+  AoE2:DE's own Swap Players leaves every unit on its slot.
+- Always: every Players mode field (player_fields.specs_for(), less AI type, which Personality
   writes), Personality itself and the disabled-object lists.
 - With SwapOptions.diplomacy: the stance grid, as the permutation s swapping
   A and B (new[s(i)][s(j)] = old[i][j] over P1..P8, the diagonal included),
@@ -51,10 +52,11 @@ _NUM_PLAYERS = player_fields.NUM_PLAYERS
 
 @dataclass(frozen=True)
 class SwapOptions:
-    """The dialog's two checkboxes. Both on by default (user decision, 2026-10-28)."""
+    """The dialog's three checkboxes, all on by default (user decisions, 2026-10-28 and 2026-12-11)."""
 
     triggers: bool = True
     diplomacy: bool = True
+    units: bool = True
 
 
 @dataclass(frozen=True)
@@ -113,8 +115,10 @@ class SwapPlan:
         """The dialog's preview line and the status line after a swap."""
         if self.is_empty:
             return f"Nothing differs between P{self.a} and P{self.b}."
-        n_a, n_b = self.unit_counts
-        parts = [f"Moves {n_a} and {n_b} unit{'' if n_a + n_b == 1 else 's'}"]
+        parts = []
+        if self.options.units:
+            n_a, n_b = self.unit_counts
+            parts.append(f"Moves {n_a} and {n_b} unit{'' if n_a + n_b == 1 else 's'}")
         if self.options.triggers:
             n, m = len(self.trigger_writes), len(self.touched_triggers)
             parts.append(f"{n} trigger field{'' if n == 1 else 's'} in {m} trigger{'' if m == 1 else 's'}")
@@ -124,6 +128,7 @@ class SwapPlan:
             d = self.diplomacy_cells
             parts.append(f"{d} diplomacy value{' changes' if d == 1 else 's change'}")
         text = "; ".join(parts) + "."
+        text = text[0].upper() + text[1:]
         if self.unknown_entries:
             k = self.unknown_entries
             text += f" {k} trigger entr{'y' if k == 1 else 'ies'} of an unknown type left as stored."
@@ -273,10 +278,11 @@ def plan_swap(
     plan = SwapPlan(a, b, opts)
     refusals: list[str] = []
 
-    units = loaded.unit_manager.units
-    plan.unit_counts = (len(units[a]), len(units[b]))
-    if any(plan.unit_counts) and not editable.units:
-        refusals.append("this file's units can't be written")
+    if opts.units:
+        units = loaded.unit_manager.units
+        plan.unit_counts = (len(units[a]), len(units[b]))
+        if any(plan.unit_counts) and not editable.units:
+            refusals.append("this file's units can't be written (untick Swap units to swap the rest)")
 
     read_only: list[str] = []
     for spec in player_fields.specs_for(loaded):

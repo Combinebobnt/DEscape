@@ -151,8 +151,8 @@ def _relink(scenario, link: int) -> None:
 
 def _draws(contribution) -> tuple[tuple[int, int], list]:
     """The one anchor key a 1x1 host's contribution has, and its draws."""
-    ((key, draws),) = contribution.by_anchor.items()
-    return key, draws
+    ((key, draws),) = render_sprites.contribution_by_anchor(contribution).items()
+    return key, render_sprites.unpacked(draws)
 
 
 def test_a_host_with_an_occupant_paints_its_flag_after_its_body_at_its_anchor(art):
@@ -171,11 +171,11 @@ def test_the_flag_grows_the_hosts_bbox(art):
     flagged = _resolve(scenario)
     _relink(scenario, -1)
     plain = _resolve(scenario)
-    (key,) = plain.bboxes
-    _, (flag, fx, fy, _, _) = flagged.by_anchor[key]
+    (key,) = render_sprites.contribution_bboxes(plain)
+    _, (flag, fx, fy, _, _) = render_sprites.unpacked(render_sprites.contribution_by_anchor(flagged)[key])
     h, w = flag.rgba.shape[:2]
     flag_box = (fx - flag.hotspot_x, fy - flag.hotspot_y, fx - flag.hotspot_x + w, fy - flag.hotspot_y + h)
-    grown, before = flagged.bboxes[key], plain.bboxes[key]
+    grown, before = render_sprites.contribution_bboxes(flagged)[key], render_sprites.contribution_bboxes(plain)[key]
     assert grown != before
     assert grown == (
         min(before[0], flag_box[0]), min(before[1], flag_box[1]),

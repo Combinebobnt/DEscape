@@ -25,7 +25,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from descape import asset_source, settings, unit_sprites, view_layers, viewer_unit_place
+from descape import asset_source, render_sprites, settings, unit_sprites, view_layers, viewer_unit_place
 from descape.settings_dialog import SettingsDialog
 from testkit.render_family import set_render_global
 
@@ -661,7 +661,7 @@ def _unit_draws(window) -> list:
 
     if isinstance(window._cache, FlatChunkCache):
         return list(window._cache._level_icons(0).values())
-    return [draw for draws in window._cache._level(0).sprites.by_anchor.values() for draw, *_ in draws]
+    return [draw for draws in window._cache._level(0).sprites.by_anchor.values() for draw, *_ in render_sprites.unpacked(draws)]
 
 
 def _draws_mod_green(window) -> bool:

@@ -78,6 +78,10 @@ BLOCK_INSET = 5
 BLOCK_SPAN = 11
 BLOCK_FAR_INSET = 7
 
+# The AoE2 donor's player cameras sit at 60: a shorter side clamps them
+# (clamp_cameras()), which _verify_raw() reads as a changed byte.
+NON_SQUARE_MIN_SIDE = 61
+
 _SIZE_STRUCT = struct.Struct("<ii")
 _F32 = struct.Struct("<f")
 
@@ -300,8 +304,13 @@ def main() -> None:
             validate_map_size(width, height, min_tiles=args.min_tiles)
         except ValueError as e:
             parser.error(str(e))
-        if width != height and args.min_tiles < MIN_MAP_TILES:
-            parser.error(f"--min-tiles is for square sizes only: the non-square markers need a side of {MIN_MAP_TILES} or more")
+        if width != height:
+            if min(width, height) < NON_SQUARE_MIN_SIDE:
+                parser.error(f"{width}x{height}: a non-square size needs each side {NON_SQUARE_MIN_SIDE} or more")
+            try:
+                marker_tiles(width, height)
+            except ValueError as e:
+                parser.error(str(e))
     filled = args.terrain != 0 or args.trees or args.eye_candy or args.game_data != game_dataset.AOE2
     if filled and any(width != height for width, height in args.sizes):
         parser.error("--terrain, --trees, --eye-candy and --game-data are for square sizes only")

@@ -22,6 +22,7 @@ from descape import (
     gc_hold,
     library_compat,
     map_analysis,
+    map_analysis_xs,
     range_overlay,
     ruler,
     scenario_compat,
@@ -56,6 +57,23 @@ from descape.viewer_common import (
 class _ViewerFindMixin:
     """ViewerWindow's Analysis, Find and Replace and rulers (viewer.py's docstring has the split's rules)."""
 
+    def _pending_script_name(self) -> str | None:
+        """The Script filename as edited, None while unedited (the file's own)."""
+        options = self.option_edits
+        return options.current_value("script_name") if options is not None and options.has_script_name_edit else None
+
+    def _check_script_entry(self, trigger_index: int, kind: str, entry_index: int) -> str:
+        """TASK-784: Check Script's result for one Script Call body."""
+        if self.scenario is None:
+            return ""
+        QApplication.setOverrideCursor(Qt.WaitCursor)
+        try:
+            result = map_analysis_xs.check_entry(self.scenario, trigger_index, kind, entry_index, self._pending_script_name())
+            self._script_check_key = self.edit_history.content_key  # any later change clears the result
+            return result
+        finally:
+            QApplication.restoreOverrideCursor()
+
     def _show_analysis(self) -> None:
         """Tools > Map Analysis: a read-only pass, then the modeless results
         dialog. Busy-guarded like load_scenario(): the trigger parse inside
@@ -80,6 +98,7 @@ class _ViewerFindMixin:
                 next_unit_id=units.next_unit_id if units is not None else None,
                 defined_players=self._current_active_players(),
                 foreign_data=self._analysis_foreign_data(),
+                script_name=self._pending_script_name(),
             )
             elapsed = time.perf_counter() - started
         finally:
@@ -513,7 +532,7 @@ class _ViewerFindMixin:
             panel.tag_combo.setCurrentIndex(0)
         panel.reveal_trigger(trigger_index)
         if kind in ("condition", "effect") and entry_index >= 0:
-            panel.select_entry(kind, entry_index)
+            panel.reveal_entry(kind, entry_index)
 
     def _find_follow_preview(self, keys, new_const: int):
         """(FollowPlan or None, note) for an object Replace's confirm. Both models

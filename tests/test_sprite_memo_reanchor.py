@@ -11,8 +11,6 @@ re-anchor actually taken, and the result equal to a fresh build.
 
 from __future__ import annotations
 
-import dataclasses
-
 import numpy as np
 import pytest
 from test_elevation_unit_splice import BASE_ELEVATION, _make_cache, _patch_edit, _place
@@ -95,7 +93,7 @@ def _reuse_problems(memo, new_memo, units) -> list:
         if memo.entries[id(unit)][2] is None:
             continue
         for o, n in zip(_draws_by_unit(memo, unit), _draws_by_unit(new_memo, unit), strict=True):
-            if o[0] is not n[0] or o[0].rgba is not n[0].rgba:
+            if o[0] is not n[0] or o[0][render_sprites.RGBA] is not n[0][render_sprites.RGBA]:
                 problems.append((unit.x, unit.y, type(n[0]).__name__))
     return problems
 
@@ -110,12 +108,12 @@ def test_draped_shared_and_sliced_units_reanchor_to_a_fresh_layer(monkeypatch, s
     style = _Style(sloped, scenario)
     _layer, memo = _walk(style, render_sprites.SpriteMemo())
     drape = _units(scenario)[2][-1]
-    assert memo.entries[id(drape)][2].by_anchor and memo.entries[id(drape)][2].farm_tiles, "the drape lost its art"
+    assert len(memo.entries[id(drape)][2]) > 2 and memo.entries[id(drape)][2][1], "the drape lost its art"
     first, twin = _units(scenario)[1][0], _units(scenario)[2][-2]
-    keys = [{k for k, *_ in memo.entries[id(u)][2].runs()} for u in (first, twin)]
+    keys = [{k for k, *_ in render_sprites.contribution_runs(memo.entries[id(u)][2])} for u in (first, twin)]
     assert keys[0] & keys[1], "the two units on one tile share no anchor"
     moved = [e for u in _all_units(scenario) if memo.entries[id(u)][2] for e in _draws_by_unit(memo, u)]
-    assert any(type(e[0]) is unit_sprites.MovedSlice for e in moved), "nothing sliced"
+    assert any(render_sprites.is_moved(e[0]) for e in moved), "nothing sliced"
     _height_edit(scenario)
     counter, reanchors = _ResolveCounter(monkeypatch), _ReanchorCounter(monkeypatch)
     layer, new_memo = _walk(style, memo)
@@ -125,28 +123,28 @@ def test_draped_shared_and_sliced_units_reanchor_to_a_fresh_layer(monkeypatch, s
 
 
 def _lifted_inject(monkeypatch, name: str) -> None:
-    real = render_sprites._SpriteContribution.lifted
+    real = render_sprites.contribution_lifted
+
+    def is_entry(e) -> bool:
+        return isinstance(e, tuple) and len(e) == 5 and isinstance(e[0], tuple) and isinstance(e[0][0], np.ndarray)
 
     def entry_map(out, fn):
-        return tuple.__new__(type(out), [
-            fn(e) if isinstance(e, tuple) and len(e) == 5 and isinstance(e[0], unit_sprites.SpriteDraw) else e
-            for e in out
-        ])
+        return tuple(fn(e) if is_entry(e) else e for e in out)
 
     def copied_rgba(e):
-        return (dataclasses.replace(e[0], rgba=e[0].rgba.copy()), *e[1:])
+        return ((e[0][0].copy(), *e[0][1:]), *e[1:])
 
     def wrong_key(e):
         d = e[0]
-        return (dataclasses.replace(d, key=(d.key[0] + 1, d.key[1])), *e[1:]) if type(d) is unit_sprites.MovedSlice else e
+        return ((*d[:3], (d[3][0] + 1, d[3][1])), *e[1:]) if render_sprites.is_moved(d) else e
 
     injects = {
-        "stale_y": lambda self, dy, rise: real(self, 0, rise),
-        "stale_rise": lambda self, dy, rise: real(self, dy, self[5][3]),
-        "copied_rgba": lambda self, dy, rise: entry_map(real(self, dy, rise), copied_rgba),
-        "wrong_moved_key": lambda self, dy, rise: entry_map(real(self, dy, rise), wrong_key),
+        "stale_y": lambda c, dy, rise: real(c, 0, rise),
+        "stale_rise": lambda c, dy, rise: real(c, dy, c[5][3]),
+        "copied_rgba": lambda c, dy, rise: entry_map(real(c, dy, rise), copied_rgba),
+        "wrong_moved_key": lambda c, dy, rise: entry_map(real(c, dy, rise), wrong_key),
     }
-    monkeypatch.setattr(render_sprites._SpriteContribution, "lifted", injects[name])
+    set_render_global(monkeypatch, "contribution_lifted", injects[name])
 
 
 @pytest.mark.parametrize("inject", ["stale_y", "stale_rise", "copied_rgba", "wrong_moved_key"])

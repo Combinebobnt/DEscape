@@ -40,6 +40,22 @@ def _report():
     )
 
 
+def test_a_partly_unavailable_check_shows_its_count_and_reason_and_its_rows() -> None:
+    """TASK-784: the XS lint check keeps the rows it found when some scripts went unchecked."""
+    conftest.ensure_qapp()
+    from descape.analysis_dialog import AnalysisDialog
+    from descape.map_analysis import AnalysisReport, CheckResult, Finding
+
+    partial = CheckResult("Lint", (Finding("a body, line 2", "warning"),), unavailable="1 script not checked")
+    dialog = AnalysisDialog()
+    dialog.set_report(AnalysisReport((partial,)), "fixture.aoe2scenario")
+    group = dialog.tree.topLevelItem(0)
+    assert group.text(0) == "Lint (1; unavailable: 1 script not checked)"
+    # TASK-806: a spanned check row doesn't wrap, so a long reason is readable on hover.
+    assert group.toolTip(0) == group.text(0)
+    assert group.childCount() == 1 and group.child(0).text(1) == "a body, line 2"
+
+
 def _window(path: Path = UNITS_FIXTURE):
     from PyQt5.QtWidgets import QApplication
 
@@ -72,8 +88,8 @@ def test_dialog_groups_results_and_navigates_only_located_findings() -> None:
 
     group = tree.topLevelItem(1)
     assert (group.child(1).text(0), group.child(1).text(1)) == ("Info", "no place")
-    assert group.child(1).toolTip(1) == "No map location for this finding"
-    assert group.child(0).toolTip(1) == ""
+    assert group.child(1).toolTip(1) == "no place\n\nNo map location for this finding"
+    assert group.child(0).toolTip(1) == "unit off somewhere"
     tree.itemDoubleClicked.emit(group.child(1), 0)
     tree.itemDoubleClicked.emit(group, 0)
     assert navigated == []
@@ -91,6 +107,42 @@ def test_set_report_replaces_previous_rows() -> None:
     dialog.set_report(report)
     dialog.set_report(report)
     assert dialog.tree.topLevelItemCount() == 3
+    dialog.deleteLater()
+
+
+def test_a_finding_longer_than_the_viewport_wraps_inside_it_and_rewraps_on_resize() -> None:
+    """TASK-806: a long finding grew the column past the dialog's edge, cut mid-sentence."""
+    from PyQt5.QtWidgets import QApplication
+
+    conftest.ensure_qapp()
+    from descape.analysis_dialog import AnalysisDialog
+    from descape.map_analysis import AnalysisReport, CheckResult, Finding
+
+    long = "Script Call duplicate definition: " + " ".join(f"word{i}" for i in range(80))
+    dialog = AnalysisDialog()
+    dialog.set_report(AnalysisReport((CheckResult("Lint", (Finding(long, "warning", tile=(1, 1)), Finding("short", "info"))),)))
+    dialog.show()
+    QApplication.processEvents()
+    tree = dialog.tree
+    long_row, short_row = (tree.topLevelItem(0).child(i) for i in range(2))
+    assert tree.fontMetrics().horizontalAdvance(long) > tree.viewport().width()
+    # The whole text, broken into lines: Qt never wraps a plain-text tooltip.
+    tip = long_row.toolTip(1)
+    assert " ".join(tip.split()) == long and "\n" in tip
+    assert max(map(tree.fontMetrics().horizontalAdvance, tip.splitlines())) < tree.fontMetrics().horizontalAdvance(long) / 2
+
+    def heights():
+        QApplication.processEvents()
+        assert tree.horizontalScrollBar().maximum() == 0
+        assert tree.visualItemRect(long_row).right() < tree.viewport().width()
+        return tree.visualItemRect(long_row).height(), tree.visualItemRect(short_row).height()
+
+    long_height, short_height = heights()
+    assert long_height >= 3 * short_height
+    dialog.resize(dialog.width() * 2, dialog.height())
+    wide_height, _ = heights()
+    assert short_height < wide_height < long_height
+    dialog.close()
     dialog.deleteLater()
 
 
@@ -368,7 +420,7 @@ def test_a_trigger_only_finding_is_navigable_in_the_dialog() -> None:
     dialog = AnalysisDialog(on_navigate=navigated.append)
     dialog.set_report(AnalysisReport((CheckResult("Triggers", (finding,)),)))
     row = dialog.tree.topLevelItem(0).child(0)
-    assert row.toolTip(1) == ""
+    assert row.toolTip(1) == "trigger only"
     dialog.tree.itemDoubleClicked.emit(row, 0)
     assert navigated == [finding]
 
@@ -390,6 +442,33 @@ def test_navigating_to_a_trigger_finding_selects_its_trigger_and_entry_and_centr
         window._navigate_to_finding(Finding("y", "info", trigger_index=1))
         assert window.trigger_panel.current_trigger_index() == 1
         assert centred == [(119, 7)]
+    finally:
+        conftest.close_window(window)
+
+
+def test_a_trigger_entry_finding_scrolls_its_entry_into_view() -> None:
+    """TASK-803: a jump from another mode selected the entry while the entry tree
+    still had its pre-switch size, so the row sat below the settled viewport. The
+    stand-in: the tree tall at the jump and shrunk before the event loop runs."""
+    from PyQt5.QtWidgets import QApplication
+
+    from descape.map_analysis import Finding
+
+    window = conftest.shown_window(1280, 1600)
+    window.load_scenario(TRIGGERS_FIXTURE)
+    try:
+        tree = window.trigger_panel.entry_tree
+        window.mode_combo.setCurrentText("Units")
+        QApplication.processEvents()
+
+        window._navigate_to_finding(Finding("x", "warning", trigger_index=3, trigger_entry=("effect", 6)))
+        item = tree.currentItem()
+        assert window.trigger_panel.current_entry_ref() == ("effect", 6)
+        assert tree.verticalScrollBar().value() == 0, "the stand-in needs the row in view unscrolled"
+        window.resize(1280, 720)
+        QApplication.processEvents()
+        rect, view = tree.visualItemRect(item), tree.viewport().rect()
+        assert view.top() <= rect.top() and rect.bottom() <= view.bottom(), (rect, view)
     finally:
         conftest.close_window(window)
 
@@ -465,6 +544,28 @@ def test_a_unit_added_this_session_is_not_past_the_next_unit_id() -> None:
         window.analysis_action.trigger()
         group, rows = _rows(window._analysis_dialog, "Unit ids")
         assert group.text(0).endswith("(clean)") and rows == []
+    finally:
+        conftest.close_window(window)
+
+
+def test_a_pending_script_filename_edit_reaches_the_analysis(monkeypatch) -> None:
+    """The XS check reads the script file Save would point at, not the parsed name."""
+    from descape import map_analysis
+    from descape.options_model import SCRIPT_NAME_FIELD_ID
+
+    real, seen = map_analysis.analyze, []
+
+    def capture(*args, **kwargs):
+        seen.append(kwargs.get("script_name"))
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(map_analysis, "analyze", capture)
+    window = _window(TRIGGERS_FIXTURE)
+    try:
+        window.analysis_action.trigger()
+        window._ensure_option_edits().set_value(SCRIPT_NAME_FIELD_ID, "renamed")
+        window._analysis_dialog.refresh_button.click()
+        assert seen == [None, "renamed"]
     finally:
         conftest.close_window(window)
 

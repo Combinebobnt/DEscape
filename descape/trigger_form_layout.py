@@ -31,6 +31,7 @@ FULL_HEIGHT = 0
 # to the first free row: the panel's Type… button already shows and changes the type.
 AREA_GRID = "area_grid"
 HINT, FACET_PREVIEW, BUTTON_GRID, INSTRUCTION_PREVIEW = "hint", "facet_preview", "button_grid", "instruction_preview"
+SCRIPT_CHECK = "script_check"
 
 
 def list_type_key(field: str) -> str:

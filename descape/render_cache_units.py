@@ -79,8 +79,10 @@ class _ChunkCacheUnitsMixin:
         not one either: the widening builds the index, which the membership
         splice then reuses rather than building it itself. Also a level with
         deferred elevation work: its layer is behind, and flushing here would
-        read units the caller already moved against pre-edit buckets."""
-        if mip is None or mip not in self.resident_levels() or self._defers_patch(mip):
+        read units the caller already moved against pre-edit buckets. And a
+        pending level holding a provisional layer (TASK-031.108): its chunks
+        make it look resident, but its own layer is the stale one."""
+        if mip is None or mip not in self.resident_levels() or self._defers_patch(mip) or self.has_provisional(mip):
             return True
         _proj, sprites, building_bboxes, _rise, _top = self._unit_level_state(mip)
         if building_bboxes is None:
@@ -175,7 +177,7 @@ class _ChunkCacheUnitsMixin:
                     s.player_id, s.index, s.unit, tree_scale, hero_glow, wall_alpha, fold=self._level_fold(),
                 )
                 if contribution is not None:
-                    for bbox in contribution.bboxes.values():
+                    for bbox in render_sprites.contribution_bboxes(contribution).values():
                         box = _union_bbox(box, bbox)
             if self.unit_filter.matches(s.player_id, s.unit):
                 box = _union_bbox(

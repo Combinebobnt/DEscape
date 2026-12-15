@@ -40,7 +40,8 @@ def test_two_button_rows_sit_below_the_trigger_tree() -> None:
         reorder = [panel.trigger_copy_button, panel.trigger_move_up_button, panel.trigger_move_down_button,
                    panel.section_up_button, panel.section_down_button]
         assert _row_widgets(panel.reorder_buttons) == reorder
-        assert [b.text() for b in reorder[1:]] == ["▲", "▼", "⇈", "⇊"]
+        # TASK-798: drawn arrows, not font glyphs (⇈ and ⇊ depend on the font having them).
+        assert all(b.text() == "" and not b.icon().isNull() for b in reorder[1:])
         assert [b.accessibleName() for b in reorder[1:]] == ["Move Up", "Move Down", "Section Up", "Section Down"]
     finally:
         window.edit_history.mark_saved()
@@ -134,7 +135,8 @@ def test_no_trigger_pane_button_clips_at_the_minimum_width() -> None:
         # GH #213: the entry row. Its push buttons sit below Fusion's 80 px hint
         # on purpose, so the bar is their own fitted minimum, and the label inside it.
         entry_row = [*_row_widgets(panel.entry_buttons), panel.entry_move_up_button, panel.entry_move_down_button]
-        assert [w.text() for w in entry_row] == ["New", "Duplicate", "Delete", "Type…", "▲", "▼"]
+        names = [w.text() or w.accessibleName() for w in entry_row]
+        assert names == ["New", "Duplicate", "Delete", "Type…", "Move Entry Up", "Move Entry Down"]
         right = 0
         for widget in entry_row:
             assert widget.isVisible(), widget.text()

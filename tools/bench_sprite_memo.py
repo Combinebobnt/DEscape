@@ -12,7 +12,10 @@ the art caches warmed by one untimed walk first:
   overrides     render_units._wall_variant_rotation_overrides_uncached(), paid by
                 every walk (the memoized wrapper hides it after the first)
   resolve       _resolve_unit_sprite() for every unit, nothing else
-  merge         re-merging already-resolved contributions into a SpriteLayer
+  merge         re-merging already-resolved contributions into a SpriteLayer,
+                its per-anchor lists left unfrozen
+  freeze        freeze_anchors() over that merge's whole by_anchor (the walk's
+                sliced tail phase, TASK-031.106), timed alone
   key           building a memo key per unit (the bench's own replica of the
                 memo's key)
   memo hit      the real memo walk with every unit a hit
@@ -56,6 +59,18 @@ def _median_ms(fn, repeat: int) -> float:
     return statistics.median(samples)
 
 
+def _median_ms_fresh(make, fn, repeat: int) -> float:
+    """_median_ms() of fn(make()), make() run untimed before each sample (fn consumes its input)."""
+    samples = []
+    for _ in range(repeat):
+        arg = make()
+        gc.collect()
+        t0 = time.perf_counter()
+        fn(arg)
+        samples.append((time.perf_counter() - t0) * 1000)
+    return statistics.median(samples)
+
+
 def _units(scenario):
     for player_id, units in enumerate(scenario.unit_manager.units):
         for i, unit in enumerate(units):
@@ -81,8 +96,9 @@ def _replica_key(scenario, proj, heights, sloped: bool, overrides, player_id, i,
     )
 
 
-def _merge(contributions):
-    """sprite_draws_by_anchor_sliced()'s own accumulation, over a prebuilt list."""
+def _merge(contributions, freeze: bool = True):
+    """sprite_draws_by_anchor_sliced()'s own accumulation, over a prebuilt list,
+    its per-anchor lists frozen to tuples as the walk's tail does unless `freeze` is False."""
     from descape import render_sprites
 
     by_anchor: dict = {}
@@ -92,6 +108,8 @@ def _merge(contributions):
     for contribution in contributions:
         if contribution is not None:
             render_sprites._accumulate_contribution(contribution, by_anchor, bboxes, skip_ids, farm_by_tile)
+    if freeze:
+        render_sprites.freeze_anchors(by_anchor)
     return render_sprites.SpriteLayer(by_anchor=by_anchor, bboxes=bboxes, skip_ids=frozenset(skip_ids), farm_by_tile=farm_by_tile)
 
 
@@ -135,7 +153,8 @@ def _bench_level(scenario, cache, proj, elevations, corner_rise, repeat: int) ->
         "full": _median_ms(full, repeat),
         "overrides": _median_ms(lambda: render_units._wall_variant_rotation_overrides_uncached(scenario), repeat),
         "resolve": _median_ms(resolve_all, repeat),
-        "merge": _median_ms(lambda: _merge(contributions), repeat),
+        "merge": _median_ms(lambda: _merge(contributions, freeze=False), repeat),
+        "freeze": _median_ms_fresh(lambda: dict(_merge(contributions, freeze=False).by_anchor), render_sprites.freeze_anchors, repeat),
         "key": _median_ms(keys, repeat),
     }
 

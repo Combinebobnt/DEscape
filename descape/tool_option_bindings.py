@@ -185,6 +185,7 @@ def build(window: ViewerWindow) -> dict[str, Binding]:
         "cliff_family": _combo("cliff_family", window.cliff_family_combo, first_is_none=True),
         "cliff_piece": _cliff_piece(window),
         "cliff_frame": _spin("cliff_frame", window.cliff_frame_spin),
+        "cliff_facing": _combo("cliff_facing", window.cliff_facing_combo),
         "unit_brush_density": _spin("unit_brush_density", window.unit_brush_density_spin),
         "unit_brush_random": _check("unit_brush_random", window.unit_brush_random_check),
         "unit_shape_kind": _combo("unit_shape_kind", window.unit_shape_kind_combo),

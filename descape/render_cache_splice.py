@@ -902,7 +902,7 @@ def _reanchor_units(
             )
             if contribution is not None:
                 render_sprites._accumulate_contribution(contribution, by_anchor, bboxes, skip_ids, farm_by_tile)
-                touched_keys.update(key for key, _bbox, _start, _stop in contribution.runs())
+                touched_keys.update(key for key, _bbox, _start, _stop in render_sprites.contribution_runs(contribution))
 
     # Phase 3: render_sprites.merge_sprite_bboxes()'s per-key union, over the touched keys only.
     for key in touched_keys:
@@ -916,4 +916,6 @@ def _reanchor_units(
 
     if sprites is None:
         return None
+    # Phase 2 merged only into touched keys, each thawed to a fresh list; the old layer is untouched.
+    render_sprites.freeze_anchors(by_anchor, touched_keys)
     return replace(sprites, by_anchor=by_anchor, bboxes=bboxes, skip_ids=frozenset(skip_ids), farm_by_tile=farm_by_tile)

@@ -71,7 +71,7 @@ def _normalized(layer: render_sprites.SpriteLayer):
     by_anchor = {
         key: [
             (type(d), getattr(d, "key", None), d.rgba.shape, d.rgba.tobytes(), d.hotspot_x, d.hotspot_y, x, y, rise, order)
-            for d, x, y, rise, order in draws
+            for d, x, y, rise, order in ((render_sprites.unpack(e[0]), *e[1:]) for e in draws)
         ]
         for key, draws in layer.by_anchor.items()
     }
@@ -320,7 +320,7 @@ def test_a_reused_id_with_a_different_unit_is_a_miss(monkeypatch):
     _layer, memo = _walk(style, render_sprites.SpriteMemo())
     target = _units(scenario)[1][0]
     _unit, key, _contribution = memo.entries[id(target)]
-    bogus = render_sprites._SpriteContribution(skip_id=id(target), by_anchor={}, bboxes={}, farm_tiles={})
+    bogus = render_sprites.make_contribution(id(target), {}, {}, {})
     memo.entries[id(target)] = (Unit(target.x, target.y, CONST), key, bogus)
     counter = _ResolveCounter(monkeypatch)
     layer, _ = _walk(style, memo)
@@ -333,30 +333,31 @@ def test_a_contribution_keeps_its_anchors_bboxes_and_farms_in_order():
     draws = {(5, 4): [("a", 1, 2, 3, 0.5), ("b", 1, 2, 3, 0.5)], (3, 9): [("c", 4, 5, 6, -1.0)]}
     boxes = {(5, 4): (0, 0, 8, 8), (3, 9): (1, 2, 3, 4)}
     farms = {(7, 7): (None, (1, 2, 3), 0)}
-    c = render_sprites._SpriteContribution(skip_id=42, by_anchor=draws, bboxes=boxes, farm_tiles=farms)
-    assert (c.skip_id, c.by_anchor, c.bboxes, c.farm_tiles) == (42, draws, boxes, farms)
-    assert list(c.by_anchor) == list(c.bboxes) == [(5, 4), (3, 9)]
-    farm_only = render_sprites._SpriteContribution(skip_id=1, by_anchor={}, bboxes={}, farm_tiles=farms)
-    assert farm_only.by_anchor == {} and farm_only.farm_tiles == farms
-    assert not render_sprites._SpriteContribution(skip_id=1, by_anchor=draws, bboxes=boxes, farm_tiles={}).farm_tiles
+    c = render_sprites.make_contribution(42, draws, boxes, farms)
+    assert type(c) is tuple
+    got = (c[0], render_sprites.contribution_by_anchor(c), render_sprites.contribution_bboxes(c), render_sprites.contribution_farm_tiles(c))
+    assert got == (42, draws, boxes, farms)
+    assert list(render_sprites.contribution_by_anchor(c)) == list(render_sprites.contribution_bboxes(c)) == [(5, 4), (3, 9)]
+    farm_only = render_sprites.make_contribution(1, {}, {}, farms)
+    assert render_sprites.contribution_by_anchor(farm_only) == {}
+    assert render_sprites.contribution_farm_tiles(farm_only) == farms
+    assert render_sprites.make_contribution(1, draws, boxes, {})[1] == ()
 
 
-def test_the_memo_holds_no_per_unit_containers_and_survives_a_mutated_layer():
+def test_the_memo_holds_no_per_unit_containers():
     """Each memo contribution is one flat tuple of shared entries (TASK-031.86: the
-    per-unit dicts and lists were most of what a full collection walked), and changing
-    a merged layer list never reaches the memo."""
+    per-unit dicts and lists were most of what a full collection walked), and a built
+    layer's values are tuples (TASK-031.106), so nothing can mutate them; the no-alias
+    merge is pinned in test_sprite_anchor_freeze.py."""
     scenario = _scenario()
     style = _Style(False, scenario)
     layer, memo = _walk(style, render_sprites.SpriteMemo())
     contributions = [c for _unit, _key, c in memo.entries.values() if c is not None]
-    assert any(c.by_anchor for c in contributions) and any(c.farm_tiles for c in contributions)
+    assert any(len(c) > 2 for c in contributions) and any(c[1] for c in contributions)
     for c in contributions:
+        assert type(c) is tuple and type(c[1]) is tuple, c
         assert not any(isinstance(x, (dict, list)) for x in c[2:]), c
-        assert c.farm_tiles or c.farm_tiles is render_sprites._NO_ENTRIES
-    for entries in layer.by_anchor.values():
-        entries.clear()
-    rewalked, _ = _walk(style, memo)
-    assert _normalized(rewalked) == _normalized(_fresh(style))
+    assert all(type(entries) is tuple for entries in layer.by_anchor.values())
 
 
 def test_no_memo_returns_the_layer_alone():
@@ -570,7 +571,7 @@ def _raise_all(s, by=1):
 
 def _draws_by_unit(memo, unit):
     contribution = memo.entries[id(unit)][2]
-    return [e for _key, _bbox, start, stop in contribution.runs() for e in contribution[start:stop]]
+    return [e for _key, _bbox, start, stop in render_sprites.contribution_runs(contribution) for e in contribution[start:stop]]
 
 
 @pytest.mark.parametrize("sloped", [False, True], ids=["stepped", "sloped"])
@@ -587,7 +588,7 @@ def test_a_height_only_edit_reanchors_every_unit_without_resolving(monkeypatch, 
     _layer, memo = _walk(style, render_sprites.SpriteMemo())
     if multi_tile:
         moved = [e for u in _units(scenario)[1][:1] for e in _draws_by_unit(memo, u)]
-        assert any(type(e[0]) is unit_sprites.MovedSlice for e in moved), "the fixture must slice"
+        assert any(render_sprites.is_moved(e[0]) for e in moved), "the fixture must slice"
     _raise_all(scenario)
     scenario.map_manager.get_tile(60, 60).elevation += 1  # under the fractional-point unit
     counter = _ResolveCounter(monkeypatch)
@@ -674,15 +675,15 @@ def test_lifted_moves_only_y_and_rise():
     draws = {(5, 4): [("a", 1, 2, 3, 0.5), ("b", 7, 8, 3, 0.25)], (3, 9): [("c", 4, 5, 3, -1.0)]}
     boxes = {(5, 4): (0, 0, 8, 8), (3, 9): (1, 2, 3, 4)}
     farms = {(7, 7): (None, (1, 2, 3), 0)}
-    c = render_sprites._SpriteContribution(skip_id=42, by_anchor=draws, bboxes=boxes, farm_tiles=farms)
-    lifted = c.lifted(-5, 9)
-    assert type(lifted) is render_sprites._SpriteContribution
-    assert lifted.skip_id == 42 and lifted.farm_tiles is c.farm_tiles
-    assert lifted.by_anchor == {
+    c = render_sprites.make_contribution(42, draws, boxes, farms)
+    lifted = render_sprites.contribution_lifted(c, -5, 9)
+    assert type(lifted) is tuple
+    assert lifted[0] == 42 and lifted[1] is c[1]
+    assert render_sprites.contribution_by_anchor(lifted) == {
         (5, 4): [("a", 1, -3, 9, 0.5), ("b", 7, 3, 9, 0.25)], (3, 9): [("c", 4, 0, 9, -1.0)],
     }
-    assert lifted.bboxes == {(5, 4): (0, -5, 8, 3), (3, 9): (1, -3, 3, -1)}
-    assert c.by_anchor == draws, "the original must stay untouched"
+    assert render_sprites.contribution_bboxes(lifted) == {(5, 4): (0, -5, 8, 3), (3, 9): (1, -3, 3, -1)}
+    assert render_sprites.contribution_by_anchor(c) == draws, "the original must stay untouched"
 
 
 @pytest.mark.parametrize("sloped", [False, True], ids=["stepped", "sloped"])

@@ -481,10 +481,11 @@ class _ViewerToolbarMixin:
         if self._current_tool in overflow_ids:
             label = _TOOL_LABELS.get(self._current_tool, self._current_tool)
             self.more_tools_button.setText(f"{label} ▾")
-            new_icon = ui_icons.tool_icon(self._current_tool)
+            name = ui_icons.TOOL_ICONS[self._current_tool]
         else:
             self.more_tools_button.setText("More Tools ▾")
-            new_icon = ui_icons.icon(ui_icons.WINDOW_ICONS["more_tools_button"])
+            name = ui_icons.WINDOW_ICONS["more_tools_button"]
+        new_icon = ui_icons.toolbar_icon(name, ui_icons.toolbar_faces(self.main_toolbar))
         # setIcon() always relayouts the toolbar, and this runs on every resize.
         if new_icon.cacheKey() != self.more_tools_button.icon().cacheKey():
             self.more_tools_button.setIcon(new_icon)
@@ -1105,6 +1106,13 @@ class _ViewerToolbarMixin:
         self.cliff_frame_spin.setEnabled(False)  # re-gated by _update_tool_enabled()
         self.cliff_frame_spin.valueChanged.connect(self._update_cliff_preview)
         self.cliff_frame_param_action = param_toolbar.addWidget(self.cliff_frame_spin)
+        self.cliff_facing_label_action = param_toolbar.addWidget(QLabel(" Facing: "))
+        self.cliff_facing_combo = QComboBox()
+        for label in ("Front", "Back"):
+            self.cliff_facing_combo.addItem(label, label.lower())
+        self.cliff_facing_combo.setEnabled(False)  # re-gated by _update_tool_enabled()
+        self.cliff_facing_combo.currentIndexChanged.connect(self._on_cliff_facing_changed)
+        self.cliff_facing_param_action = param_toolbar.addWidget(self.cliff_facing_combo)
 
         self.cliff_preview_label = QLabel()
         preview_side = param_row_spacer.height()

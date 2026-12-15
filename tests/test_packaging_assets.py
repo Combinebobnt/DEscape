@@ -30,10 +30,11 @@ def test_app_icon_is_256x256_rgba_png() -> None:
         assert img.mode == "RGBA"
 
 
-@pytest.mark.parametrize("platform", ["win32", "linux", "darwin"])
-def test_frozen_exe_icon_is_windows_only(monkeypatch, platform):
+def _run_spec(monkeypatch, platform: str) -> tuple[dict, dict]:
+    """Run packaging/descape.spec under `platform` with PyInstaller stubbed: (EXE kwargs, collect_data_files kwargs by package)."""
+    collected: dict = {}
     hooks = ModuleType("PyInstaller.utils.hooks")
-    hooks.collect_data_files = lambda *args, **kwargs: []
+    hooks.collect_data_files = lambda package, **kwargs: collected.setdefault(package, kwargs) and []
     hooks.collect_submodules = lambda *args, **kwargs: []
     monkeypatch.setitem(sys.modules, "PyInstaller.utils.hooks", hooks)
     monkeypatch.setattr(sys, "path", sys.path.copy())
@@ -50,7 +51,25 @@ def test_frozen_exe_icon_is_windows_only(monkeypatch, platform):
         "EXE": exe,
         "COLLECT": lambda *args, **kwargs: None,
     })
+    return exe_args, collected
+
+
+@pytest.mark.parametrize("platform", ["win32", "linux", "darwin"])
+def test_frozen_exe_icon_is_windows_only(monkeypatch, platform):
+    exe_args, _ = _run_spec(monkeypatch, platform)
     assert exe_args["icon"] == (str(ROOT / "descape" / "app_icon.png") if platform == "win32" else None)
+
+
+@pytest.mark.parametrize(("platform", "kept"), [("win32", {"xs-check.exe"}), ("linux", {"xs-check"}), ("darwin", set())])
+def test_the_bundle_keeps_only_its_own_platforms_xs_check(monkeypatch, platform, kept):
+    """Map Analysis's XS check runs the bundled binary; a missing one makes it unavailable in the frozen app."""
+    with monkeypatch.context() as patch:
+        _, collected = _run_spec(patch, platform)
+    excludes = collected["AoE2ScenarioParser"]["excludes"]
+    hooks = pytest.importorskip("PyInstaller.utils.hooks")
+    names = {Path(src).name for src, dest in hooks.collect_data_files("AoE2ScenarioParser", excludes=excludes) if "xs-check" in dest}
+    assert names == kept
+    assert any(Path(src).name == "structure.json" for src, _ in hooks.collect_data_files("AoE2ScenarioParser", excludes=excludes))
 
 
 def test_windows_icon_conversion_preserves_pixels_and_sizes(tmp_path):
@@ -86,3 +105,13 @@ def test_frozen_self_check_lists_every_legacy_structure() -> None:
     )
     shipped = sorted(p.parent.name[1:] for p in (ROOT / "descape" / "versions" / "legacy").glob("v*/structure.json"))
     assert sorted(listed) == shipped
+
+
+def test_xs_check_licence_names_its_source_and_carries_the_gpl(tmp_path):
+    """The xs-check binary has no dist-info, so the dist-info walk alone would ship it without a licence."""
+    from descape.xs_check import TESTED_VERSION
+    from tools import collect_licenses
+
+    text = collect_licenses.collect_xs_check(tmp_path).read_text(encoding="utf-8")
+    assert "https://github.com/Divy1211/xs-check" in text and "v" + ".".join(map(str, TESTED_VERSION)) in text
+    assert "GNU GENERAL PUBLIC LICENSE" in text and "Version 3" in text

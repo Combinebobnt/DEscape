@@ -590,7 +590,7 @@ def test_an_elevate_stroke_end_queues_a_flush_job_and_the_load_warm_waits_for_it
 
         assert cache._source_gen == gen, "the splice fell back -- vacuous"
         assert cache._levels[other].pending_elev, "the other level deferred nothing -- vacuous"
-        assert other in [mip for mip, _job, _notify in window._level_warmer._queue], "no flush job queued"
+        assert other in [mip for mip, _job, _notify, *_ in window._level_warmer._queue], "no flush job queued"
         assert not [c for c in calls if c[0] == other], "a load warm was queued for a pending level"
         assert window._load_warmer._mip != other
 

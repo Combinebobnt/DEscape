@@ -109,6 +109,8 @@ def test_a_markers_badge_follows_its_owner_and_gaia_stays_grey():
     assert not np.array_equal(blue, red)
     main, _cov, _hx, _hy = editor_markers.marker_layers("blocker", 32)
     assert np.array_equal(gaia, main), "GAIA is white, so its badge must come back untinted"
+    grey = unit_sprites.marker_for("blocker", 7, 32).rgba
+    assert int(gaia[2, 32, 0]) - int(grey[2, 32, 0]) > 60, "the grey player's badge must not read as GAIA's"
     # The centre of the badge takes the owner's hue; the symbol's white does not.
     badge_px = blue[2, 32]
     assert badge_px[2] > badge_px[0] and badge_px[2] > badge_px[1]

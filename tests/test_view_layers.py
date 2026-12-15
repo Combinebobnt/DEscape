@@ -498,7 +498,7 @@ def _sprite_shapes(scn, *, tree_scale: float) -> dict[tuple[int, int], tuple[int
     real SpriteLayer the caches composite."""
     elevations, proj = render_iso.elevations_and_proj(scn)
     layer = render_sprites.sprite_draws_by_anchor(scn, proj, elevations, tree_scale=tree_scale)
-    return {tile: draws[0][0].rgba.shape[:2] for tile, draws in layer.by_anchor.items()}
+    return {tile: draws[0][0][render_sprites.RGBA].shape[:2] for tile, draws in layer.by_anchor.items()}
 
 
 def test_small_trees_shrinks_a_tree_and_leaves_every_other_unit_alone(fake_trees) -> None:
@@ -525,7 +525,9 @@ def test_tree_scale_of_one_is_byte_identical_to_omitting_the_argument(fake_trees
     passed = render_sprites.sprite_draws_by_anchor(scn, proj, elevations, tree_scale=1.0)
     assert omitted.bboxes == passed.bboxes
     for tile, draws in omitted.by_anchor.items():
-        for (draw, px, py, _rise, _order), (pdraw, ppx, ppy, _prise, _porder) in zip(draws, passed.by_anchor[tile], strict=True):
+        for (draw, px, py, _rise, _order), (pdraw, ppx, ppy, _prise, _porder) in zip(
+            render_sprites.unpacked(draws), render_sprites.unpacked(passed.by_anchor[tile]), strict=True
+        ):
             assert (px, py) == (ppx, ppy)
             assert np.array_equal(draw.rgba, pdraw.rgba)
 
@@ -574,7 +576,7 @@ def test_small_trees_survives_a_unit_splice(fake_trees) -> None:
 
     level = cache._level(0)
     assert (4, 4) not in level.sprites.by_anchor
-    assert level.sprites.by_anchor[(6, 6)][0][0].rgba.shape[:2] == shrunk
+    assert level.sprites.by_anchor[(6, 6)][0][0][render_sprites.RGBA].shape[:2] == shrunk
 
 
 @pytest.mark.parametrize("build", [_iso_cache, _sloped_cache], ids=["Stepped", "Sloped"])
@@ -690,8 +692,8 @@ def _wall_layer(scn, **kwargs) -> render_sprites.SpriteLayer:
 
 def _draws_equal(a, b) -> bool:
     return len(a) == len(b) and all(
-        (pa[1:], pa[0].hotspot_x, pa[0].hotspot_y) == (pb[1:], pb[0].hotspot_x, pb[0].hotspot_y)
-        and np.array_equal(pa[0].rgba, pb[0].rgba)
+        (pa[1:], pa[0][1:]) == (pb[1:], pb[0][1:])
+        and np.array_equal(pa[0][0], pb[0][0])
         for pa, pb in zip(a, b, strict=True)
     )
 
@@ -706,7 +708,7 @@ def test_translucent_walls_fades_walls_and_gates_and_leaves_every_other_unit_alo
 
     assert _draws_equal(plain.by_anchor[NON_WALL_TILE], styled.by_anchor[NON_WALL_TILE])
     for tile in (WALL_TILE, *gate_tiles):
-        draw, styled_draw = plain.by_anchor[tile][0][0], styled.by_anchor[tile][0][0]
+        draw, styled_draw = (render_sprites.unpack(layer.by_anchor[tile][0][0]) for layer in (plain, styled))
         assert styled_draw.rgba.shape == draw.rgba.shape, tile
         assert int(styled_draw.rgba[..., 3].max()) == 128, tile
 
@@ -755,7 +757,7 @@ def test_translucent_walls_survives_a_unit_splice(fake_walls) -> None:
 
     level = cache._level(0)
     assert WALL_TILE not in level.sprites.by_anchor
-    assert np.array_equal(level.sprites.by_anchor[(6, 6)][0][0].rgba, styled.rgba)
+    assert np.array_equal(level.sprites.by_anchor[(6, 6)][0][0][render_sprites.RGBA], styled[render_sprites.RGBA])
 
 
 @pytest.mark.parametrize("build", [_iso_cache, _sloped_cache], ids=["Stepped", "Sloped"])

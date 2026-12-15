@@ -196,8 +196,8 @@ the rest. The proxy is never written: `write_scenario()` and
 `build_patched_body()` raise `CompatReadOnly` for it. Terrain and elevation
 may be written only when the file's map settings and units both read under
 the known structure (`scenario_compat.terrain_writable()`), and then only
-through `scenario_compat.write_compat()`, which Save, Save As, autosave and
-Tools > Launch in AoE2:DE call for such a document. It writes the original file: its own header, its
+through `scenario_compat.write_compat()`, which Save, Save As and autosave
+call for such a document. It writes the original file: its own header, its
 own body with only each tile's `terrain_id`, elevation and layer patched at
 the scanned grid (`scenario_write.patch_tiles()`, the same packer as the
 normal writer), and its trailing bytes, everything else verbatim; with no
@@ -230,9 +230,9 @@ bytes. `check_destination()` refuses an `.aoe2scenario` name for such a
 document, and the mirror image, a `.scn`/`.scx`/`.scx2` name (any case)
 for every other document (`refuse_legacy_suffix()`), so no writer that runs
 it (Save, Save As, autosave, `batch_api.save()`, Convert to
-.aoe2scenario's Save As, `scenario_compat.write_compat()`, Launch in
-AoE2:DE) puts DE bytes over an older game's original. An HD Edition
-header-3 file (`scenario_format.HD_DE`), which HD saves as `.scx` as well
+.aoe2scenario's Save As, `scenario_compat.write_compat()`) puts DE bytes
+over an older game's original. An HD Edition header-3 file
+(`scenario_format.HD_DE`), which HD saves as `.scx` as well
 as `.aoe2scenario`, may still save as `.scx`, never `.scn` or `.scx2`. An
 AoE2:DE file that was only renamed to `.scx` is refused on plain Save too
 (nothing tells its DE bytes apart from a script's DE bytes aimed at an
@@ -419,7 +419,24 @@ verbatim (`AGENTS.md`'s GAIA rule). The exceptions, in `AGENTS.md`'s order:
   other axis iff `swaps_axes()`, the cd middle's two plain decks verbatim.
   The ab broken 1x1 and the cd rails have no row and keep their frame.
   The mole and the 2x2 wooden bridges (no `b` art) keep their const and
-  are reported as kept. Every other
+  are reported as kept. A cliff (TASK-045; AoE2:DE keeps a written cliff
+  frame) takes its footprint-true shape image through
+  `mirror_tools.reorient_cliff()` (`descape/cliff_mirror.py`): its arms go
+  through the element's linear part and its nominal footprint is transposed
+  under an axis swap, so its blocked tiles mirror exactly and each leg keeps
+  its tall or thin type. The frame is written to `rotation` and
+  `initial_animation_frame` together, as a literal integer, and the const
+  is the same family's piece whose real span is the image footprint and
+  whose suffix the shape table gives that frame. Only under a D4 element
+  (an angular mode's `r2` and `a` included): every other angular element
+  copies a cliff verbatim, as before. Where there is no image the cliff is
+  copied unchanged and listed in `cliffs_unmapped`: the eight corner frames
+  under `mx`, `my`, `r` and `r3`, a frame outside the table, Short Marble
+  Cliff 1 under an axis swap, an image frame the family lacks, and
+  Limestone's caps 16, 19, 21 and 22 (their own screen flips did not
+  match). Ranking wins over Sand's two sub-groups (CLF01..08 and the full
+  family share one graphic). A pasted region's turn and a selection's still copy every cliff
+  verbatim. Every other
   rotation, VARIANT and INERT alike, is copied verbatim; a longhouse's
   index is a roof style its two orientations share.
   The angular modes (3-way, 6-way rotational, 6-way reflective: tile-space
@@ -452,8 +469,12 @@ verbatim (`AGENTS.md`'s GAIA rule). The exceptions, in `AGENTS.md`'s order:
   `descape/unit_variant.py` calls cyclable: VARIANT, at least two real
   variants, and not a wall, cliff or gate. Those three are excluded by const
   set (never by `unit.class_`, which would also drop Mole)
-  because the game re-derives their index from neighbours, so a written
-  value would be overridden. It always writes a literal integer index: every
+  because a wall's or cliff's index has to agree with its neighbours and a
+  gate's orientation lives in its const. The game re-derives a wall's index
+  from its neighbours, so a written value would be overridden; it keeps a
+  written cliff frame as it is (checked in-game: a deliberately wrong frame
+  survived the AoE2:DE editor's open and save), so a cycled cliff would
+  stay wrong there too. It always writes a literal integer index: every
   corpus placement on a cyclable const stores one, never the radian form
   (one const outside the corpus breaks this, see *What the game rewrites on
   save* below). Under AoE2 it writes the same index to
@@ -561,9 +582,11 @@ verbatim (`AGENTS.md`'s GAIA rule). The exceptions, in `AGENTS.md`'s order:
   size (`cliff_chain.erase_rewrites()`, through
   `erase_rewrites_for_units()`), hidden survivors included. Else it is
   left alone, and for a stroke none is rewritten if the map's units
-  changed during its drag. Allowed for the wall
-  bullet's reason: the value is derived from the neighbours the piece now
-  has, where an author-picked one is not.
+  changed during its drag. Allowed because the value is derived from the
+  neighbours the piece now has, where an author-picked one is not. Unlike
+  a wall's, it does not converge with a game re-derivation: AoE2:DE keeps
+  a written cliff frame as it is (checked in-game), so this rewrite is what
+  joins the run there.
 - *Replace* (Edit > Find and Replace, GH #144, and its recorded macro step,
   GH #321), via
   `UnitEditModel.replace_type()`, which changes a unit's const (see the
@@ -826,9 +849,9 @@ wall's 0, 2.0944 and 4.1888 are neither encoding `variant_index()` reads.
   through `add()`, never into a legacy one.
   `tests/test_id_map.py`.
 - Map mirroring is not an exception to this rule: it never changes a placed
-  gate's or object's const, it `add()`s a *new* one whose const comes from
-  `mirror_tools.reorient_gate_const()` or `reorient_object_const()` and
-  whose anchor is re-derived from that sibling's own span.
+  gate's, object's or cliff's const, it `add()`s a *new* one whose const comes from
+  `mirror_tools.reorient_gate_const()`, `reorient_object_const()` or
+  `reorient_cliff()` and whose anchor is re-derived from that piece's own span.
 - A pasted region's turn (GH #197) is not an exception either, for the
   same reason: the turned block is re-pasted as *new* units, and a gate's
   const comes from `reorient_gate_const()`, an object's from
@@ -864,25 +887,30 @@ id. A script's `editor.add_unit()` passes no id and always mints. Pinned by
 Measured by opening the generated test map
 (`tests/fixtures/test_map_240x240.aoe2scenario`) in the AoE2:DE 1.59 editor
 and saving it (`tests/fixtures/test_map_game_resave.aoe2scenario`,
-2026-10-17), paired unit by unit with the map it was saved from. Each
+2026-10-17, refreshed 2026-12-10), paired unit by unit with the map it was
+saved from. Each
 rewrite is one of two kinds: the game's own normalization, which needs
 nothing here, or a value DEscape wrote that the game replaces, which is
 fixed, refused or explained in the app. A rewrite a later save shows that
 is not listed here is a new finding.
 
-- **Objects deleted.** 212 units, 211 of them player-owned: 209 wild
-  animals, birds, relics and Others the editor lists for GAIA only, which
-  Place Unit and every owner change already give to GAIA alone
-  (`unit_kind.owner_refused()`), Ruins 345, now GAIA-only too, and Hidden
-  Outlaw 158 (Player 1); plus FLARE3 332, owned by GAIA. 158 and 332 are
-  editor-hidden objects, and the rule leaves them as they are.
+- **Objects deleted.** In 2026-10-17's save, 212 units, 211 of them
+  player-owned: 209 wild animals, birds, relics and Others the editor lists
+  for GAIA only, which Place Unit and every owner change already give to
+  GAIA alone (`unit_kind.owner_refused()`), Ruins 345, now GAIA-only too,
+  and Hidden Outlaw 158 (Player 1); plus FLARE3 332, owned by GAIA. The test
+  map now places those 209 and 345 as GAIA, and the 2026-12-10 save kept
+  them and 332, deleting only 158 and the Player 2 and 3 eye candy (818,
+  1358, 1366). 158 and 332 are editor-hidden objects, and the rule leaves
+  them as they are.
 - **Variant frames.** Every .dat type 10 variant placement got
   `initial_animation_frame` equal to its `rotation`; types 20, 30 and 80 kept
   their frame. DEscape now writes it that way (*Cycle Variant* above). Two
   Horses (1869, an ANGLE const) got frames 49 and 54: normalization.
 - **Packed Town Center 444.** Its three rotations (0.0, 8.0, 15.0) came back
-  as 4, 0 and 5 sixteenths of a turn in radians, not a function of the value
-  written. A value the game replaces. That contradicts *Cycle Variant*'s
+  as 4, 0 and 5 sixteenths of a turn in radians, and as 3, 10 and 3 in the
+  2026-12-10 save of the same values: not a function of the value written.
+  A value the game replaces. That contradicts *Cycle Variant*'s
   "every corpus placement on a cyclable const stores a literal", which holds
   for the corpus only: 444 has no corpus placement.
 - **Lone walls and towers, 0.0 to 2.0.** 9 lone walls (the tower index 2) and

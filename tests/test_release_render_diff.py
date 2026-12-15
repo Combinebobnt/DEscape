@@ -20,6 +20,7 @@ Corpus-marked: it needs the real examples/, an install via AOE2DE_INSTALL_PATH
 from __future__ import annotations
 
 import dataclasses
+import os
 import subprocess
 import tempfile
 from pathlib import Path
@@ -35,6 +36,9 @@ pytestmark = pytest.mark.corpus
 tool = conftest.load_verify_module("release_render_diff")
 
 MATCH_PCTS = (25, 50, 100, 200)
+# Render subprocesses per item, about 4 across the whole xdist run rather than 4 per worker:
+# each holds up to 1.5 GB with the install's art, and 4 per worker overran a 24 GiB memory cap.
+JOBS = max(1, 4 // int(os.environ.get("PYTEST_XDIST_WORKER_COUNT", "1")))
 # Files outside the corpus subset, the controls' and the tool's own: no scenario_path cell renders them, so they get a match test.
 EXTRA_FILES = sorted(({file for _inject, file, _configs in tool.controls()} - set(tool.CORPUS_SUBSET)) | set(tool.EXTRA_MATCH_FILES))
 
@@ -67,7 +71,7 @@ def _assert_matches(scenario: Path, tmp_path: Path) -> None:
     install = _require_install_and_tag()
     # run() deletes each pair's canvases once compared; the rest (base/, metas) is freed here, not kept with pytest's basetemps.
     with tempfile.TemporaryDirectory(dir=tmp_path) as work:
-        results = tool.run([scenario], Path(work), install, pcts=MATCH_PCTS)
+        results = tool.run([scenario], Path(work), install, pcts=MATCH_PCTS, jobs=JOBS)
     assert {(r.job.style, r.job.sprites) for r in results} == tool.ALL_CONFIGS
     failed = [r.line() for r in results if not r.ok]
     assert not failed, "\n".join(failed)
@@ -90,7 +94,7 @@ def test_every_control_fails_exactly_where_it_should(inject, control_file, must_
     install = _require_install_and_tag()
     scenario = _example(control_file)
     with tempfile.TemporaryDirectory(dir=tmp_path) as work:
-        results = tool.run([scenario], Path(work), install, pcts=(50,), inject=inject)
+        results = tool.run([scenario], Path(work), install, pcts=(50,), inject=inject, jobs=JOBS)
         assert not list(Path(work).rglob("*.npy")), "run() left canvases behind"
     failed = {(r.job.style, r.job.sprites) for r in results if not r.ok}
     assert failed == must_fail, "\n".join(r.line() for r in results)

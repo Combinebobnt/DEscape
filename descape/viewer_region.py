@@ -1763,7 +1763,11 @@ class _ViewerRegionMixin:
                     z=source.z,
                     rotation=image.rotation,
                     status=source.status,
-                    initial_animation_frame=source.initial_animation_frame,
+                    initial_animation_frame=(
+                        source.initial_animation_frame
+                        if image.initial_animation_frame is None
+                        else image.initial_animation_frame  # a reshaped cliff's frame (TASK-045)
+                    ),
                     garrisoned_in_id=-1,  # a copy never inherits a garrison link
                     caption_string_id=caption_id,
                     caption_string=caption,

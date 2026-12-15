@@ -17,12 +17,18 @@ mouse-move events still emits every intermediate node.
 **A straight drag is front-facing whichever way it goes**, as in the game's
 editor (GH #44). A piece's size is which way its face points
 (`cliff_connectivity.leg_tall()`), and a run keeps its face on one side, so
-the run takes the side that makes its first step tall (`front_side()`), each
-later edge is tall or thin by its direction on that side (`edge_tall()`), and
-each node's piece is a lookup on its typed arms (`resolve_shape()`). A turn
-onto the other axis can come out thin: a drag east then north has a back-facing
-north leg. A straight alternates its two art twins by footprint position,
-never by path index, so a growing drag cannot shuffle them.
+the run takes the side that makes its first real leg tall (`front_side()`):
+the first leg of two or more same-direction steps, else its first E or W
+step, else its first step, so a staircase's facing never hangs on a wobble at
+the press. Each edge is then tall or thin by its direction on that side
+(`edge_tall()`), and each node's piece is a lookup on its typed arms
+(`resolve_shape()`). A turn onto the other axis can come out thin: a drag east
+then north has a back-facing north leg. The Cliff tool's Facing pick (`back`)
+lays the opposite side instead (GH #44), except where a join decides: an
+anchor end cap or lone piece, or a free start that only the other side joins,
+keeps the side the join needs (`pick_overridden()`). A straight alternates its
+two art twins by footprint position, never by path index, so a growing drag
+cannot shuffle them.
 
 **The press tile is a centre.** The first piece is centred on it, clamped
 onto the map, and slid off any existing cliff it would overlap while still
@@ -67,6 +73,7 @@ from collections import OrderedDict
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 from functools import cache
+from itertools import pairwise
 
 from descape import cliff_catalog, cliff_connectivity, unit_sprites
 from descape.cliff_connectivity import edge_tall, front_side, leg_tall
@@ -446,6 +453,7 @@ class ChainStroke:
         fallback_frame: int,
         existing_index: _TileIndex | None = None,
         side: int | None = None,
+        back: bool = False,
     ) -> None:
         self._map_width = map_width
         self._map_height = map_height
@@ -463,6 +471,8 @@ class ChainStroke:
         self._existing_arm_cache: dict[int, frozenset[Direction]] = {}
         # A test's override of the side the face goes on; None derives it.
         self._side_override = side
+        # The Facing pick: Back lays the side opposite to Front's where no join holds it.
+        self._back = bool(back)
         # The press tile: the first piece's centre, or a tile of the anchor.
         self._press: tuple[int, int] | None = None
         # The existing cliff the press landed on, as an index into `existing`.
@@ -479,6 +489,15 @@ class ChainStroke:
     def anchor(self) -> int | None:
         """Index into `existing` of the cliff the run starts on, or None."""
         return self._anchor
+
+    @property
+    def back(self) -> bool:
+        """The Facing pick: True lays a back-facing run where no join decides the side."""
+        return self._back
+
+    @back.setter
+    def back(self, value: bool) -> None:
+        self._back = bool(value)
 
     @property
     def side(self) -> int | None:
@@ -537,7 +556,7 @@ class ChainStroke:
         self._nodes = None
 
     def _key(self) -> tuple:
-        return self._press, self._anchor, self._side_override, tuple(self._steps)
+        return self._press, self._anchor, self._side_override, self._back, tuple(self._steps)
 
     def _step_options(self, head: Bounds, tile_x: int, tile_y: int) -> list[Direction]:
         x0, x1, y0, y1 = self._widened(head)
@@ -594,9 +613,9 @@ class ChainStroke:
             return self._lay(self._side_override)
         if self._anchor is not None:
             return self._lay(self._anchor_side())
-        plan = self._lay(self._front_side())
+        plan = self._lay(self._free_side())
         if self._steps and plan.start_touches and not plan.start_joined:
-            # A free start beside a cliff whose facing the front side cannot
+            # A free start beside a cliff whose facing the picked side cannot
             # continue: the other side's, if that one joins it.
             other = self._lay(-plan.side)
             if other.start_joined:
@@ -604,8 +623,33 @@ class ChainStroke:
         return plan
 
     def _front_side(self) -> int:
-        """The side that makes the first step tall, so a straight is front-facing either way (GH #44)."""
-        return front_side(self._steps[0]) if self._steps else 1
+        """The side that makes the run's first real leg tall, so a straight is
+        front-facing either way (GH #44): the first leg of two or more steps,
+        else the first E or W step, else the first step. A staircase's facing
+        then never hangs on which edge a wobble at the press crossed first."""
+        steps = self._steps
+        if not steps:
+            return 1
+        for a, b in pairwise(steps):
+            if a == b:
+                return front_side(a)
+        return front_side(next((d for d in steps if d[0]), steps[0]))
+
+    def _free_side(self) -> int:
+        """The side a run not held by a join takes: Front's, or its opposite under Back."""
+        side = self._front_side()
+        return -side if self._back else side
+
+    def pick_overridden(self) -> bool:
+        """Whether the run took the side opposite to the Facing pick and so joined an
+        existing cliff it starts on or beside (`_anchor_side()`, `_resolve()`). A side
+        an end cap held whose join still failed is not counted: the pick's would fail too."""
+        if self._side_override is not None or self._press is None or not self._steps:
+            return False
+        plan = self._plan()
+        if plan.side == self._free_side():
+            return False
+        return plan.start_joined if self._anchor is None else bool(self.rewrites())
 
     def _anchor_side(self) -> int:
         """An end cap keeps its own run's side. A lone piece takes the side
@@ -615,7 +659,7 @@ class ChainStroke:
         suffix = cliff_catalog.suffixes().get(cliff.unit_const)
         arms = self._existing_arms(self._anchor)
         if suffix is None or len(arms) > 1:
-            return self._front_side()
+            return self._free_side()
         if arms:
             (arm,) = arms
             # The run that ends on this cap arrived travelling away from its arm.
@@ -624,7 +668,7 @@ class ChainStroke:
             travel, tall = self._steps[0], leg_tall(suffix, self._steps[0])
         else:
             # A thin piece's broadside is tall only nominally: no cap there.
-            return self._front_side()
+            return self._free_side()
         return 1 if edge_tall(travel, 1) == tall else -1
 
     # -- pieces and layout ---------------------------------------------------

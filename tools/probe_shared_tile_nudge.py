@@ -168,10 +168,8 @@ def _nudges(window, n: int, mode: str) -> list[float]:
 
 
 def _norm_draws(draws):
-    return [
-        (getattr(o, "name", None) or getattr(o, "file_name", None) or type(o).__name__, x, y, rise, order)
-        for o, x, y, rise, order in draws
-    ]
+    # A layer entry's draw is a packed tuple (render_sprites.is_moved()), its 4th field a moved slice's key.
+    return [("MovedSlice" if len(o) == 4 else "SpriteDraw", x, y, rise, order) for o, x, y, rise, order in draws]
 
 
 def _visible_level(cache, window):
@@ -234,7 +232,7 @@ def _analyse_splice_on_copies(window, entry) -> None:
             bbx = render_bbox._building_bbox_for(u2, mm.map_width, mm.map_height, proj, cache.elevations, extra)
             print(
                 f"     contribution const {u2.unit_const} p{p2} @({u2.x},{u2.y}): sprite="
-                f"{None if contrib is None else {k: _norm_draws(v) for k, v in contrib.by_anchor.items()}} "
+                f"{None if contrib is None else {k: _norm_draws(v) for k, v in render_sprites.contribution_by_anchor(contrib).items()}} "
                 f"building_bbox={bbx}"
             )
         # The splice on copies.

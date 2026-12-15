@@ -70,7 +70,7 @@ def _same(a, b) -> bool:
 
 def _locked_rows(step: macro.MacroStep, ready, id_reason: str) -> dict[str, str]:
     locked = {}
-    for event in ready.event_options:
+    for event in (*ready.event_options, ready.data.get("release_options") or {}):
         for name in event:
             locked[name] = MID_STROKE
     if step.kind == "place":

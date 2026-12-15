@@ -113,7 +113,8 @@ def _pending_by_field(model) -> dict[str, dict[int, object]]:
     return out
 
 
-def test_gaia_is_always_today_art_and_pending_edits_override_stored_values():
+def test_gaia_follows_its_own_values_and_pending_edits_override_stored_values():
+    """GH #331: the editor draws GAIA's buildings in GAIA's architecture and age."""
     loaded, model = _blank_with_options()
     assert loaded.player_art == (civ_art.GAIA_ART,) * 9  # the template is all RANDOM-CIV
     model.set_value(player_field_id("civilization", 1), "TEUTONIC-CIV")
@@ -124,6 +125,27 @@ def test_gaia_is_always_today_art_and_pending_edits_override_stored_values():
     assert art[1] == (TEUTONS, 2, TEUTONS)
     assert art[2] == (CHINESE, 6, None)  # architecture only: the generic upgrades
     assert art[3:] == (civ_art.GAIA_ART,) * 6
+    model.set_value(player_field_id("architecture", 0), "CHINESE-CIV")
+    model.set_value(player_field_id("starting_age", 0), 4)
+    art = civ_art.player_art(loaded, _pending_by_field(model))
+    assert art[0] == (CHINESE, 4, None)
+    assert art[1:3] == ((TEUTONS, 2, TEUTONS), (CHINESE, 6, None))
+
+
+def test_a_gaia_read_failure_falls_back_for_gaia_alone(monkeypatch):
+    loaded, model = _blank_with_options()
+    model.set_value(player_field_id("architecture", 1), "CHINESE-CIV")
+    real = player_fields.shown_value
+
+    def gaia_boom(lo, spec, player_id):
+        if player_id == 0:
+            raise ValueError("surprising GAIA value")
+        return real(lo, spec, player_id)
+
+    monkeypatch.setattr(player_fields, "shown_value", gaia_boom)
+    art = civ_art.player_art(loaded, _pending_by_field(model))
+    assert art[0] == civ_art.GAIA_ART
+    assert art[1] == (CHINESE, 2, None), "P1's pending edit still shows"
 
 
 def test_a_file_without_architecture_falls_through_to_its_civ(monkeypatch):
@@ -145,7 +167,10 @@ def test_the_portrait_civ_is_the_architecture_else_the_civilization():
     refresh_player_render_context(loaded, _pending_by_field(model))
     assert civ_art.player_portrait_civ(loaded, 1) == TEUTONS
     assert civ_art.player_portrait_civ(loaded, 2) == CHINESE, "a random architecture falls through to the civ"
-    assert civ_art.player_portrait_civ(loaded, 0) is None, "GAIA"
+    assert civ_art.player_portrait_civ(loaded, 0) is None, "GAIA's RANDOM-CIV"
+    model.set_value(player_field_id("architecture", 0), "TEUTONIC-CIV")
+    refresh_player_render_context(loaded, _pending_by_field(model))
+    assert civ_art.player_portrait_civ(loaded, 0) == TEUTONS, "GAIA follows play's rule too (GH #331)"
     assert civ_art.player_portrait_civ(loaded, 3) is None, "RANDOM-CIV"
     assert civ_art.portrait_civ(None) is None
     assert civ_art.player_portrait_civ(None, 1) is None, "no open document"
@@ -180,7 +205,8 @@ def test_surprising_player_data_never_makes_a_file_unopenable(monkeypatch, error
     ("old-allies-final-v2.aoe2scenario", 7, (12, 3, 17)),            # str16, HUN-CIV civ
     ("old-allies-final-v2.aoe2scenario", 5, (43, 5, 43)),            # RANDOM-CIV architecture
     ("0_June_Event_Scenario.aoe2scenario", 1, (TEUTONS, 4, TEUTONS)),  # 1.37: no architecture_set
-    ("0_June_Event_Scenario.aoe2scenario", 0, civ_art.GAIA_ART),
+    ("0_June_Event_Scenario.aoe2scenario", 0, (9, 2, 9)),          # GAIA: int civ 9, age 4294967295
+    ("old-allies-final-v2.aoe2scenario", 0, (39, 3, 39)),          # GAIA: Bohemians, Feudal
 ])
 def test_real_files_resolve_their_measured_players(request, name, player_id, expected):
     import conftest
@@ -635,16 +661,17 @@ def _rerender(cache, loaded, model):
     return changed, cache.render_rect(0, 0, w, h, mip=0).copy()
 
 
+@pytest.mark.parametrize("owner", [1, 0])
 @pytest.mark.parametrize("style", ["stepped", "sloped"])
 @pytest.mark.parametrize(("field", "value"), [("architecture", "CHINESE-CIV"), ("starting_age", 4)])
-def test_an_art_edit_reskins_the_iso_sprite_like_a_fresh_render(art_install, style, field, value):
+def test_an_art_edit_reskins_the_iso_sprite_like_a_fresh_render(art_install, style, field, value, owner):
     loaded, model = _blank_with_options()
-    UnitEditModel(loaded).add(1, CONST, 4.0, 4.0)
+    UnitEditModel(loaded).add(owner, CONST, 4.0, 4.0)
     cache = _make_cache(style, loaded, sprites=True)
     w, h = cache.canvas_dims(0)
     before = cache.render_rect(0, 0, w, h, mip=0).copy()
 
-    model.set_value(player_field_id(field, 1), value)
+    model.set_value(player_field_id(field, owner), value)
     changed, after = _rerender(cache, loaded, model)
 
     assert changed is True
@@ -671,7 +698,7 @@ def test_an_art_edit_on_a_player_without_buildings_still_reports_a_change():
 def _layer_draw(loaded):
     _, elev, proj = render_iso.render_terrain_iso_with_proj(loaded, with_sprites=True)
     layer = render_sprites.sprite_draws_by_anchor(loaded, proj, elev)
-    ((draw, _x, _y, _rise, _order),) = next(iter(layer.by_anchor.values()))
+    ((draw, _x, _y, _rise, _order),) = render_sprites.unpacked(next(iter(layer.by_anchor.values())))
     return draw
 
 
@@ -744,6 +771,11 @@ def test_the_viewers_players_edit_tail_rederives_the_art_and_invalidates():
         window._after_player_color_change()
         assert window.scenario.player_art[1] == (CHINESE, 2, None)
         assert window._cache._mutation_epoch > epoch, "the art edit evicted nothing"
+        epoch = window._cache._mutation_epoch
+        window.option_edits.set_value(player_field_id("architecture", 0), "CHINESE-CIV")
+        window._after_player_color_change()
+        assert window.scenario.player_art[0] == (CHINESE, 2, None), "GAIA's edit (GH #331)"
+        assert window._cache._mutation_epoch > epoch, "GAIA's art edit evicted nothing"
     finally:
         conftest.close_window(window)
 

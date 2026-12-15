@@ -57,6 +57,7 @@ def build(window, tools_menu: QMenu) -> None:
     tools_menu.addAction(run)
     _build_orientation(window, tools_menu)
     menu = tools_menu.addMenu("&Macros")
+    menu.setObjectName("macros_menu")
     menu.menuAction().setToolTip("Run one of your saved macros at the hovered tile")
     menu.setToolTipsVisible(True)
     menu.aboutToShow.connect(lambda: refresh_rows(window))

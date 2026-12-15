@@ -146,6 +146,7 @@ OPTIONS: tuple[ToolOption, ...] = (
         note="null for the family's first piece, or a cliff unit id",
     ),
     ToolOption("cliff_frame", "Cliff frame", "cliff", INT, 0, minimum=0),
+    ToolOption("cliff_facing", "Cliff facing", "cliff", CHOICE, "front", choices=("front", "back")),
     ToolOption("unit_brush_density", "Unit Brush density", "unit_brush", INT, 100, minimum=1, maximum=100),
     ToolOption("unit_brush_random", "Random facing/variant", "unit_brush", BOOL, True),
     ToolOption("unit_shape_kind", "Shape", "unit_shape", CHOICE, UNIT_SHAPE_KINDS[0], choices=UNIT_SHAPE_KINDS),

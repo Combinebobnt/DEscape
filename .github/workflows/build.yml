@@ -34,9 +34,9 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - run: python3 tools/check_release_tag.py "${{ github.ref_name }}"
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v7
         with: {path: artifacts, merge-multiple: true}
       - name: Extract release notes
         run: python3 tools/release_notes.py "${{ github.ref_name }}" > notes.md

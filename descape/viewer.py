@@ -5,7 +5,7 @@ descape.scenario_write for the write path itself.
 
 This module is the main window. ViewerWindow owns the menus, toolbar, mode
 switching, the render pipeline and every edit callback, and is this module's
-class plus 31 mixins, one module per area:
+class plus 30 mixins, one module per area:
 
 - viewer.py: the class head, __init__, mode switching, the title, the Qt
   event overrides and icon re-ink, the status log, the info-tree and combo
@@ -48,7 +48,6 @@ class plus 31 mixins, one module per area:
 - viewer_triggers.py: trigger editing, from _ensure_trigger_edits to
   variable_structural_edit.
 - viewer_legacy_convert.py: File > Convert to .aoe2scenario.
-- viewer_game_launch.py: Tools > Launch in AoE2:DE.
 - viewer_file.py: game data, autosave, save, open, recent files, New Map,
   resize, load_scenario and close_scenario.
 - viewer_find.py: Analysis, Find and Replace, trigger range rings and rulers.
@@ -67,7 +66,7 @@ Rules of the split (tests/test_viewer_split.py checks them):
 
 - A mixin defines no __init__, no Qt event override and no signal: all
   instance state is created in ViewerWindow.__init__.
-- No name is defined by two of the 27 classes.
+- No name is defined by two of the 32 classes.
 - The mixins precede QMainWindow in ViewerWindow's bases.
 - A mixin module never imports this one at runtime. A module-level name two
   modules need lives in viewer_common.py.
@@ -229,7 +228,6 @@ from descape.viewer_common import (
 from descape.viewer_dialogs import CrashReportDialog, apply_saved_theme, apply_ui_font, detect_system_theme_at_startup, system_theme_applier
 from descape.viewer_file import _ViewerFileMixin
 from descape.viewer_find import _ViewerFindMixin
-from descape.viewer_game_launch import _ViewerGameLaunchMixin
 from descape.viewer_handles import _ViewerHandlesMixin
 from descape.viewer_history import _ViewerHistoryMixin
 from descape.viewer_info import _ViewerInfoMixin
@@ -446,7 +444,7 @@ class ViewerWindow(
     _ViewerTriggerOverlayMixin, _ViewerOptionsMixin, _ViewerToolStateMixin, _ViewerPasteStepsMixin,
     _ViewerStrokesMixin, _ViewerCloneStampMixin, _ViewerTextToolMixin, _ViewerRegionMixin, _ViewerPrefabsMixin,
     _ViewerMacrosMixin, _ViewerRenderMixin,
-    _ViewerTriggersMixin, _ViewerLegacyConvertMixin, _ViewerGameLaunchMixin, _ViewerFileMixin, _ViewerFindMixin, _ViewerInfoMixin,
+    _ViewerTriggersMixin, _ViewerLegacyConvertMixin, _ViewerFileMixin, _ViewerFindMixin, _ViewerInfoMixin,
     _ViewerObjectivesMixin, _ViewerHandlesMixin, _ViewerMacroUnitsMixin, _ViewerMacroTurnMixin, _ViewerTriggerImportMixin, QMainWindow,
 ):
     # File > Open Recent's Clear entry, None while the list is empty.
@@ -766,6 +764,7 @@ class ViewerWindow(
         self._minimap_retrying = False
         # Every EditHistory mutation repaints the History window, rather than
         # the ~30 push sites each growing a refresh call of their own.
+        self._script_check_key = None  # content_key at the last Check Script; set before on_change can fire
         self.edit_history.on_change = self._on_history_changed
         # The paste that can still move and turn, and (TASK-748) each of its steps' states by
         # id(record) for undo's re-arm: only through _set_paste_move()/_arm_paste() (viewer_paste_steps.py).
@@ -971,6 +970,7 @@ class ViewerWindow(
         self.trigger_panel.on_pick_unit = self._on_pick_unit_requested
         self.trigger_panel.unit_reference_tile = self._unit_reference_tile
         self.trigger_panel.on_go_to_group = self.go_to_trigger_group
+        self.trigger_panel.check_script = self._check_script_entry
         # GH #388: Detail sentences read placed units; a Detail link is followed here.
         self.trigger_panel.unit_reference = lambda ref_id: self._unit_reference_index().get(ref_id)
         self.trigger_panel.on_summary_link = self.follow_trigger_link
@@ -1151,6 +1151,7 @@ class ViewerWindow(
                 else region_transform.ROTATE_CCW
             ),
         )
+        self.map_view.set_wheel_cliff_hooks(self._cliff_flip_target, self.flip_cliff_facing)
         # GH #356: no rotatability check, so a wall-only selection still gets on_unit_rotate's status line.
         # An armed Place target owns the wheel: a notch off the map, where its ghost hides, turns nothing.
         self.map_view.set_wheel_selection_query(

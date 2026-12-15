@@ -140,7 +140,7 @@ def post_extent(cache, changed, levels):
                     layers.wall_alpha, fold=cache._level_fold(),
                 )
                 if contribution is not None:
-                    level_box = union(level_box, *contribution.bboxes.values())
+                    level_box = union(level_box, *render_sprites.contribution_bboxes(contribution).values())
             if cache.unit_filter.matches(s.player_id, s.unit):
                 level_box = union(
                     level_box, render_bbox._building_bbox_for(s.unit, w, h, proj, cache.elevations, extra_top)

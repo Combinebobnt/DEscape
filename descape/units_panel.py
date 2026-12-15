@@ -287,7 +287,7 @@ class UnitsPanel(
         self._map_size = map_size or (lambda: None)
         # GH #186: does the loaded file store this Unit field? Pulled at populate time too.
         self._codec_field_supported = codec_field_supported or (lambda _name: True)
-        # GH #372: a player's portrait civ (civ_art.player_portrait_civ()), None for GAIA's portraits.
+        # GH #372: a player's portrait civ (civ_art.player_portrait_civ()), None for the standard portraits.
         self._portrait_civ_for = portrait_civ_for or (lambda _player_id: None)
         # TASK-515.08: [(player_id, unit)] -> a note on the ids the file stores while an id map shows them, else None.
         self._stored_const_text = stored_const_text or (lambda _pairs: None)

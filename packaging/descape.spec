@@ -42,9 +42,13 @@ from descape.dat_derive import source_files  # noqa: E402 -- needs ROOT on sys.p
 datas += [(str(path), "descape" if path.name == "dat_derive.py" else "tools") for path in source_files(ROOT / "tools")]
 
 # Picks up versions/DE/ (the 5.5MB third-party vocabulary tree) plus
-# datasets/sources/*.json. xs-check binaries are excluded: 5.2MB, unused --
-# their path is only built on instantiation, which never happens here.
-datas += collect_data_files("AoE2ScenarioParser", excludes=["**/dependencies/xs-check/*"])
+# datasets/sources/*.json, and this platform's own xs-check binary, which
+# descape/xs_check.py runs for Map Analysis's XS check (none exists for macOS).
+XS_CHECK_KEPT = {"win32": "xs-check.exe", "linux": "xs-check"}.get(sys.platform)
+XS_CHECK_EXCLUDES = [
+    f"**/dependencies/xs-check/{name}" for name in ("xs-check", "xs-check.exe") if name != XS_CHECK_KEPT
+]
+datas += collect_data_files("AoE2ScenarioParser", excludes=XS_CHECK_EXCLUDES)
 
 a = Analysis(
     [str(ROOT / "packaging" / "entry_frozen.py")],

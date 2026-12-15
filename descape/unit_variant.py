@@ -14,9 +14,13 @@ The frame follows the variant only on .dat type 10 (frame_follows_variant()):
 the AoE2:DE editor's save sets a type 10 placement's frame to its rotation,
 and leaves types 20, 30 and 80 as written.
 
-Walls, cliffs and gates are excluded BY CONST SET, not by `unit.class_`: the
-game re-derives their stored index from neighbours (and a gate's orientation
-lives in its const). Class 27 is 39 consts of which only 9 are walls
+Walls, cliffs and gates are excluded BY CONST SET, not by `unit.class_`: a
+wall's or cliff's stored index is a shape that has to agree with its
+neighbours, not a free pick, and a gate's orientation lives in its const.
+The game re-derives a wall's index from its neighbours, but it keeps a
+written cliff frame as it is (checked in-game: a deliberately wrong frame
+survived the AoE2:DE editor's open and save), so a cycled cliff would stay
+wrong in the game too. Class 27 is 39 consts of which only 9 are walls
 (counting Aqueduct, 231, since GH #110; 8 in Return of Rome), so a class
 exclusion would also drop Mole (2421).
 """

@@ -249,8 +249,8 @@ class SLPArt:
     its stored index: MAIN is GAIA's row there and PLAYERCOLOR the palette mark
     (smx_decoder.PALETTE_MARK), so unit_sprites' tint writes the owner's row
     colour. Without, the fallback .sld model: `shades` at the index in MAIN (a
-    neutral grey) plus full coverage in PLAYERCOLOR, multiplied by the owner's
-    colour. Shadow commands fill SHADOW; outline commands (drawn by the game
+    neutral grey) plus full coverage in PLAYERCOLOR, shaded by the owner's
+    colour (team_tint). Shadow commands fill SHADOW; outline commands (drawn by the game
     only behind a building) are skipped.
 
     Decodes only the facings the file holds: a mirrored facing is the caller's

@@ -74,12 +74,12 @@ class FillAttribution:
         return wrapper
 
     def _walk_factory(self, original):
-        def wrapper(cache, mip):
+        def wrapper(cache, mip, *args):
             rec = {"mip": mip, "tile_px": cache._levels[mip].tile_px, "t": None, "end": "unstarted", "steps": 0,
                    "ms": 0.0, "assembly_ms": 0.0, "in_assembly": False, "assembly_done": False,
                    "closed_in_assembly": False}
             self.walks.append(rec)
-            return self._drive(cache, mip, original(cache, mip), rec)
+            return self._drive(cache, mip, original(cache, mip, *args), rec)
         return wrapper
 
     def _drive(self, cache, mip, gen, rec):

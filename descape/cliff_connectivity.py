@@ -14,8 +14,10 @@ through every corner (97% of two-arm corners). So a run has exactly two
 dressings, face on one side or the other, and with the side known each
 node's piece is a function of its typed arms: `resolve_shape()` is a lookup
 over the generator's `shapes` rows, not a statistical choice. The Cliff
-drag takes the side that makes its first step tall (`edge_tall()`,
-`front_side()`), so a straight is front-facing whichever way it is drawn,
+drag takes the side that makes its first real leg tall (`edge_tall()`,
+`front_side()`, the leg rule in `cliff_chain`), so a straight is
+front-facing whichever way it is drawn, or the other side under the Cliff
+tool's Back facing,
 `rewrite_frames()` gives an existing cliff its frame once it gains a
 neighbour, and `offset()` says where each neighbour's footprint sits.
 

@@ -652,7 +652,7 @@ TEST_MAP_PATH = ROOT / "tests" / "fixtures" / "test_map_240x240.aoe2scenario"
 # The same map opened and saved once in the AoE2:DE 1.59 editor; never regenerated.
 TEST_MAP_RESAVE_PATH = ROOT / "tests" / "fixtures" / "test_map_game_resave.aoe2scenario"
 # The test map exactly as the game re-saved it into TEST_MAP_RESAVE_PATH (commit
-# 146faf7's generator output), frozen for the structure-inference backtests.
+# ff8f9c96's generator output), frozen for the structure-inference backtests.
 TEST_MAP_RESAVE_SOURCE_PATH = ROOT / "tests" / "fixtures" / "test_map_resave_source.aoe2scenario"
 
 
@@ -814,7 +814,7 @@ def load_verify_module(name: str):
 @pytest.fixture(autouse=True)
 def _temp_files_in_tmp_path(tmp_path):
     """TASK-606: tempfile, and every subprocess through the inherited TMPDIR, writes under the
-    test's own tmp_path, which pytest prunes (three runs kept), never the shared TMPDIR.
+    test's own tmp_path, which pytest removes once the test passes (pytest.ini), never the shared TMPDIR.
     Its own MonkeyPatch, so a test's monkeypatch.undo() can't drop it mid-test."""
     with pytest.MonkeyPatch.context() as mp:
         mp.setenv("TMPDIR", str(tmp_path))
@@ -858,9 +858,10 @@ def refuse_unapplied_settings_prompt(node, monkeypatch) -> None:
 
 
 @pytest.fixture(autouse=True)
-def _aoe2_dataset():
+def _aoe2_dataset(tmp_path):
     """GH #67: every test starts and ends with the AoE2 game data active, and no data mod (GH #58).
-    TASK-486: likewise the built-in trigger section-header rule."""
+    TASK-486: likewise the built-in trigger section-header rule. Takes tmp_path so its teardown,
+    which may reload a data mod's tables from the test's tmp_path, runs before pytest removes it."""
     from descape import game_dataset, trigger_organize
 
     game_dataset.set_active(game_dataset.AOE2)
@@ -1049,6 +1050,12 @@ def _isolated_settings(tmp_path, monkeypatch):
     from descape import dat_cache
 
     monkeypatch.setattr(dat_cache, "CACHE_ROOT", tmp_path / "dat_tables_cache")
+    # TASK-784: the runnable xs-check copy lands in the test's folder, and a developer's own build is never used.
+    from descape import xs_check
+
+    monkeypatch.setattr(xs_check, "CACHE_ROOT", tmp_path / "xs_check_cache")
+    monkeypatch.delenv(xs_check.ENV_PATH, raising=False)
+    xs_check._copied.clear()
     # TASK-430, TASK-431, TASK-515: nor the 1999 game's, HD Edition's and Age of Empires' derived roots, and a
     # developer's AOC_INSTALL_PATH, HD_INSTALL_PATH or AOE1_INSTALL_PATH configures nothing here (regen_game_data reads them).
     from descape import aoe1_content, hd_content, legacy_content
@@ -1072,6 +1079,13 @@ def _isolated_settings(tmp_path, monkeypatch):
     real_roots = mod_graphics._candidate_roots
     monkeypatch.setattr(
         mod_graphics, "_candidate_roots", lambda: real_roots() if os.environ.get("AOE2DE_PROFILE_PATH") else []
+    )
+    # Map Analysis's XS check reads a named script from the profile, which the test map names.
+    from descape import xs_unit
+
+    real_xs_roots = xs_unit._roots
+    monkeypatch.setattr(
+        xs_unit, "_roots", lambda: real_xs_roots() if os.environ.get("AOE2DE_PROFILE_PATH") else []
     )
     # pytest-qt processes events after this fixture's teardown, so a live warm tick can cache the
     # real config's install between tests; clear it here, not only on teardown.
@@ -1141,9 +1155,14 @@ def run_check(fn, *args) -> None:
         pytest.fail(detail)
 
 
+def pytest_collection_finish(session) -> None:
+    """Freezes the collected session so periodic collections skip it (testkit/gc_amortize.py)."""
+    gc_amortize.freeze_baseline()
+
+
 @pytest.hookimpl(tryfirst=True)
 def pytest_runtest_setup(item) -> None:
-    """Stubs the per-load collect and freeze unless the test is marked real_gc_freeze (testkit/gc_amortize.py)."""
+    """Stubs the viewer's collect, freeze and unfreeze unless the test is marked real_gc_freeze (testkit/gc_amortize.py)."""
     gc_amortize.begin_test(
         item.get_closest_marker("real_gc_freeze") is not None,
         gui=PYQT5_AVAILABLE and item.get_closest_marker("gui") is not None,
@@ -1153,9 +1172,16 @@ def pytest_runtest_setup(item) -> None:
 @pytest.hookimpl(hookwrapper=True)
 def pytest_runtest_teardown(item, nextitem):
     """Deletes the ViewerWindows a test left alive, after its own finalizers
-    (testkit/window_reaper.py has why), then gc_amortize's periodic collect."""
+    (testkit/window_reaper.py has why)."""
     yield
     window_reaper.reap(window_reaper.protected_ids())
+
+
+@pytest.hookimpl(hookwrapper=True)
+def pytest_runtest_protocol(item, nextitem):
+    """gc_amortize's periodic collect, once pytest has dropped the test's fixture values:
+    from teardown, a window a function fixture held would be frozen alive."""
+    yield
     gc_amortize.after_test()
 
 

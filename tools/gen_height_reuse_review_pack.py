@@ -205,10 +205,10 @@ def _inject_stale_rise():
             return out
         old_rise = contribution[5][3]
         flat: list = [out[0], out[1]]
-        for key, bbox, start, stop in out.runs():
+        for key, bbox, start, stop in render_sprites.contribution_runs(out):
             flat += (key, bbox, stop - start)
             flat += [(e[0], e[1], e[2], old_rise, e[4]) for e in out[start:stop]]
-        return tuple.__new__(type(out), flat)
+        return tuple(flat)
 
     return reanchor
 
@@ -221,14 +221,14 @@ def _inject_clipped_slice():
         out = real(contribution, *a, **k)
         if out is contribution:
             return out
-        runs = list(out.runs())
+        runs = list(render_sprites.contribution_runs(out))
         if len(runs) < 2:
             return out
         flat: list = [out[0], out[1]]
         for key, bbox, start, stop in runs[:-1]:
             flat += (key, bbox, stop - start)
             flat += list(out[start:stop])
-        return tuple.__new__(type(out), flat)
+        return tuple(flat)
 
     return reanchor
 

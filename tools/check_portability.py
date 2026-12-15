@@ -11,7 +11,8 @@ version above the given one. Only undefined (required) symbols count. A
 static binary, like the AppImage type-2 runtime, has no floor. The GLIBCXX
 ceiling exists because libstdc++ is host-supplied (see packaging/descape.spec),
 so the oldest target host's libstdc++ is part of the floor too: glibc 2.28's
-RHEL 8 ships GLIBCXX_3.4.25.
+RHEL 8 ships GLIBCXX_3.4.25. The one file in GLIBC_EXEMPT is a separate
+program, not loaded into DEscape, and skips the GLIBC floor only.
 
 --expect-host-libs: the directory must be a PyInstaller Qt bundle (it holds
 libqxcb.so). Every NEEDED entry of every ELF in it that the bundle does not
@@ -40,6 +41,11 @@ from pathlib import Path
 HOST_SUPPLIED = frozenset({"libstdc++.so.6", "libgcc_s.so.1"})
 
 QXCB_NAME = "libqxcb.so"
+
+# Bundle-relative paths exempt from the GLIBC floor. xs-check, Map Analysis's XS linter,
+# needs glibc 2.34 but runs as its own process, never loaded into DEscape: on an older
+# host it fails to start and descape/xs_check.py reports the check unavailable.
+GLIBC_EXEMPT = frozenset({"_internal/AoE2ScenarioParser/dependencies/xs-check/xs-check"})
 
 _UND_VERSION_RE = re.compile(r"\*UND\*.*?\b(GLIBCXX|GLIBC)_(\d+(?:\.\d+)*)\b")
 
@@ -91,7 +97,11 @@ def required_versions(path: Path) -> dict[str, tuple[int, ...]]:
 def check_floor(targets: list[Path], limits: dict[str, tuple[int, ...]]) -> list[str]:
     per_file: list[tuple[Path, dict[str, tuple[int, ...]]]] = []
     for target in targets:
-        per_file.extend((path, required_versions(path)) for path in iter_elf_files(target))
+        for path in iter_elf_files(target):
+            versions = required_versions(path)
+            if target.is_dir() and path.relative_to(target).as_posix() in GLIBC_EXEMPT and "GLIBC" in versions:
+                print(f"  exempt from the GLIBC floor (needs {format_version(versions.pop('GLIBC'))}): {path}")
+            per_file.append((path, versions))
     print(f"check_portability: scanned {len(per_file)} ELF file(s)")
 
     errors = []

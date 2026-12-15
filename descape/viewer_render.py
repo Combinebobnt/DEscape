@@ -493,6 +493,10 @@ class _ViewerRenderMixin(_ViewerLoadWarmMixin):
         self._margin_warmer.cancel()
         self._load_warmer.cancel()
         self._load_warm_queue = []
+        # TASK-031.108 B5: a provisional state never outlives a mutation; its chunks go with it.
+        self._pending_view_range = self._pending_entry_view = None
+        if self._cache is not None:
+            self._cache.drop_provisional()
         self._reach_queue = []
         self._reach_running = None
         self._reach_keys = ()
@@ -613,10 +617,13 @@ class _ViewerRenderMixin(_ViewerLoadWarmMixin):
         """Settles the pending level once it is the view's level and every
         chunk its paint reads is cached (D2), then starts the neighbour warm
         it held back (D6). Called when a load or margin warm drains, when the
-        pending view entry has nothing to warm, and by the watchdog."""
+        pending view entry has nothing to warm, and by the watchdog. Only once
+        the level is resident (TASK-031.108 B6): a view ready from its
+        provisional range is drawn sharp but stays pending, so a settled
+        level is always resident."""
         item = self.map_view._canvas_item
         mip = None if item is None else item.pending_mip()
-        if mip is None:
+        if mip is None or not self._cache.is_level_resident(mip):
             return
         target = self.map_view.viewport_chunk_target()
         rect = self.map_view._current_scene_rect()
@@ -723,11 +730,16 @@ class _ViewerRenderMixin(_ViewerLoadWarmMixin):
             tile_pxs = [self._cache.mip_tile_px(m) for m in (anchor, *mips)]
             asset_source.prefetch_terrain_textures(self._texture_ids, tile_pxs, angled=self._render_style != "flat")
         pack_skip = ()
+        view_job, view_ready = None, False
+        # TASK-031.108 B5: leaving the level the last view job was for drops its provisional state.
+        self._leave_pending_view(anchor if self._pending_level() == anchor else None)
         if self._pending_level() == anchor:
             # D6: the level a placeholder waits on warms first and alone; refine re-arms the rest.
             mips, pack_only = [anchor], ()
             # TASK-031.91 A1: no pack ahead of its load entry; refine's pack_only re-arm derives it.
             pack_skip = () if PENDING_CHAIN_PACK else (anchor,)
+            # TASK-031.108 B1: [native, view, walk]; a range already ready queues its entry below.
+            view_job, view_ready = self._arm_pending_view(anchor)
         else:
             # The current mip's pack derive too: a wholesale rebuild drops its
             # pack, and a single-level ladder has no neighbours at all.
@@ -757,15 +769,17 @@ class _ViewerRenderMixin(_ViewerLoadWarmMixin):
             self._preempt_reach()
         notifying = self._level_warmer.start(
             self._cache, mips, pack_only=pack_only, pack_skip=pack_skip, on_job_done=self._queue_load_warm,
-            on_drained=self._on_level_drained, requeue_prime=self._pending_level() != anchor,
+            on_drained=self._on_level_drained, requeue_prime=self._pending_level() != anchor, view_job=view_job,
         )
         # A mip with no queued job fires no on_job_done at all -- check its
         # residency here, once, rather than the callback ever having to
         # distinguish "no job" from "job not done yet". A mip that will
         # notify must not start here too: its load warm would run before its
-        # pack derive, and be queued twice.
+        # pack derive, and be queued twice. A pending anchor whose range is
+        # already provisionally ready is the exception: its walk's notify
+        # skips while the entry runs (_queue_load_warm()).
         for mip in mips:
-            if mip not in notifying:
+            if mip not in notifying or view_ready:
                 self._queue_load_warm(mip)
         # A pending anchor gets its reach once refine calls this again (D2, D6 of TASK-031.25).
         if self._pending_level() != anchor:

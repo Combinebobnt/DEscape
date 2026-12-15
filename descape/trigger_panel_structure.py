@@ -437,6 +437,22 @@ class _TriggerPanelStructureMixin:
     def select_entry(self, kind: str, entry_index: int) -> None:
         self.select_entries([(kind, entry_index)])
 
+    def reveal_entry(self, kind: str, entry_index: int) -> None:
+        """A jump's select_entry() (TASK-803): the row scrolled into view now and
+        again once the layout settles, since a jump that switched modes selects
+        before the panel has its real size."""
+        self.select_entry(kind, entry_index)
+        self._revealing_entry = self._entry_item_for(kind, entry_index)
+        if self._revealing_entry is not None:
+            self.entry_tree.scrollToItem(self._revealing_entry)
+            QTimer.singleShot(0, self._settle_entry_reveal)
+
+    def _settle_entry_reveal(self) -> None:
+        item, self._revealing_entry = self._revealing_entry, None
+        # A rebuild or another pick since the jump owns the view now.
+        if item is not None and self.entry_tree.currentItem() is item:
+            self.entry_tree.scrollToItem(item)
+
     def select_entries(self, refs) -> None:
         """Select exactly these (kind, index) entry rows, the first becoming
         the current one. Selection only: no model state is touched."""

@@ -10,16 +10,42 @@ dark presets' (0.06 or less), so `adapted_accent()` blends each one toward black
 or white until it clears 3:1 on the backdrops it is drawn over, in the same 5%
 steps `themes.legible()` takes.
 
+That adapted accent is the base of a shaded face: every accent fill, and every
+accent line 3 wide or more, is lit along x+y from a highlight near its upper left
+to a darker foot (`_lit_brush()`). A tool icon's accents are more saturated first.
+Behind the art, a lip in a colour the caller resolves against the face Qt paints
+rings the accents' merged silhouette. At 16 px that lip is over a pixel wide,
+so a gap between an accent and its ink that carries the drawing is drawn two
+pixels wide to stay open. Ink and soft ink stay flat.
+
 Antialiasing is on here, unlike the map renderers: an icon is chrome, and a
 24 px glyph with hard edges reads as broken.
+
+A new or changed icon is checked with `tools/icon_sheet.py --edges`, which
+measures every outline on every face it is shown on, and a menu icon with
+`--clashes`, which flags a neighbouring row whose main colour reads the same.
 """
 
 from __future__ import annotations
 
+import colorsys
+import math
 from enum import Enum, auto
+from functools import cache
 
 from PyQt5.QtCore import QPointF, QRectF, Qt
-from PyQt5.QtGui import QBrush, QColor, QPainter, QPalette, QPen, QPixmap, QPolygonF
+from PyQt5.QtGui import (
+    QBrush,
+    QColor,
+    QLinearGradient,
+    QPainter,
+    QPainterPath,
+    QPainterPathStroker,
+    QPalette,
+    QPen,
+    QPixmap,
+    QPolygonF,
+)
 from PyQt5.QtWidgets import QApplication
 
 from descape import themes
@@ -31,6 +57,18 @@ SOFT_ALPHA = 102
 ACCENT_CONTRAST = 3.0
 # The ink's floor: Wood's own ButtonText is only 5.4:1, which left the outlines soft (user, 2026-10-17).
 INK_CONTRAST = 8.0
+# The lit face: the base at 0, a highlight LIGHT_MIX of the way to white at LIGHT_STOP,
+# the base again at BASE_STOP, then darker(SHADE_DARKER) at the foot.
+LIGHT_STOP = 0.23
+LIGHT_MIX = 0.68
+BASE_STOP = 0.52
+SHADE_DARKER = 185
+# The lip's pen in grid units: RIM on the toolbar, RIM_MENU at menu size. It is always opaque:
+# daubED's tempered lip left lit accent edges under 3:1 on the light presets.
+RIM = 1.8
+RIM_MENU = 2.3
+# Share of an accent's remaining HSL saturation a tool icon adds.
+TOOL_SATURATION = 0.6
 
 
 class Role(Enum):
@@ -114,12 +152,44 @@ def _resolve(paint: Role | QColor, ink: QColor, accents: dict[int, QColor]) -> Q
     return QColor(accents.get(paint.rgb(), paint))
 
 
+def _tool_accent(colour: QColor) -> QColor:
+    """A tool's accent: TOOL_SATURATION of the remaining HSL saturation added, hue and lightness kept."""
+    hue, light, saturation = colorsys.rgb_to_hls(*colour.getRgbF()[:3])
+    return QColor.fromRgbF(*colorsys.hls_to_rgb(hue, light, saturation + TOOL_SATURATION * (1 - saturation)))
+
+
+def _lit_brush(colour: QColor, kind: str, points: tuple[float, ...]) -> QBrush:
+    """The face shaded along x+y across its own extent: a highlight near the upper left, a darker foot."""
+    # Projected onto the light axis: a diagonal handle is much thinner across than its bounding box.
+    if kind == "poly":
+        stops = [x + y for x, y in zip(points[::2], points[1::2], strict=True)]
+        start, end = min(stops), max(stops)
+    elif kind == "line":
+        x1, y1, x2, y2, width = points
+        cap = width / math.sqrt(2)
+        start, end = min(x1 + y1, x2 + y2) - cap, max(x1 + y1, x2 + y2) + cap
+    else:
+        x, y, w, h = points[:4]
+        centre = x + y + (w + h) / 2
+        span = math.hypot(w, h) if kind in ("ellipse", "ring") else w + h
+        start, end = centre - span / 2, centre + span / 2
+    light = QColor(*(round(c + (255 - c) * LIGHT_MIX) for c in colour.getRgb()[:3]), colour.alpha())
+    gradient = QLinearGradient(start / 2, start / 2, end / 2, end / 2)
+    gradient.setColorAt(0, colour)
+    gradient.setColorAt(LIGHT_STOP, light)
+    gradient.setColorAt(BASE_STOP, colour)
+    gradient.setColorAt(1, colour.darker(SHADE_DARKER))
+    return QBrush(gradient)
+
+
 def _draw(painter: QPainter, shapes: tuple[Shape, ...], ink: QColor, accents: dict[int, QColor]) -> None:
-    for kind, paint, points in shapes:
+    for primitive, paint, points in shapes:
         colour = _resolve(paint, ink, accents)
+        lit = primitive.startswith("lit-")
+        kind = primitive.removeprefix("lit-")
         if kind in ("line", "ring"):
             *geometry, width = points
-            pen = QPen(colour, width)
+            pen = QPen(_lit_brush(colour, kind, points) if lit else QBrush(colour), width)
             pen.setCapStyle(Qt.RoundCap)
             pen.setJoinStyle(Qt.RoundJoin)
             painter.setPen(pen)
@@ -131,7 +201,7 @@ def _draw(painter: QPainter, shapes: tuple[Shape, ...], ink: QColor, accents: di
                 painter.drawEllipse(QRectF(*geometry))
             continue
         painter.setPen(Qt.NoPen)
-        painter.setBrush(QBrush(colour))
+        painter.setBrush(_lit_brush(colour, kind, points) if lit else QBrush(colour))
         if kind == "rect":
             painter.drawRect(QRectF(*points))
         elif kind == "ellipse":
@@ -144,11 +214,78 @@ def _draw(painter: QPainter, shapes: tuple[Shape, ...], ink: QColor, accents: di
             )
 
 
+def part_path(kind: str, points: tuple[float, ...]) -> QPainterPath:
+    """One primitive's filled area on the grid; a line or ring is widened to its round-capped pen."""
+    kind = kind.removeprefix("lit-")
+    path = QPainterPath()
+    if kind == "poly":
+        path.addPolygon(QPolygonF([QPointF(x, y) for x, y in zip(points[::2], points[1::2], strict=True)]))
+        path.closeSubpath()
+    elif kind == "rect":
+        path.addRect(QRectF(*points))
+    elif kind == "ellipse":
+        path.addEllipse(QRectF(*points))
+    else:
+        *geometry, width = points
+        if kind == "ring":
+            path.addEllipse(QRectF(*geometry))
+        else:
+            path.moveTo(geometry[0], geometry[1])
+            path.lineTo(geometry[2], geometry[3])
+        stroker = QPainterPathStroker()
+        stroker.setWidth(width)
+        stroker.setCapStyle(Qt.RoundCap)
+        stroker.setJoinStyle(Qt.RoundJoin)
+        path = stroker.createStroke(path)
+    return path
+
+
+def structure_path(shapes: tuple[Shape, ...]) -> QPainterPath:
+    """The union of every opaque part, `INK_SOFT` left out: the outline an icon is read by."""
+    outline = QPainterPath()
+    for kind, paint, points in shapes:
+        if paint is not Role.INK_SOFT:
+            outline = outline.united(part_path(kind, points))
+    return outline
+
+
+def colour_silhouette(shapes: tuple[Shape, ...]) -> QPainterPath:
+    """The accent parts merged before stroking, so touching faces get no seam in their lip."""
+    outline = QPainterPath()
+    for kind, paint, points in shapes:
+        if not isinstance(paint, Role):
+            outline = outline.united(part_path(kind, points))
+    return outline
+
+
+@cache
+def _named_silhouette(name: str) -> QPainterPath:
+    # One grid-space path serves every colour, mode and size.
+    return colour_silhouette(ICON_SHAPES[name])
+
+
 def paint_shapes(
-    shapes: tuple[Shape, ...], size: int, ink: QColor, dpr: float = 1.0, backdrops: tuple[QColor, ...] = ()
+    shapes: tuple[Shape, ...],
+    size: int,
+    ink: QColor,
+    dpr: float = 1.0,
+    backdrops: tuple[QColor, ...] = (),
+    *,
+    rim: QColor | None = None,
+    menu: bool = False,
+    tool: bool = False,
+    outline: QPainterPath | None = None,
+    lip=None,
 ) -> QPixmap:
-    """`shapes` from the 24x24 grid on a transparent `size` px pixmap, accents adapted to `backdrops`."""
-    accents = {accent.rgb(): adapted_accent(accent, backdrops) for accent in ACCENTS}
+    """`shapes` from the 24x24 grid on a transparent `size` px pixmap, accents adapted to `backdrops`.
+
+    `rim` paints a lip of that colour around the accent silhouette, behind the art, `RIM_MENU` wide
+    when `menu`, else `RIM`. `tool` saturates the accents first. `outline` and `lip`
+    (width -> lip path) are a named icon's cached geometry."""
+    accents = {
+        accent.rgb(): adapted_accent(_tool_accent(accent) if tool and accent != GREY else accent, backdrops)
+        for accent in ACCENTS
+    }
     pixmap = QPixmap(round(size * dpr), round(size * dpr))
     pixmap.setDevicePixelRatio(dpr)
     pixmap.fill(Qt.transparent)
@@ -157,18 +294,66 @@ def paint_shapes(
     # Qt already scales a painter by its pixmap's devicePixelRatio; scaling by it again clips a 2x icon.
     painter.scale(size / GRID, size / GRID)
     try:
+        if rim is not None:
+            if outline is None:
+                outline = colour_silhouette(shapes)
+            if not outline.isEmpty():
+                width = _lip_width(round(size * dpr), menu)
+                painter.fillPath(lip(width) if lip is not None else lip_path(outline, width), rim)
         _draw(painter, shapes, ink, accents)
     finally:
         painter.end()
     return pixmap
 
 
-def paint_icon(name: str, size: int, ink: QColor, dpr: float = 1.0, backdrops: tuple[QColor, ...] = ()) -> QPixmap:
+def lip_path(outline: QPainterPath, width: float) -> QPainterPath:
+    """The lip around `outline`: a round-joined stroke `width` wide, half of it outside."""
+    stroker = QPainterPathStroker()
+    stroker.setWidth(width)
+    stroker.setCapStyle(Qt.RoundCap)
+    stroker.setJoinStyle(Qt.RoundJoin)
+    return stroker.createStroke(outline)
+
+
+@cache
+def _named_lip(name: str, width: float) -> QPainterPath:
+    return lip_path(_named_silhouette(name), width)
+
+
+def _lip_width(physical: int, menu: bool) -> float:
+    # Under a grid unit per pixel at 16 px, a thinner lip falls between pixel centres. An accent
+    # at the grid's edge keeps the full width; the pixmap clips that side.
+    return max(RIM, (RIM_MENU if menu else RIM) * GRID / physical)
+
+
+def paint_icon(
+    name: str,
+    size: int,
+    ink: QColor,
+    dpr: float = 1.0,
+    backdrops: tuple[QColor, ...] = (),
+    *,
+    rim: QColor | None = None,
+    menu: bool = False,
+) -> QPixmap:
+    """The named icon; a `tool-*` one with saturated accents."""
     try:
         shapes = ICON_SHAPES[name]
     except KeyError:
         raise KeyError(f"{name!r} has no artwork in icon_art.ICON_SHAPES") from None
-    return paint_shapes(shapes, size, ink, dpr, backdrops)
+    tool = name.startswith("tool-")
+    return paint_shapes(
+        shapes,
+        size,
+        ink,
+        dpr,
+        backdrops,
+        rim=rim,
+        menu=menu,
+        tool=tool,
+        outline=_named_silhouette(name) if rim is not None else None,
+        lip=(lambda width: _named_lip(name, width)) if rim is not None else None,
+    )
 
 
 # The rotate arcs: half-annuli with an ink head, the CCW one the CW one mirrored.
@@ -186,30 +371,35 @@ _UNDO_ARC = (
     3.5, 13.5, 4.64, 9.25, 7.75, 6.14, 12, 5, 16.25, 6.14, 19.36, 9.25, 20.5, 13.5, 17.5, 13.5,
     16.76, 10.75, 14.75, 8.74, 12, 8, 9.25, 8.74, 7.24, 10.75, 6.5, 13.5,
 )
-_PAGE = (5, 2, 14, 2, 19, 7, 19, 22, 5, 22)
-_PAGE_FOLD = (14, 2, 19, 7, 14, 7)
+_PAGE = (4.5, 1.5, 13.5, 1.5, 19.5, 7.5, 19.5, 22.5, 4.5, 22.5)
+_PAGE_FOLD = (13.5, 1.5, 19.5, 7.5, 13.5, 7.5)
 _BOOKMARK = (3, 2, 13, 2, 13, 21, 8, 16.5, 3, 21)
-# The dashed selection frame shared by Select All, Deselect and Scatter.
+# The dashed selection frame shared by Deselect and Scatter, one 16 px pixel wide on pixel edges.
 _FRAME_DASHES = (
-    (3, 4, 6.5, 4), (9.5, 4, 14.5, 4), (17.5, 4, 21, 4),
-    (3, 20, 6.5, 20), (9.5, 20, 14.5, 20), (17.5, 20, 21, 20),
-    (3, 5.6, 3, 7), (3, 10, 3, 14), (3, 17, 3, 18.4),
-    (21, 5.6, 21, 7), (21, 10, 21, 14), (21, 17, 21, 18.4),
+    (1.5, 1.5, 4.5, 1.5), (9, 1.5, 6, 1.5), (18, 1.5, 4.5, 1.5),
+    (1.5, 21, 4.5, 1.5), (9, 21, 6, 1.5), (18, 21, 4.5, 1.5),
+    (1.5, 1.5, 1.5, 4.5), (1.5, 9, 1.5, 6), (1.5, 18, 1.5, 4.5),
+    (21, 1.5, 1.5, 4.5), (21, 9, 1.5, 6), (21, 18, 1.5, 4.5),
 )
 _EYE = (2, 12, 7, 6.5, 12, 5, 17, 6.5, 22, 12, 17, 17.5, 12, 19, 7, 17.5)
 _TREE = (("ellipse", GREEN, (4, 1, 12, 11)), ("rect", TAN, (8.5, 11, 3, 6)))
 
 
 def _frame(paint: Role) -> tuple[Shape, ...]:
-    return tuple(("line", paint, (*dash, 1.6)) for dash in _FRAME_DASHES)
+    return tuple(("rect", paint, dash) for dash in _FRAME_DASHES)
 
 
-def _figure(paint: Role | QColor, x: float, y: float, scale: float = 1.0) -> tuple[Shape, ...]:
-    """A person: head over a trapezoid body, its top-left at (x, y), 10 x 18 at scale 1."""
+def _figure(paint: Role | QColor, x: float, y: float, scale: float = 1.0, neck: float | None = None) -> tuple[Shape, ...]:
+    """A person: head over a trapezoid body, its top-left at (x, y), 10 x 18 at scale 1.
+
+    `neck` is the gap under the head in grid units, 1.5 * scale by default; a 16 px menu
+    figure keeps it at 1.5, a whole pixel, so the menu lip cannot fill it."""
     s = scale
+    top = y + 6 * s + (1.5 * s if neck is None else neck)
+    bottom = top + 10.5 * s
     return (
         ("ellipse", paint, (x + 2 * s, y, 6 * s, 6 * s)),
-        ("poly", paint, (x, y + 18 * s, x + 1.5 * s, y + 7.5 * s, x + 8.5 * s, y + 7.5 * s, x + 10 * s, y + 18 * s)),
+        ("poly", paint, (x, bottom, x + 1.5 * s, top, x + 8.5 * s, top, x + 10 * s, bottom)),
     )
 
 
@@ -217,10 +407,10 @@ ICON_SHAPES: dict[str, tuple[Shape, ...]] = {
     # --- tools: settings.TOOLS order, shown icon-only on the toolbar ---
     # A hand, the wrist cuffed in ink.
     "tool-pan": (
-        ("line", TAN, (8, 12, 8, 5.5, 3.2)),
-        ("line", TAN, (11.5, 11, 11.5, 3.5, 3.2)),
-        ("line", TAN, (15, 11, 15, 4.5, 3.2)),
-        ("line", TAN, (18.5, 12.5, 18.5, 7, 3.2)),
+        ("line", TAN, (8, 12, 8, 5.5, 3.0)),
+        ("line", TAN, (11.5, 11, 11.5, 3.5, 3.0)),
+        ("line", TAN, (15, 11, 15, 4.5, 3.0)),
+        ("line", TAN, (18.5, 12.5, 18.5, 7, 3.0)),
         ("line", TAN, (7, 15.5, 3.8, 11.8, 3.2)),
         ("poly", TAN, (6.4, 11, 20.1, 11, 20.1, 15, 17, 20.5, 9, 20.5, 6.4, 16)),
         ("rect", Role.INK, (8.5, 20, 9, 2.8)),
@@ -381,7 +571,7 @@ ICON_SHAPES: dict[str, tuple[Shape, ...]] = {
     "tool-unit_shape": (
         ("poly", GREY, (12, 4, 21, 20, 3, 20)),
         *(("line", Role.INK, edge) for edge in ((12, 4, 21, 20, 1.1), (21, 20, 3, 20, 1.1), (3, 20, 12, 4, 1.1))),
-        *(("rect", BLUE, (x, y, 5, 5)) for x, y in ((9.5, 1.5), (0.5, 17.5), (18.5, 17.5), (5, 9.5), (14, 9.5), (9.5, 17.5))),
+        *(("rect", BLUE, (x, y, 4, 4)) for x, y in ((10, 2), (1, 18), (19, 18), (6, 10), (14, 10), (10, 18))),
     ),
     # A blue figure, an arrow, a red figure: the owner changes.
     "tool-convert": (
@@ -410,7 +600,7 @@ ICON_SHAPES: dict[str, tuple[Shape, ...]] = {
         ("line", Role.INK, (8, 10, 8, 5.5, 1.8)),
         ("line", Role.INK, (8, 5.5, 16, 5.5, 1.8)),
         ("line", Role.INK, (16, 5.5, 16, 10, 1.8)),
-        ("rect", TAN, (2, 9.5, 20, 11.5)),
+        ("rect", TAN, (2, 10, 20, 11)),
         ("rect", GREY, (10, 13, 4, 3.5)),
     ),
     # --- File ---
@@ -428,16 +618,17 @@ ICON_SHAPES: dict[str, tuple[Shape, ...]] = {
     "file-close": (
         ("poly", Role.INK_SOFT, _PAGE),
         ("poly", Role.INK, _PAGE_FOLD),
-        ("line", RED, (8.5, 11.5, 15.5, 18.5, 2.2)),
-        ("line", RED, (15.5, 11.5, 8.5, 18.5, 2.2)),
+        ("line", RED, (8.5, 11.5, 15.5, 18.5, 2.6)),
+        ("line", RED, (15.5, 11.5, 8.5, 18.5, 2.6)),
     ),
     "file-save": (
         ("rect", BLUE, (3, 3, 18, 18)),
         ("rect", GREY, (8, 3, 8, 6)),
         ("rect", Role.INK_SOFT, (6, 13, 12, 8)),
     ),
+    # Violet, not Save's blue: the two sit together in File (tools/icon_sheet.py --clashes).
     "file-save-as": (
-        ("rect", BLUE, (2, 3, 15, 15)),
+        ("rect", VIOLET, (2, 3, 15, 15)),
         ("rect", GREY, (6, 3, 7, 5)),
         ("rect", Role.INK_SOFT, (4, 11, 11, 7)),
         ("poly", AMBER, (16, 16, 21, 11, 23, 13, 18, 18)),
@@ -463,8 +654,26 @@ ICON_SHAPES: dict[str, tuple[Shape, ...]] = {
         ("line", Role.INK_SOFT, (3, 10, 15, 10, 2.0)),
         ("line", Role.INK_SOFT, (3, 15, 11, 15, 2.0)),
         ("line", Role.INK, (3, 20, 9, 20, 2.0)),
-        ("line", RED, (13.5, 13.5, 21, 21, 2.4)),
-        ("line", RED, (21, 13.5, 13.5, 21, 2.4)),
+        ("line", RED, (13.5, 13.5, 21, 21, 2.8)),
+        ("line", RED, (21, 13.5, 13.5, 21, 2.8)),
+    ),
+    # Open Recent's header: Clear Recent Files' list with a clock, ink lines on 16 px pixel rows.
+    "file-recent": (
+        ("rect", Role.INK_SOFT, (1.5, 4.5, 10.5, 1.5)),
+        ("rect", Role.INK_SOFT, (1.5, 9, 10.5, 1.5)),
+        ("rect", Role.INK, (1.5, 13.5, 6, 1.5)),
+        ("ellipse", TEAL, (12, 12, 10.5, 10.5)),
+        ("line", Role.INK, (17.25, 17.25, 17.25, 14, 1.5)),
+        ("line", Role.INK, (17.25, 17.25, 19.75, 18.75, 1.5)),
+    ),
+    # Data Mod's header: a drum of stacked data, its bands on 16 px pixel rows.
+    "file-data-mod": (
+        ("rect", VIOLET, (4.5, 4.5, 15, 13.5)),
+        ("ellipse", VIOLET, (4.5, 15, 15, 6)),
+        ("ellipse", VIOLET, (4.5, 1.5, 15, 6)),
+        ("ring", Role.INK, (4.5, 1.5, 15, 6, 1.5)),
+        ("rect", Role.INK, (4.5, 10.5, 15, 1.5)),
+        ("rect", Role.INK, (4.5, 15, 15, 1.5)),
     ),
     # An open door and an arrow out of it.
     "file-exit": (
@@ -489,17 +698,17 @@ ICON_SHAPES: dict[str, tuple[Shape, ...]] = {
         ("poly", Role.INK, (17, 7, 21, 11, 17, 11)),
     ),
     "edit-paste": (
-        ("rect", TAN, (4, 4, 16, 18.5)),
-        ("rect", GREY, (8, 2, 8, 4.5)),
-        ("rect", Role.INK_SOFT, (7, 9, 10, 10.5)),
+        ("rect", TAN, (4.5, 4.5, 15, 18)),
+        ("rect", GREY, (7.5, 1.5, 9, 4.5)),
+        ("rect", Role.INK_SOFT, (7.5, 9, 9, 10.5)),
     ),
-    # A clipboard with earlier sheets stacked behind it.
+    # A clipboard with earlier sheets stacked behind it, pink between Paste's and Save as Prefab's tan.
     "edit-clipboard-history": (
-        ("rect", Role.INK_SOFT, (9, 1.5, 13, 16)),
-        ("rect", Role.INK, (6, 3.5, 13, 16)),
-        ("rect", TAN, (2.5, 6, 13, 16.5)),
-        ("rect", GREY, (5.5, 4.5, 7, 4)),
-        ("rect", Role.INK_SOFT, (5, 11, 8, 8.5)),
+        ("rect", Role.INK_SOFT, (9, 1.5, 13.5, 16.5)),
+        ("rect", Role.INK, (6, 3, 13.5, 16.5)),
+        ("rect", PINK, (3, 6, 13.5, 16.5)),
+        ("rect", GREY, (6, 4.5, 7.5, 3)),
+        ("rect", Role.INK_SOFT, (6, 10.5, 7.5, 9)),
     ),
     # A clipboard with a pin through it.
     "edit-save-prefab": (
@@ -509,11 +718,11 @@ ICON_SHAPES: dict[str, tuple[Shape, ...]] = {
         ("line", Role.INK, (15, 14, 21.5, 20.5, 2.0)),
         ("ellipse", RED, (11.5, 8.5, 7.5, 7.5)),
     ),
-    # A drawer with sheets standing in it.
+    # A drawer with sheets standing in it, pink below Save as Prefab's tan.
     "edit-prefabs": (
         ("rect", Role.INK_SOFT, (5, 2.5, 9, 11)),
         ("rect", Role.INK, (10, 4.5, 9, 9)),
-        ("rect", TAN, (2, 11, 20, 11)),
+        ("rect", PINK, (2, 11, 20, 11)),
         ("line", Role.INK, (9, 16.5, 15, 16.5, 2.0)),
     ),
     # A clock with a backward arrow.
@@ -524,38 +733,35 @@ ICON_SHAPES: dict[str, tuple[Shape, ...]] = {
         ("poly", BLUE, (0.8, 5.5, 7.5, 5.5, 2.8, 11)),
         ("ellipse", BLUE, (10.5, 10.5, 3, 3)),
     ),
+    # Corner handles and dashes on 16 px pixel rows, each gap two pixels: wider than the menu lip.
     "select-all": (
-        ("line", Role.INK, (7, 3, 10, 3, 1.6)),
-        ("line", Role.INK, (14, 3, 17, 3, 1.6)),
-        ("line", Role.INK, (7, 21, 10, 21, 1.6)),
-        ("line", Role.INK, (14, 21, 17, 21, 1.6)),
-        ("line", Role.INK, (3, 7, 3, 10, 1.6)),
-        ("line", Role.INK, (3, 14, 3, 17, 1.6)),
-        ("line", Role.INK, (21, 7, 21, 10, 1.6)),
-        ("line", Role.INK, (21, 14, 21, 17, 1.6)),
-        ("rect", BLUE, (1, 1, 4, 4)),
-        ("rect", BLUE, (19, 1, 4, 4)),
-        ("rect", BLUE, (1, 19, 4, 4)),
-        ("rect", BLUE, (19, 19, 4, 4)),
+        ("rect", Role.INK, (9, 3, 6, 1.5)),
+        ("rect", Role.INK, (9, 19.5, 6, 1.5)),
+        ("rect", Role.INK, (3, 9, 1.5, 6)),
+        ("rect", Role.INK, (19.5, 9, 1.5, 6)),
+        ("rect", BLUE, (1.5, 1.5, 4.5, 4.5)),
+        ("rect", BLUE, (18, 1.5, 4.5, 4.5)),
+        ("rect", BLUE, (1.5, 18, 4.5, 4.5)),
+        ("rect", BLUE, (18, 18, 4.5, 4.5)),
     ),
     "select-none": (*_frame(Role.INK_SOFT), ("line", RED, (4, 20.5, 20, 3.5, 2.4))),
     # Coloured units strewn across a selection.
     "edit-scatter": (
         *_frame(Role.INK),
-        ("ellipse", BLUE, (6, 7, 4, 4)),
-        ("ellipse", GREEN, (13.5, 6, 4, 4)),
-        ("ellipse", RED, (9.5, 12.5, 4, 4)),
-        ("ellipse", AMBER, (15, 13, 4, 4)),
+        ("ellipse", BLUE, (6, 7.5, 4.5, 4.5)),
+        ("ellipse", GREEN, (13.5, 6, 4.5, 4.5)),
+        ("ellipse", RED, (7.5, 13.5, 4.5, 4.5)),
+        ("ellipse", AMBER, (13.5, 12, 4.5, 4.5)),
     ),
     # A magnifier with a blue lens.
     "edit-find": (
-        ("ellipse", BLUE, (5, 5, 9, 9)),
+        ("ellipse", BLUE, (4.5, 4.5, 10, 10)),
         ("ring", Role.INK, (3.5, 3.5, 12, 12, 2.2)),
         ("line", Role.INK, (14.5, 14.5, 21, 21, 2.8)),
     ),
     # Fine turns carry a square, quarter turns a square already turned.
-    "rotate-ccw": (("poly", Role.INK, _ARC_CCW), ("poly", Role.INK, _HEAD_CCW), ("rect", BLUE, (9, 10, 6, 6))),
-    "rotate-cw": (("poly", Role.INK, _ARC_CW), ("poly", Role.INK, _HEAD_CW), ("rect", BLUE, (9, 10, 6, 6))),
+    "rotate-ccw": (("poly", Role.INK, _ARC_CCW), ("poly", Role.INK, _HEAD_CCW), ("rect", BLUE, (9, 9, 6, 6))),
+    "rotate-cw": (("poly", Role.INK, _ARC_CW), ("poly", Role.INK, _HEAD_CW), ("rect", BLUE, (9, 9, 6, 6))),
     "rotate-ccw-quarter": (
         ("poly", Role.INK, _ARC_CCW),
         ("poly", Role.INK, _HEAD_CCW),
@@ -570,16 +776,16 @@ ICON_SHAPES: dict[str, tuple[Shape, ...]] = {
     "rotate-group-ccw": (
         ("poly", Role.INK, _ARC_CCW),
         ("poly", Role.INK, _HEAD_CCW),
-        ("rect", BLUE, (7, 11, 4.5, 4.5)),
-        ("rect", GREEN, (12.5, 11, 4.5, 4.5)),
-        ("rect", AMBER, (9.75, 16.5, 4.5, 4.5)),
+        ("rect", BLUE, (6, 10.5, 4.5, 4.5)),
+        ("rect", GREEN, (13.5, 10.5, 4.5, 4.5)),
+        ("rect", AMBER, (9, 16.5, 4.5, 4.5)),
     ),
     "rotate-group-cw": (
         ("poly", Role.INK, _ARC_CW),
         ("poly", Role.INK, _HEAD_CW),
-        ("rect", BLUE, (7, 11, 4.5, 4.5)),
-        ("rect", GREEN, (12.5, 11, 4.5, 4.5)),
-        ("rect", AMBER, (9.75, 16.5, 4.5, 4.5)),
+        ("rect", BLUE, (6, 10.5, 4.5, 4.5)),
+        ("rect", GREEN, (13.5, 10.5, 4.5, 4.5)),
+        ("rect", AMBER, (10.5, 16.5, 4.5, 4.5)),
     ),
     # A tree and which way through its variants.
     "variant-prev": (
@@ -594,10 +800,10 @@ ICON_SHAPES: dict[str, tuple[Shape, ...]] = {
     ),
     "variant-random": (
         *_TREE,
-        ("rect", AMBER, (13, 12, 10, 10)),
-        ("ellipse", Role.INK, (14.5, 13.5, 2.4, 2.4)),
-        ("ellipse", Role.INK, (16.8, 15.8, 2.4, 2.4)),
-        ("ellipse", Role.INK, (19.1, 18.1, 2.4, 2.4)),
+        ("rect", AMBER, (13.5, 13.5, 7.5, 7.5)),
+        ("ellipse", Role.INK, (14.55, 14.55, 2.1, 2.1)),
+        ("ellipse", Role.INK, (16.2, 16.2, 2.1, 2.1)),
+        ("ellipse", Role.INK, (17.85, 17.85, 2.1, 2.1)),
     ),
     # Flip West <-> North and West <-> South: a mirror line along a tile axis
     # as Stepped draws it (down-right, up-right), a shape either side.
@@ -607,7 +813,7 @@ ICON_SHAPES: dict[str, tuple[Shape, ...]] = {
         ("line", Role.INK_SOFT, (14, 14, 16, 16, 1.6)),
         ("line", Role.INK_SOFT, (19.5, 19.5, 22, 22, 1.6)),
         ("poly", Role.INK, (15.5, 1.5, 22.5, 8.5, 14, 10)),
-        ("poly", BLUE, (1.5, 15.5, 8.5, 22.5, 10, 14)),
+        ("poly", BLUE, (1.5, 15, 9, 22.5, 10, 14)),
     ),
     "flip-vertical": (
         ("line", Role.INK_SOFT, (2, 22, 4.5, 19.5, 1.6)),
@@ -615,7 +821,7 @@ ICON_SHAPES: dict[str, tuple[Shape, ...]] = {
         ("line", Role.INK_SOFT, (14, 10, 16, 8, 1.6)),
         ("line", Role.INK_SOFT, (19.5, 4.5, 22, 2, 1.6)),
         ("poly", Role.INK, (8.5, 1.5, 1.5, 8.5, 10, 10)),
-        ("poly", BLUE, (22.5, 15.5, 15.5, 22.5, 14, 14)),
+        ("poly", BLUE, (22.5, 15, 15, 22.5, 14, 14)),
     ),
     # Three tiles stacked one on another.
     "select-stack": (
@@ -625,12 +831,12 @@ ICON_SHAPES: dict[str, tuple[Shape, ...]] = {
     ),
     # Three sliders.
     "settings": (
-        ("line", Role.INK, (3, 6, 21, 6, 1.6)),
-        ("line", Role.INK, (3, 12, 21, 12, 1.6)),
-        ("line", Role.INK, (3, 18, 21, 18, 1.6)),
-        ("ellipse", BLUE, (13, 3, 6, 6)),
-        ("ellipse", AMBER, (4.5, 9, 6, 6)),
-        ("ellipse", GREEN, (10, 15, 6, 6)),
+        ("rect", Role.INK, (3, 4.5, 18, 1.5)),
+        ("rect", Role.INK, (3, 10.5, 18, 1.5)),
+        ("rect", Role.INK, (3, 16.5, 18, 1.5)),
+        ("ellipse", BLUE, (13, 2.25, 6, 6)),
+        ("ellipse", AMBER, (4.5, 8.25, 6, 6)),
+        ("ellipse", GREEN, (10, 14.25, 6, 6)),
     ),
     # --- Map ---
     "map-resize": (
@@ -666,8 +872,8 @@ ICON_SHAPES: dict[str, tuple[Shape, ...]] = {
     # A building under a no-entry sign.
     "map-disables": (
         ("poly", Role.INK, (7, 12, 12, 7, 17, 12, 17, 17, 7, 17)),
-        ("ring", RED, (3, 3, 18, 18, 2.4)),
-        ("line", RED, (6.2, 17.8, 17.8, 6.2, 2.4)),
+        ("ring", RED, (3, 3, 18, 18, 2.7)),
+        ("line", RED, (6.2, 17.8, 17.8, 6.2, 3.0)),
     ),
     # Two players under a pair of opposed arrows.
     "map-swap-players": (
@@ -675,13 +881,8 @@ ICON_SHAPES: dict[str, tuple[Shape, ...]] = {
         ("poly", Role.INK, (20, 3.5, 15.5, 0.8, 15.5, 6.2)),
         ("line", Role.INK, (8, 8.5, 20, 8.5, 1.8)),
         ("poly", Role.INK, (4, 8.5, 8.5, 5.8, 8.5, 11.2)),
-        *_figure(BLUE, 2, 11.6, 0.68),
-        *_figure(RED, 15, 11.6, 0.68),
-    ),
-    # Tools > Launch in AoE2:DE (GH #4): a map tile and a play triangle.
-    "launch-game": (
-        ("poly", GREEN, (8, 2, 15, 6, 8, 10, 1, 6)),
-        ("poly", Role.INK, (9, 10, 22, 16.5, 9, 23)),
+        *_figure(BLUE, 2.5, 10.8, 0.6, neck=1.5),
+        *_figure(RED, 15.5, 10.8, 0.6, neck=1.5),
     ),
     # A map tile under a magnifier.
     "map-analysis": (
@@ -691,18 +892,33 @@ ICON_SHAPES: dict[str, tuple[Shape, ...]] = {
     ),
     # A list of recorded steps with a play mark.
     "macro-run": (
-        ("line", Role.INK, (2, 5, 12, 5, 2.0)),
-        ("line", Role.INK, (2, 10, 12, 10, 2.0)),
-        ("line", Role.INK, (2, 15, 9, 15, 2.0)),
-        ("poly", RED, (13, 11, 23, 17, 13, 23)),
+        ("rect", Role.INK, (1.5, 4.5, 10.5, 1.5)),
+        ("rect", Role.INK, (1.5, 9, 10.5, 1.5)),
+        ("rect", Role.INK, (1.5, 13.5, 7.5, 1.5)),
+        ("poly", RED, (12.5, 10.5, 22, 16, 12.5, 21.5)),
     ),
-    # A list of recorded steps beside a pencil.
+    # A list of recorded steps beside a pencil, tan under the Macros header's red.
     "macro-manage": (
-        ("line", Role.INK, (2, 5, 13, 5, 2.0)),
-        ("line", Role.INK, (2, 10, 13, 10, 2.0)),
-        ("line", Role.INK, (2, 15, 9, 15, 2.0)),
-        ("line", RED, (12, 22, 21, 13, 3.0)),
+        ("rect", Role.INK, (1.5, 4.5, 12, 1.5)),
+        ("rect", Role.INK, (1.5, 9, 12, 1.5)),
+        ("rect", Role.INK, (1.5, 13.5, 7.5, 1.5)),
+        ("line", TAN, (12, 22, 21, 13, 3.0)),
         ("line", Role.INK, (20, 12, 22.5, 9.5, 2.0)),
+    ),
+    # Scripts' header: a page with a prompt on it.
+    "tools-scripts": (
+        ("poly", Role.INK_SOFT, _PAGE),
+        ("poly", Role.INK, _PAGE_FOLD),
+        ("poly", GREEN, (6, 10.5, 9, 10.5, 13.5, 15, 9, 19.5, 6, 19.5, 10.5, 15)),
+        ("rect", Role.INK, (12, 18, 4.5, 1.5)),
+    ),
+    # Addons' header: a puzzle piece and a plus.
+    "tools-addons": (
+        ("rect", AMBER, (3, 9, 12, 12)),
+        ("ellipse", AMBER, (6, 4.5, 6, 6)),
+        ("ellipse", AMBER, (13.5, 12, 6, 6)),
+        ("rect", Role.INK, (18, 1.5, 1.5, 7.5)),
+        ("rect", Role.INK, (15, 4.5, 7.5, 1.5)),
     ),
     # --- View ---
     # A magnifier reading 1:1.
@@ -716,16 +932,17 @@ ICON_SHAPES: dict[str, tuple[Shape, ...]] = {
     ),
     # A window with its panel column on the left and the log strip under the map.
     "view-reset-layout": (
-        ("rect", Role.INK, (2, 3, 20, 1.8)),
-        ("rect", Role.INK, (2, 19.2, 20, 1.8)),
-        ("rect", Role.INK, (2, 4.8, 1.8, 14.4)),
-        ("rect", Role.INK, (20.2, 4.8, 1.8, 14.4)),
-        ("rect", BLUE, (5, 6.5, 5, 11)),
-        ("rect", Role.INK_SOFT, (11.5, 14.5, 7.5, 3)),
+        ("rect", Role.INK, (1.5, 3, 21, 1.5)),
+        ("rect", Role.INK, (1.5, 19.5, 21, 1.5)),
+        ("rect", Role.INK, (1.5, 4.5, 1.5, 15)),
+        ("rect", Role.INK, (21, 4.5, 1.5, 15)),
+        ("rect", BLUE, (4.5, 6, 4.5, 12)),
+        ("rect", Role.INK_SOFT, (10.5, 15, 9, 3)),
     ),
     # View > Saved Views (TASK-270): a bookmark, and an arrow to it, a plus or a cross.
+    # Go is teal: blue under Zoom to Native and over Save View read as one.
     "view-saved-go": (
-        ("poly", BLUE, _BOOKMARK),
+        ("poly", TEAL, _BOOKMARK),
         ("line", Role.INK, (12.5, 12, 19, 12, 2.4)),
         ("poly", Role.INK, (17, 7.5, 22.5, 12, 17, 16.5)),
     ),
@@ -736,8 +953,8 @@ ICON_SHAPES: dict[str, tuple[Shape, ...]] = {
     ),
     "view-saved-clear": (
         ("poly", Role.INK_SOFT, _BOOKMARK),
-        ("line", RED, (13.5, 13.5, 21, 21, 2.4)),
-        ("line", RED, (21, 13.5, 13.5, 21, 2.4)),
+        ("line", RED, (13.5, 13.5, 21, 21, 2.8)),
+        ("line", RED, (21, 13.5, 13.5, 21, 2.8)),
     ),
     # --- Help ---
     "help-about": (
@@ -748,12 +965,12 @@ ICON_SHAPES: dict[str, tuple[Shape, ...]] = {
     # A log page with a bug on it.
     "help-debug-log": (
         ("rect", Role.INK_SOFT, (3, 2, 15, 20)),
-        ("line", Role.INK, (6, 6.5, 15, 6.5, 1.4)),
-        ("line", Role.INK, (6, 10.5, 12, 10.5, 1.4)),
-        ("line", Role.INK, (6, 14.5, 10, 14.5, 1.4)),
-        ("ellipse", RED, (13, 12.5, 9, 10)),
-        ("ellipse", Role.INK, (15.8, 10.2, 3.4, 3.4)),
-        ("line", Role.INK, (17.5, 13, 17.5, 22, 1.2)),
+        ("rect", Role.INK, (6, 4.5, 9, 1.5)),
+        ("rect", Role.INK, (6, 9, 6, 1.5)),
+        ("rect", Role.INK, (6, 13.5, 4.5, 1.5)),
+        ("ellipse", RED, (12.5, 11.75, 9, 10)),
+        ("ellipse", Role.INK, (15.3, 9.45, 3.4, 3.4)),
+        ("line", Role.INK, (17, 12.25, 17, 21.25, 1.2)),
     ),
     # An open book.
     "help-guide": (
@@ -765,13 +982,13 @@ ICON_SHAPES: dict[str, tuple[Shape, ...]] = {
     ),
     # A keyboard beside a mouse.
     "help-keys": (
-        ("rect", Role.INK_SOFT, (1, 8, 15, 10)),
-        ("rect", Role.INK, (3, 10, 3, 2.5)),
-        ("rect", Role.INK, (7, 10, 3, 2.5)),
-        ("rect", Role.INK, (11, 10, 3, 2.5)),
-        ("line", Role.INK, (4, 15.5, 13, 15.5, 1.6)),
-        ("ellipse", TEAL, (17, 8, 6, 10)),
-        ("line", Role.INK, (20, 8.5, 20, 12, 1.2)),
+        ("rect", Role.INK_SOFT, (1.5, 7.5, 15, 10.5)),
+        ("rect", Role.INK, (3, 9, 3, 3)),
+        ("rect", Role.INK, (7.5, 9, 3, 3)),
+        ("rect", Role.INK, (12, 9, 3, 3)),
+        ("rect", Role.INK, (4.5, 13.5, 9, 1.5)),
+        ("ellipse", TEAL, (16.5, 7.5, 6, 10.5)),
+        ("line", Role.INK, (19.5, 8, 19.5, 11.5, 1.2)),
     ),
     # A globe.
     "help-web-guide": (
@@ -783,14 +1000,14 @@ ICON_SHAPES: dict[str, tuple[Shape, ...]] = {
     # A gold star over list rows: the Favorite Objects window (GH #195).
     "unit-favorites": (
         ("poly", AMBER, (10, 1, 7.9, 6.6, 1.9, 6.9, 6.6, 10.6, 5, 16.4, 10, 13.1, 15, 16.4, 13.4, 10.6, 18.1, 6.9, 12.1, 6.6)),
-        ("line", Role.INK, (3, 19.5, 21, 19.5, 1.6)),
-        ("line", Role.INK, (3, 22.5, 15, 22.5, 1.6)),
+        ("rect", Role.INK, (3, 18, 18, 1.5)),
+        ("rect", Role.INK, (3, 21, 12, 1.5)),
     ),
     # A page with a star.
     "help-release-notes": (
         ("rect", Role.INK_SOFT, (4, 2, 15, 20)),
-        ("line", Role.INK, (7, 14, 16, 14, 1.4)),
-        ("line", Role.INK, (7, 18, 13, 18, 1.4)),
+        ("rect", Role.INK, (7, 13.5, 9, 1.5)),
+        ("rect", Role.INK, (7, 18, 6, 1.5)),
         ("poly", AMBER, (11.5, 3, 13, 7, 17, 7, 14, 9.5, 15, 13, 11.5, 10.8, 8, 13, 9, 9.5, 6, 7, 10, 7)),
     ),
     # A bug beside a plus.
@@ -813,16 +1030,16 @@ ICON_SHAPES: dict[str, tuple[Shape, ...]] = {
     ),
     # --- the Filters popup's bulk commands ---
     "filter-all-players": (
-        *_figure(BLUE, 1, 4, 0.75),
-        *_figure(RED, 8.5, 4, 0.75),
-        *_figure(GREEN, 16, 4, 0.75),
-        ("line", Role.INK, (2, 21.5, 22, 21.5, 1.6)),
+        *_figure(BLUE, 2, 6, 0.6, neck=1.5),
+        *_figure(RED, 9, 6, 0.6, neck=1.5),
+        *_figure(GREEN, 16, 6, 0.6, neck=1.5),
+        ("rect", Role.INK, (1.5, 19.5, 21, 1.5)),
     ),
     "filter-no-players": (
-        *_figure(Role.INK_SOFT, 1, 4, 0.75),
-        *_figure(Role.INK_SOFT, 8.5, 4, 0.75),
-        *_figure(Role.INK_SOFT, 16, 4, 0.75),
-        ("line", RED, (3, 21, 21, 3, 2.4)),
+        *_figure(Role.INK_SOFT, 2, 6, 0.6, neck=1.5),
+        *_figure(Role.INK_SOFT, 9, 6, 0.6, neck=1.5),
+        *_figure(Role.INK_SOFT, 16, 6, 0.6, neck=1.5),
+        ("line", RED, (3, 21, 21, 3, 2.7)),
     ),
     "filter-show-all": (
         ("poly", Role.INK_SOFT, _EYE),
@@ -834,4 +1051,27 @@ ICON_SHAPES: dict[str, tuple[Shape, ...]] = {
         ("ellipse", GREY, (8, 8, 8, 8)),
         ("line", RED, (4, 20, 20, 4, 2.4)),
     ),
+    # --- the trigger panel's reorder buttons: ink, as the text they replace ---
+    "move-up": (("poly", Role.INK, (12, 4.5, 21, 18, 3, 18)),),
+    "move-down": (("poly", Role.INK, (12, 19.5, 21, 6, 3, 6)),),
+    "section-up": (
+        ("poly", Role.INK, (12, 1.5, 19.5, 10.5, 4.5, 10.5)),
+        ("poly", Role.INK, (12, 12, 19.5, 21, 4.5, 21)),
+    ),
+    "section-down": (
+        ("poly", Role.INK, (12, 22.5, 19.5, 13.5, 4.5, 13.5)),
+        ("poly", Role.INK, (12, 12, 19.5, 3, 4.5, 3)),
+    ),
 }
+
+
+def _light_accents(shapes: tuple[Shape, ...]) -> tuple[Shape, ...]:
+    """Every accent face lit, and an accent line at width 3 or more (a handle); ink and hairlines stay flat."""
+    lit = []
+    for kind, paint, points in shapes:
+        face = kind in ("poly", "rect", "ellipse") or (kind == "line" and points[-1] >= 3)
+        lit.append((f"lit-{kind}" if face and not isinstance(paint, Role) else kind, paint, points))
+    return tuple(lit)
+
+
+ICON_SHAPES = {name: _light_accents(shapes) for name, shapes in ICON_SHAPES.items()}

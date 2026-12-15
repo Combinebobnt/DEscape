@@ -202,9 +202,14 @@ def _inject_no_cover():
             return None
         lifted_by_anchor = {
             key: [(draw, px, py, _NEVER_BELOW, order) for draw, px, py, _rise, order in entries]
-            for key, entries in contribution.by_anchor.items()
+            for key, entries in render_sprites.contribution_by_anchor(contribution).items()
         }
-        return type(contribution)(contribution.skip_id, lifted_by_anchor, contribution.bboxes, contribution.farm_tiles)
+        return render_sprites.make_contribution(
+            contribution[0],
+            lifted_by_anchor,
+            render_sprites.contribution_bboxes(contribution),
+            render_sprites.contribution_farm_tiles(contribution),
+        )
 
     return RENDER, "_resolve_unit_sprite", lifted
 
@@ -427,22 +432,35 @@ def generate(out_dir: Path, inject: str | None, replica: int = 0) -> list[Path]:
 
 # Sand in the object-free rise render: red well over green (grass and the mountain never are).
 _SAND_RED_OVER_GREEN = 25
+# Plain sand starts at the band's far edge: the first row this much untouched by the blend.
+_PLAIN_ROW_UNTOUCHED = 0.9
 
 
-def _rise_ground() -> np.ndarray:
-    """The rise frame's ground with no object on it, through the same cache and crop."""
+def _rise_all_sand(x: int, y: int) -> tuple[int, int]:
+    """The rise frame's elevations with sand everywhere: the ground no blend touches."""
+    return _rise(x, y)[0], SAND
+
+
+def _rise_ground() -> tuple[np.ndarray, np.ndarray]:
+    """The rise frame's ground with no object on it, and the same ground all sand,
+    through the same cache and crop."""
     _const, ground, style = _FRAMES["rise"]
-    cache = _cache(_scenario(None, ground), style)
-    return cache._composite_rect(0, *_box(cache))
+    renders = []
+    for fn in (ground, _rise_all_sand):
+        cache = _cache(_scenario(None, fn), style)
+        renders.append(cache._composite_rect(0, *_box(cache)))
+    return renders[0], renders[1]
 
 
-def _rise_measure(img: np.ndarray, ground: np.ndarray) -> tuple[str, int]:
+def _rise_measure(img: np.ndarray, ground: np.ndarray, all_sand: np.ndarray) -> tuple[str, int]:
     """(printed line, object px over plain sand). rising_overlap's options rest on these:
-    the object's lowest row against the first row that is mostly sand (rows above it are
-    the mixed fringe), and object px over sand on and past that row."""
+    the object's lowest row against the first plain-sand row, the first row where the
+    blend leaves _PLAIN_ROW_UNTOUCHED of the ground equal to the all-sand render (rows
+    above it are the mixed fringe), and object px over sand on and past that row."""
     obj = rp.changed_pixels(img, ground)
     sand = (ground[..., 0].astype(int) - ground[..., 1].astype(int)) > _SAND_RED_OVER_GREEN
-    first_sand = int(np.argmax(sand.mean(axis=1) > 0.5))
+    untouched = (ground == all_sand).all(axis=2)
+    first_sand = int(np.argmax(untouched.mean(axis=1) >= _PLAIN_ROW_UNTOUCHED))
     over = obj & sand
     plain = over.copy()
     plain[:first_sand] = False
@@ -476,8 +494,8 @@ def check() -> None:
             rp.validate_frame_size(scaled.shape[1], scaled.shape[0], frame.id)
         except rp.PackError as exc:
             failures.append(str(exc))
-    rise_ground = _rise_ground()
-    line, plain = _rise_measure(clean["rise"], rise_ground)
+    rise_ground, rise_sand = _rise_ground()
+    line, plain = _rise_measure(clean["rise"], rise_ground, rise_sand)
     print(f"measure: clean {line}")
     # BEHIND and ON-RAISED rest on these: none of the clean object over plain sand, some under no-cover.
     if plain:
@@ -485,7 +503,7 @@ def check() -> None:
     reach = {}
     for name in INJECTS:
         injected = _frame_images(name)
-        line, plain = _rise_measure(injected["rise"], rise_ground)
+        line, plain = _rise_measure(injected["rise"], rise_ground, rise_sand)
         print(f"measure: {name} {line}")
         if name == "no-cover" and not plain:
             failures.append("rise: no-cover puts none of the object over plain sand")
@@ -523,6 +541,15 @@ def check() -> None:
     print(f"OK: {PACK_ID} frames couple to checks, land in band, all {len(INJECTS)} injects bite")
 
 
+def prerequisites() -> str | None:
+    """Why the pack cannot run here, or None."""
+    if asset_source.get_install_path() is None:
+        return "needs a configured AoE2:DE install: unit sprites and terrain textures"
+    if composite_backend.native is None:
+        return f"needs the native kernel live: {composite_backend.describe()}"
+    return None
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--out-dir", type=Path, default=OUT_DIR)
@@ -530,10 +557,9 @@ def main() -> None:
     parser.add_argument("--replica", type=int, default=0, help="a second or third opaque directory of the same run")
     parser.add_argument("--check", action="store_true")
     args = parser.parse_args()
-    if asset_source.get_install_path() is None:
-        raise SystemExit("needs a configured AoE2:DE install: unit sprites and terrain textures")
-    if composite_backend.native is None:
-        raise SystemExit(f"needs the native kernel live: {composite_backend.describe()}")
+    missing = prerequisites()
+    if missing:
+        raise SystemExit(missing)
     if args.check:
         check()
         return

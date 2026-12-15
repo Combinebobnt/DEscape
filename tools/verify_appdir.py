@@ -37,6 +37,9 @@ REQUIRED_PATHS = [
     "usr/share/applications/DEscape.desktop",
     "usr/share/icons/hicolor/256x256/apps/DEscape.png",
     "usr/share/doc/DEscape/LICENSE",
+    # Map Analysis's XS linter, kept by packaging/descape.spec on Linux.
+    "usr/bin/DEscape/_internal/AoE2ScenarioParser/dependencies/xs-check/xs-check",
+    "usr/share/doc/DEscape/third-party/xs-check-LICENSE",
 ]
 
 REQUIRED_DESKTOP_KEYS = ["Type", "Name", "Exec", "Icon", "Categories"]

@@ -2121,9 +2121,9 @@ def _sloped_masks(frame_id: str, frames=_SLOPED_FRAMES, crop_l0=_SLOPED_CROP_L0)
         if not lvl.sprites:
             return ink[:-step], field, ink[:-step]
         for draws in lvl.sprites.by_anchor.values():
-            for draw, ax, ay, _rise, _order in draws:
-                alpha = draw.rgba[..., 3] > 0
-                top, left = ay - draw.hotspot_y - y0, ax - draw.hotspot_x - x0
+            for (rgba, hotspot_x, hotspot_y, *_key), ax, ay, _rise, _order in draws:
+                alpha = rgba[..., 3] > 0
+                top, left = ay - hotspot_y - y0, ax - hotspot_x - x0
                 sy0, sx0 = max(0, -top), max(0, -left)
                 sy1, sx1 = min(alpha.shape[0], ink.shape[0] - top), min(alpha.shape[1], ink.shape[1] - left)
                 if sy1 > sy0 and sx1 > sx0:
@@ -3014,10 +3014,10 @@ def _check_native_tier() -> None:
             elif tile_px == ig.NATIVE_TILE_PIXELS:
                 # The x1 art at 1:1, so hotspot-scale's shift is a third of each native hotspot.
                 shift = max(
-                    max(round(d.hotspot_x * 4 / 3) - d.hotspot_x, round(d.hotspot_y * 4 / 3) - d.hotspot_y)
+                    max(round(hx * 4 / 3) - hx, round(hy * 4 / 3) - hy)
                     for (tx, ty), draws in lvl.sprites.by_anchor.items()
                     if _native_building_at(cache, tx, ty)
-                    for d, *_rest in draws
+                    for (_rgba, hx, hy, *_key), *_rest in draws
                 )
                 lift = max(lift, shift)
                 if shift < ig.half_dims(tile_px)[1] // 2:

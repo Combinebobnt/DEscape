@@ -83,6 +83,11 @@ class _MapViewInputMixin:
         self._wheel_paste_query = query
         self._on_wheel_paste_turn = turn
 
+    def set_wheel_cliff_hooks(self, query: Callable[[], bool], flip: Callable[[], None]) -> None:
+        """TASK-793: `query()` says whether the Cliff tool's Facing would flip, `flip()` flips it."""
+        self._wheel_cliff_query = query
+        self._on_wheel_cliff_flip = flip
+
     def set_wheel_selection_query(self, query: Callable[[], bool]) -> None:
         """GH #356: `query()` says whether the Units-mode selection would turn,
         for the "_selection" wheel choices. The turn itself goes through
@@ -1183,6 +1188,18 @@ class _MapViewInputMixin:
                 break  # the last turn lapsed the paste, so the next one would only log a refusal
             self._on_wheel_paste_turn(1 if notches > 0 else -1)
 
+    def _cliff_wheel_flip(self, delta: int) -> None:
+        """One Facing flip per wheel gesture (TASK-793), on its first whole notch: a
+        roll with no WHEEL_GESTURE_GAP_S pause flips once, however many notches it sends."""
+        now = time.monotonic()
+        if now - self._cliff_wheel_t >= self.WHEEL_GESTURE_GAP_S:
+            self._cliff_wheel_flipped = False
+        self._cliff_wheel_t = now
+        notches, self._cliff_wheel_accum = self._wheel_notches(self._cliff_wheel_accum, delta)
+        if notches and not self._cliff_wheel_flipped:
+            self._cliff_wheel_flipped = True
+            self._on_wheel_cliff_flip()
+
     def _wheel_pan(self, action: str, delta: int) -> None:
         """The wheel's pan bindings: WHEEL_PAN_NOTCH_PX per notch, scroll up
         moving the view up (pan_vertical) or left (pan_horizontal)."""
@@ -1221,7 +1238,9 @@ class _MapViewInputMixin:
         "rotate_selection" and "tool_selection" (GH #356) resolve as "rotate"
         and "tool", then fall back to turning the Units-mode selection through
         the same hook as the Rotate keys. A committed region never turns by
-        wheel under any choice."""
+        wheel under any choice. Under the Cliff tool, which has no brush, all
+        four rotate-capable choices flip its Facing ("cliff_flip", TASK-793),
+        after an armed paste's turn."""
         action = self._wheel_bindings.get(int(modifiers) & self._WHEEL_MODIFIER_MASK, "zoom")
         rotates = action in ("rotate", "rotate_selection")
         tools = action in ("tool", "tool_selection")
@@ -1236,6 +1255,8 @@ class _MapViewInputMixin:
             return "brush_size"
         if tools and self._wheel_paste_query():
             return "paste_turn"
+        if (rotates or tools) and self._wheel_cliff_query():
+            return "cliff_flip"
         if action in ("rotate_selection", "tool_selection") and self._wheel_selection_query():
             return "rotate"
         if rotates or tools or action == "brush_size":
@@ -1283,6 +1304,8 @@ class _MapViewInputMixin:
                 self._place_wheel_rotate(delta)
             elif action == "paste_turn":
                 self._paste_wheel_turn(delta)
+            elif action == "cliff_flip":
+                self._cliff_wheel_flip(delta)
             elif action == "brush_size":
                 self._brush_wheel_step(delta)
             elif action in ("pan_vertical", "pan_horizontal"):

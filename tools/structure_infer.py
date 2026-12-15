@@ -43,6 +43,10 @@ How it works:
 - A block the library has changed before that no input has an instance of
   refuses, naming it: no anchor can see an edit inside it. One that has never
   changed is listed in the report as unverified.
+- A gap that only an anchor shows, in only one input, refuses: one file
+  can't tell a fixed field from content that varies (a new section, a
+  dependent repeat). Two inputs whose gaps differ refuse already, since no
+  fixed edit closes both; two whose varying content agrees still absorb it.
 
 Walking is descape/structure_walk.py's, never the library's. The library only
 checks the final structure, one file per subprocess through
@@ -98,11 +102,13 @@ UNIT_PATH = ("Units", "players_units", "units")
 
 FIXED_INSERT_TYPES = {1: "s8", 2: "s16", 4: "s32", 8: "8"}
 # The largest one-block fixed insert in the 1.36 to 1.59 history: 1.40's initial_player_views.
+# It bounds a retype's or a merge's growth too; history's retypes keep or shrink a field's size.
 RAW_INSERT_MAX = 128
 # With no anchor delta, every raw size 1..RAW_INSERT_MAX is tried only this close to the evidence.
 RAW_SWEEP_POSITIONS = 6
 MAX_POSITIONS = 400
 
+# "The frozen re-save" below: the 2026-10-17 pair, kept as tests/fixtures/infer_false_break_*.
 # A reference mismatch is a layout break when at least half (and 8) of the next
 # 4096 compared values mismatch too. The game's own rewrites stay below that: on
 # the frozen test-map re-save, a 235-tile terrain cluster and 548 effect quantities.
@@ -538,6 +544,7 @@ class Probe:
     walk: sw.Walk | None  # the full walk, or the partial one before a failure
     failed: bool
     stream: int | None = None  # the earliest evidence that misframes what follows (not a whole-path break)
+    located: bool = False  # evidence besides an anchor miss: a walk failure, filter violation or reference break
 
 
 def count_field_formula(fields: Sequence[sw.FieldSpec]) -> int:
@@ -735,10 +742,10 @@ def candidates(
             removed = sum(sizes)
             if per is None or per == -removed:
                 add(count, [], f"delete {count}")
-            if count == 2 and per is not None and removed + per > 0:
+            if count == 2 and per is not None and removed + per > 0 and per <= RAW_INSERT_MAX:
                 add(2, [(new1, {"type": str(removed + per)})], f"merge 2 into raw {removed + per}")
         new_sizes = [n for n in FIXED_INSERT_TYPES if n != size]
-        if per is not None and size + per > 0 and size + per not in new_sizes and size + per != size:
+        if per is not None and size + per > 0 and per <= RAW_INSERT_MAX and size + per not in new_sizes and size + per != size:
             new_sizes.append(size + per)
         for n in new_sizes:
             t = _int_type(f, n)
@@ -896,6 +903,7 @@ class SegmentSearch:
             v = filter_violation(seen, compiled, inp.ctx)
             if v is not None:
                 found.append((v[0], False, v[1]))
+        located = bool(found)
         anchor = inp.anchor(walk, error)
         delta = None
         if anchor is not None:
@@ -907,16 +915,18 @@ class SegmentSearch:
             if k is not None:
                 path = events.paths[int(events.path_index[k])]
                 found.append((int(events.offsets[k]), True, f"reference values break at {'.'.join(path)}"))
+                located = True
         stream = min((f[0] for f in found), default=None)
         if inp.reference is not None and seen is not None:
             k = whole_path_break(events)
             if k is not None:
                 path = events.paths[int(events.path_index[k])]
                 found.append((int(events.offsets[k]), True, f"reference values mismatch in nearly every {'.'.join(path)}"))
+                located = True
         if not found:
             return Probe(None, "", delta, seen, error is not None)
         off, _, why = min(found)
-        return Probe(off, why, delta, seen, error is not None, stream)
+        return Probe(off, why, delta, seen, error is not None, stream, located)
 
     def _gain(self, probe: Probe, current: Events, inp: SegmentInput, lower: int) -> int:
         """How many more distinctive reference values the candidate matches
@@ -968,7 +978,10 @@ class SegmentSearch:
                 if len(done) >= self.budget.edits_total:
                     dead = f"edit budget of {self.budget.edits_total} spent; still: {located}"
                 else:
-                    choice, alternatives, offsets = self._round(current, probes, primary)
+                    choice, alternatives, offsets, refusal = self._round(current, probes, primary)
+                    if refusal is not None:
+                        # Not a dead end: a retry could reach a confident path on the same guess.
+                        return SegmentOutcome(current, done, refusal)
                     if choice is None:
                         dead = f"no single edit in the vocabulary fits; first evidence: {located}"
                     else:
@@ -1073,9 +1086,10 @@ class SegmentSearch:
             out.append(self._evidence(group.compiled, inp, w, e))
         return out
 
-    def _round(self, current: dict, probes: Sequence[Probe], primary: int) -> tuple[Choice | None, list[list[tuple]], dict]:
+    def _round(self, current: dict, probes: Sequence[Probe], primary: int) -> tuple[Choice | None, list[list[tuple]], dict, str | None]:
         """The round's choice, plus, for a partial one, the other byte layouts to retry after a
-        dead end (`_alternatives`), and the position offsets `_choose` ranks by."""
+        dead end (`_alternatives`), the position offsets `_choose` ranks by, and a refusal that
+        ends the search with no retry (`_uncorroborated`)."""
         p = probes[primary]
         inp = self.inputs[primary]
         compiled = sw.compile_structure(_subset(current, self.sections))
@@ -1097,7 +1111,7 @@ class SegmentSearch:
                 if probe.evidence is None or probe.evidence > p.evidence or inp.reference is not None:
                     kept.append((group, m, probe))
         if not kept:
-            return None, [], offsets
+            return None, [], offsets, None
         results = []  # (edit, fits, primary evidence, ref probe, structure, primary probe)
         by_group: dict[int, list[tuple[int, Probe]]] = {}
         for group, m, probe in kept:
@@ -1127,7 +1141,7 @@ class SegmentSearch:
                 edit = group.members[m][0]
                 results.append((edit, fits, per_input[primary][m].evidence, ref_probe, group.members[m][1], per_input[primary][m]))
         if not results:
-            return None, [], offsets
+            return None, [], offsets, None
         fitting = [r for r in results if r[1]]
         scores, floor = None, None
         if fitting:
@@ -1137,26 +1151,43 @@ class SegmentSearch:
                 # Getting further proves nothing on its own (a junk insert can push a break or a
                 # walk failure along); with a reference, the edit must make more values match.
                 if p.walk is None:
-                    return None, [], offsets
+                    return None, [], offsets, None
                 events = compare(p.walk, inp.reference, self.sections)
                 scores = [self._gain(r[5], events, inp, offsets.get((r[0].block, r[0].index), lower)) for r in results]
                 best, floor = max(scores), RETRY_GAIN_MIN
                 if best < PARTIAL_MIN:
-                    return None, [], offsets
+                    return None, [], offsets, None
             else:
                 results = [r for r in results if r[2] is not None and r[2] > p.evidence]
                 if not results:
-                    return None, [], offsets
+                    return None, [], offsets, None
                 scores = [r[2] for r in results]
                 best = max(scores)
             pool, fits = [r for r, s in zip(results, scores, strict=True) if s == best], False
         if fits and self.diff_pair is not None and len(pool) > 1:
             pool = self._diff_filter(pool) or pool
         choice = self._choose(pool, fits, offsets)
+        refusal = self._uncorroborated(probes, choice)
+        if refusal is not None:
+            return None, [], offsets, refusal
         alternatives = []
         if not fits and self.budget.backtracks > 0:
             alternatives = self._alternatives(results, scores, floor, choice.edit, grow, offsets)
-        return choice, alternatives, offsets
+        return choice, alternatives, offsets, None
+
+    def _uncorroborated(self, probes: Sequence[Probe], choice: Choice) -> str | None:
+        """A refusal when only one input shows a gap and only its anchor shows it: one equation has
+        a solution per position, and one file can't tell a fixed field from content that varies."""
+        gapped = [j for j, q in enumerate(probes) if q.evidence is not None]
+        if len(gapped) != 1 or probes[gapped[0]].located:
+            return None
+        q, label = probes[gapped[0]], self.inputs[gapped[0]].label
+        return (
+            f"only {label} shows a gap here ({q.reason}), and nothing else locates it: "
+            f"{choice.edit.describe()} and {len(choice.rivals)} other candidate(s) would absorb it, but one file "
+            "can't tell a fixed field from content that varies per file (a new section, a dependent repeat). "
+            f"Add a game-saved sample whose {self.name} content differs (a script, an AI file, triggers) and rerun."
+        )
 
     def _alternatives(self, results, scores, floor, chosen: Edit, grow, offsets) -> list[list[tuple]]:
         """One pool per byte-layout group other than the chosen edit's, each its best-scoring

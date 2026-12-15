@@ -1093,7 +1093,32 @@ class _ViewerUnitPlaceMixin:
             fallback_const=unit_const,
             fallback_frame=self.cliff_frame_spin.value(),
             existing_index=index,
+            back=self._cliff_back(),
         )
+
+    def _cliff_back(self) -> bool:
+        return self.cliff_facing_combo.currentData() == "back"
+
+    def _on_cliff_facing_changed(self, _index: int) -> None:
+        """A flip mid-drag re-lays the live run at once; the release lays what its ghost shows (TASK-793)."""
+        stroke = self._cliff_stroke
+        if stroke is not None:
+            stroke.back = self._cliff_back()
+            self._show_cliff_run(stroke, self._cliff_stroke_existing, self._cliff_ghost_parts)
+
+    def _cliff_flip_target(self) -> bool:
+        """Whether Rotate and the wheel's rotate bindings flip the Cliff Facing (TASK-793)."""
+        return (
+            self.scenario is not None and self.mode == "terrain" and self._current_tool == "cliff"
+            and self.cliff_action.isEnabled()
+        )
+
+    def flip_cliff_facing(self) -> None:
+        """Rotate's (and the wheel's) action under the Cliff tool: toggles Facing."""
+        combo = self.cliff_facing_combo
+        combo.setCurrentIndex(1 - combo.currentIndex())
+        which = "run" if self._cliff_stroke is not None else "next run"
+        self._log_status(f"Cliff: {which} {'back' if self._cliff_back() else 'front'}-facing")
 
     def _cliff_existing(self) -> tuple[list, object]:
         """The map's cliffs and their tile index, scanned once per
@@ -1290,6 +1315,8 @@ class _ViewerUnitPlaceMixin:
         if unjoined:
             left = "1 left as it was" if unjoined == 1 else f"{unjoined} left as they were"
             status += f", {left} (a join there needs a different-size piece)"
+        if stroke.pick_overridden():
+            status += "; its facing is set by the cliff it joins, not the Facing pick"
         # A5's own known gap, surfaced here rather than only in the tooltip --
         # placing a cliff with GAIA hidden looks exactly like the tool doing
         # nothing.

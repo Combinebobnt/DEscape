@@ -102,7 +102,8 @@ scope.
     `tests/test_region_transform.py`.
   - *Map mirroring's unit images*: `mirror_tools.plan_mirror_units()`, new
     units only, no model guard, a gate's paired corner piece taking
-    `corner_piece()` of its gate's image; `tests/test_mirror_units.py`.
+    `corner_piece()` of its gate's image, a cliff's frame and const by
+    `reorient_cliff()`; `tests/test_mirror_units.py`, `tests/test_cliff_mirror.py`.
   - *Cycle Variant*: `UnitEditModel.set_variant()`, cyclable consts only
     (`descape/unit_variant.py`), never a wall, cliff or gate;
     `tests/test_unit_variant.py`, `tests/test_unit_model.py`. A script's
@@ -192,7 +193,7 @@ scope.
     the dev-only `tools/gen_aoe1_id_map_review_pack.py`, which never saves;
     `tests/test_id_map.py`. A copy pastes its shown consts through `add()`.
   - Not exceptions: Map mirroring and a pasted region's turn, which `add()`
-    new gates and objects.
+    new gates and objects, and Map mirroring's new cliffs.
 - Walls carry shapes, not facings: a wall graphic's five stored frames
   (`angle_count == 5`) are SHAPES, so `rotation` selects a variant
   (confirmed in-game) and a wall's correct value is a function of its

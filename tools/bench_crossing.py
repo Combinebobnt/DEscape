@@ -140,7 +140,7 @@ class CrossingTrace:
         if lw is not None:
             if lw._job is not None:
                 snap.level_job = f"{lw._job.kind} {lw._job_mip}"
-            snap.level_queue = [f"{job.kind} {mip}" for mip, job, _notify in lw._queue]
+            snap.level_queue = [f"{job.kind} {mip}" for mip, job, *_ in lw._queue]
         snap.margin_mip, snap.margin_queue, snap.margin_inflight = _chunks(getattr(win, "_margin_warmer", None))
         snap.load_mip, snap.load_queue, snap.load_inflight = _chunks(getattr(win, "_load_warmer", None))
         snap.reach_queue = list(getattr(win, "_reach_queue", ()))

@@ -8,12 +8,16 @@ means.
 
 from __future__ import annotations
 
-from PyQt5.QtCore import Qt
+import textwrap
+
+from PyQt5.QtCore import QRect, QSize, Qt
 from PyQt5.QtWidgets import (
     QDialog,
     QDialogButtonBox,
     QHeaderView,
     QLabel,
+    QStyledItemDelegate,
+    QStyleOptionViewItem,
     QTreeWidget,
     QTreeWidgetItem,
     QVBoxLayout,
@@ -25,13 +29,40 @@ from descape.value_picker import _configure_scrolling
 _SEVERITY_TEXT = {"error": "Error", "warning": "Warning", "info": "Info"}
 # A check row's CheckResult.label: its text carries a count, so it can't name the check.
 _LABEL_ROLE = Qt.UserRole + 1
+_NO_LOCATION = "No map location for this finding"
+_TIP_WIDTH = 100  # characters per tooltip line
 
 
 def _navigable(finding: Finding) -> bool:
     return finding.tile is not None or finding.unit_key is not None or finding.trigger_index is not None
 
 
+class _WrapDelegate(QStyledItemDelegate):
+    """QTreeView asks a row's height with no column width, so a wrapped row never grows; this supplies it."""
+
+    def __init__(self, tree: QTreeWidget, column: int):
+        super().__init__(tree)
+        self._tree = tree
+        self._column = column
+
+    def sizeHint(self, option: QStyleOptionViewItem, index) -> QSize:
+        width = self._tree.columnWidth(self._column)
+        if width <= 0:
+            return super().sizeHint(option, index)
+        sized = QStyleOptionViewItem(option)
+        # The style wraps only inside a valid rect, and the view passes a 0-high one.
+        sized.rect = QRect(0, 0, width, max(1, option.rect.height()))
+        return super().sizeHint(sized, index)
+
+
+def _tip(text: str) -> str:
+    """Qt shows a plain-text tooltip on one line however long, so it is broken here."""
+    return "\n".join(textwrap.fill(line, _TIP_WIDTH) or line for line in text.splitlines())
+
+
 def _group_text(result: CheckResult) -> str:
+    if result.unavailable and result.findings:
+        return f"{result.label} ({len(result.findings)}; unavailable: {result.unavailable})"
     if result.unavailable:
         return f"{result.label} (unavailable: {result.unavailable})"
     if not result.findings:
@@ -60,12 +91,16 @@ class AnalysisDialog(QDialog):
         self.headline.setWordWrap(True)
 
         self.tree = QTreeWidget()
-        # Severity first: messages are long, and a trailing column scrolls out of view.
+        # Severity first: messages are long, so Finding takes the remaining width and wraps.
         self.tree.setHeaderLabels(["Severity", "Finding"])
         self.tree.setColumnCount(2)
         self.tree.header().setSectionResizeMode(0, QHeaderView.ResizeToContents)
-        self.tree.header().setSectionResizeMode(1, QHeaderView.ResizeToContents)
         _configure_scrolling(self.tree)
+        # A long finding wraps to the viewport's width (TASK-806) instead of running off its edge.
+        self.tree.header().setSectionResizeMode(1, QHeaderView.Stretch)
+        self.tree.setWordWrap(True)
+        self.tree.setItemDelegateForColumn(1, _WrapDelegate(self.tree, 1))
+        self.tree.header().sectionResized.connect(self._on_section_resized)
         self.tree.itemDoubleClicked.connect(self._on_item_double_clicked)
         self.tree.currentItemChanged.connect(self._on_current_item_changed)
 
@@ -102,13 +137,16 @@ class AnalysisDialog(QDialog):
         for result in report.results:
             group = QTreeWidgetItem([_group_text(result), ""])
             group.setData(0, _LABEL_ROLE, result.label)
+            # A spanned row doesn't wrap; an unavailable reason can be a long exception text.
+            group.setToolTip(0, _tip(_group_text(result)))
             self.tree.addTopLevelItem(group)
             group.setFirstColumnSpanned(True)
             for finding in result.findings:
                 item = QTreeWidgetItem([_SEVERITY_TEXT.get(finding.severity, finding.severity), finding.message])
                 item.setData(0, Qt.UserRole, finding)
-                if not _navigable(finding):
-                    item.setToolTip(1, "No map location for this finding")
+                # The full text, for a word too long to wrap.
+                tip = _tip(finding.message) if _navigable(finding) else f"{_tip(finding.message)}\n\n{_NO_LOCATION}"
+                item.setToolTip(1, tip)
                 group.addChild(item)
             group.setExpanded(bool(result.findings) and result.label not in collapsed)
         target = self._item_for_key(kept)
@@ -142,6 +180,11 @@ class AnalysisDialog(QDialog):
                 same = [row for row in rows if row.data(0, Qt.UserRole).unit_key == finding.unit_key]
             return same[0] if same else None
         return None
+
+    def _on_section_resized(self, column: int, _old: int, _new: int) -> None:
+        if column == 1:
+            # Row heights are cached; a new Finding width re-wraps every row.
+            self.tree.scheduleDelayedItemsLayout()
 
     def _refresh(self) -> None:
         self._on_refresh()

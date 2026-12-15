@@ -38,6 +38,7 @@ def build(window, tools_menu: QMenu) -> QMenu:
     """Tools > Addons, with Open Addons Folder. Sets `window.addons_menu` and
     `window.open_addons_folder_action`; the rows come on aboutToShow."""
     menu = tools_menu.addMenu("A&ddons")
+    menu.setObjectName("addons_menu")
     menu.menuAction().setToolTip("Commands added by addons in your addons folder")
     menu.setToolTipsVisible(True)
     action = QAction("&Open Addons Folder", window)

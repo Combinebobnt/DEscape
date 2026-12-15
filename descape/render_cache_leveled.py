@@ -18,6 +18,7 @@ from descape import (
 )
 from descape.render_cache_base import _ChunkCacheBase
 from descape.render_cache_common import _BUILD_TIME_LAYER_FIELDS, LevelWarmJob
+from descape.render_cache_provisional import _ProvisionalMixin
 from descape.render_cache_splice import (
     VISIBLE_SPLICE_MAX_UNITS,
     UnitSplice,
@@ -37,6 +38,12 @@ WARM_NATIVE_INPUTS = True
 # The finest level native_prime_job() primes: the largest tier any quality's ladder has, since
 # TASK-031.87 sliced the stepped assembly. A finer future tier waits for its own atom census.
 NATIVE_PRIME_MAX_TILE_PX = 192
+
+
+def _bounds(rects: list[tuple[int, int, int, int]]) -> tuple[int, int, int, int]:
+    if not rects:
+        return 0, 0, 0, 0
+    return min(r[0] for r in rects), min(r[1] for r in rects), max(r[2] for r in rects), max(r[3] for r in rects)
 
 
 @dataclass
@@ -73,6 +80,13 @@ class _IsoLevel:
     extra_top: int = 0
     # The heights array sprites and unit_pack were last synced to (_level_heights()).
     heights: np.ndarray | None = None
+    # A pending level's view-scoped layer (TASK-031.108), never set on a resident one.
+    provisional: object = None
+
+    @property
+    def base(self) -> _IsoLevel:
+        # A ProvisionalView's real level; a level is its own.
+        return self
 
 
 @dataclass
@@ -89,7 +103,7 @@ class _SlopedLevel(_IsoLevel):
     rise_source: np.ndarray | None = None
 
 
-class _LeveledChunkCache(_ChunkCacheBase):
+class _LeveledChunkCache(_ProvisionalMixin, _ChunkCacheBase):
     """The lazy per-level unit layers Stepped and Sloped share (TASK-031.59):
     one _IsoLevel per mip, built in _level() the first time the level is
     composited after its gen falls behind _source_gen, and spliced in place by
@@ -318,6 +332,8 @@ class _LeveledChunkCache(_ChunkCacheBase):
             overrides = render_units.wall_variant_rotation_overrides(self.scenario)
             self._splice_level(lvl, splices, overrides, self._units_version)
             self._splice_epoch += 1
+            # The epoch move stales a pending level's provisional stamp: drop it with its chunks (B5).
+            self.drop_provisional()
 
     def _level(self, mip: int) -> _IsoLevel:
         """The mip level's own state, rebuilding its building_bboxes if
@@ -401,6 +417,8 @@ class _LeveledChunkCache(_ChunkCacheBase):
         install step costs nothing. The warm's install predicate runs first.
         heights and extra_top are the hooks' values captured at walk start."""
         lvl = self._levels[mip]
+        # Its chunks stay: they are byte-identical to the full level's (B5).
+        lvl.provisional = None
         lvl.sprites = sprites
         lvl.memo = memo
         lvl.unit_pack = None
@@ -512,6 +530,7 @@ class _LeveledChunkCache(_ChunkCacheBase):
         TASK-583) is taken as None: every wall's drawn shape moved, so no
         splice, component or in-place update can cover it."""
         self._mutation_epoch += 1
+        self.drop_provisional()
         self._record_flag_hosts()
         changed = self._note_wall_verdict(changed)
         plan = self._unit_splice_plan(changed) if splice_levels else None
@@ -689,7 +708,9 @@ class _LeveledChunkCache(_ChunkCacheBase):
     def has_native_prime(self) -> bool:
         return True
 
-    def native_prime_job(self, mip: int, after_level_warm: bool = False) -> LevelWarmJob | None:
+    def native_prime_job(
+        self, mip: int, after_level_warm: bool = False, before_level: bool = False
+    ) -> LevelWarmJob | None:
         """native_composite.prime_walk() for this level, as a job whose install
         is a no-op: pack_warm_job()'s shape. It only fills caches earlier
         than a first prepare would, so a chunk before or after it is
@@ -705,21 +726,29 @@ class _LeveledChunkCache(_ChunkCacheBase):
         restarted walk re-runs its finished atoms as cache hits, except a
         Stepped assembly cut off between its steps (TASK-031.87), which
         starts over: its partial arrays live only in the closed walk.
-        Between atoms the walk stops quietly once the level leaves residency."""
+        Between atoms the walk stops quietly once the level leaves residency.
+
+        before_level (TASK-031.108 B1a): the pending chain's first job, on a
+        level not yet resident and not yet primed; its walk stops on a
+        _source_gen move instead, since the level is not resident to begin with."""
         if not WARM_NATIVE_INPUTS or composite_backend.native is None:
             return None
         if self._levels[mip].tile_px > NATIVE_PRIME_MAX_TILE_PX:
             return None
-        if not after_level_warm and (not self.is_level_resident(mip) or self.native_primed(mip)):
+        if before_level:
+            if self.native_primed(mip):
+                return None
+        elif not after_level_warm and (not self.is_level_resident(mip) or self.native_primed(mip)):
             return None
-        return LevelWarmJob(gen=self._native_prime_walk(mip), install=lambda _payload: True, kind="native")
+        walk = self._native_prime_walk(mip, before_level)
+        return LevelWarmJob(gen=walk, install=lambda _payload: True, kind="native")
 
     def native_primed(self, mip: int) -> bool:
         """Whether a prime walk ran to its end under the current _source_gen.
         Readiness only (D3's deferral, D6's re-queue): chunk output never reads it."""
         return self._native_primed.get(mip) == self._source_gen
 
-    def _native_prime_walk(self, mip: int):
+    def _native_prime_walk(self, mip: int, before_level: bool = False):
         lvl = self._levels[mip]
         start_gen = self._source_gen
         heights = (lambda: (self._level_corner_rise(lvl), self._level_fold())) if self._sloped else None
@@ -729,7 +758,7 @@ class _LeveledChunkCache(_ChunkCacheBase):
         # The walk's first step is empty; each later next() runs one atom, after the check.
         for _ in walk:
             yield
-            if not self.is_level_resident(mip):
+            if (self._source_gen != start_gen) if before_level else not self.is_level_resident(mip):
                 walk.close()
                 return
         # A paint can rebuild the level between atoms while residency holds.
@@ -778,6 +807,8 @@ class _LeveledChunkCache(_ChunkCacheBase):
         if enabled == self.sprites_enabled:
             return
         self.sprites_enabled = enabled
+        # Before the capture: a provisional level's chunks would read as resident and build here.
+        self.drop_provisional()
         resident = sorted({key[0] for key in self._cache}) or [0]
         self._refresh_unit_sources()
         for mip in resident:
@@ -813,6 +844,7 @@ class _LeveledChunkCache(_ChunkCacheBase):
             super().set_layers(layers)
             return
         self.layers = layers
+        self.drop_provisional()
         resident = sorted({key[0] for key in self._cache}) or [0]
         self._refresh_unit_sources()
         for mip in resident:
@@ -895,18 +927,19 @@ class _LeveledChunkCache(_ChunkCacheBase):
 
     def _derive_pack_over(self, mip: int, rects: list[tuple[int, int, int, int]]) -> None:
         # Resolves the level (a build or deferred flush) and pack the first prepare would.
-        lvl = self._level(mip)
+        bounds = _bounds(rects)
+        lvl = self._level_for_rect(mip, bounds) if rects else self._level(mip)
         pack = native_composite._units_of(self._native_units(lvl, mip))
         if pack is None or not self.with_units or not rects:
             return
+        x0, y0, x1, y1 = bounds
         pending = pack.pending()
         if not pending.size:
             return
-        x0, y0 = min(r[0] for r in rects), min(r[1] for r in rects)
-        x1, y1 = max(r[2] for r in rects), max(r[3] for r in rects)
         # A serial composite derives these inside `composite`; the level and pack resolve above stay outside.
         with perf_trace.repaint_phase("prepare"):
-            if pending.size <= (x1 - x0) * (y1 - y0) / lvl.tile_px**2:
+            # A provisional pack marks the whole map pending: it derives its candidates only (B4).
+            if lvl.base is lvl and pending.size <= (x1 - x0) * (y1 - y0) / lvl.tile_px**2:
                 pack.derive_pending()
                 return
             # Each rect's candidates are a subset of the bounding rect's: pack_warm_job()'s ensure(), called earlier.
@@ -923,7 +956,7 @@ class _LeveledChunkCache(_ChunkCacheBase):
         step 0), and the first form skips re-deriving the candidates, which the
         prepares do again; the second keeps a pack the level build just made
         from paying a whole-map derive (20-170 ms on the corpus) for a few slices."""
-        lvl = self._level(mip)
+        lvl = self._level_for_rect(mip, _bounds(rects)) if rects else self._level(mip)
         pack = native_composite._units_of(self._native_units(lvl, mip))
         if pack is None or not self.with_units or not rects:
             return
@@ -932,7 +965,7 @@ class _LeveledChunkCache(_ChunkCacheBase):
             return
         tiles = sum((x1 - x0) * (y1 - y0) for x0, y0, x1, y1 in rects) / lvl.tile_px**2
         with perf_trace.repaint_phase("prepare"):
-            if pending.size <= tiles:
+            if lvl.base is lvl and pending.size <= tiles:
                 pack.derive_pending()
                 return
             w = self.scenario.map_manager.map_width

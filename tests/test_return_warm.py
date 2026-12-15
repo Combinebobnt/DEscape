@@ -20,6 +20,12 @@ import conftest
 pytestmark = [pytest.mark.gui, pytest.mark.usefixtures("native_backend")]
 
 
+@pytest.fixture(autouse=True)
+def _r1_only(monkeypatch):
+    # The R1 tests pin exact start lists; the TASK-031.111 tests below turn the landing extension on.
+    set_viewer_global(monkeypatch, "RETURN_LANDING", False)
+
+
 def _idle(scale: float = 1.98):
     window = _settled(anchor="centre", at=(0.5, 0.5), scale=scale)
     _drain(window)
@@ -129,6 +135,24 @@ def test_a_re_anchor_stashes_a_dropped_return_level_entry_only(monkeypatch) -> N
         window._load_warm_queue = [(0, zero), (1, one), (3, three)]
         window._start_level_warm()
         assert window._return_warm == {0: zero}
+    finally:
+        conftest.close_window(window)
+
+
+def test_a_re_anchor_never_stashes_a_level_that_is_not_resident(monkeypatch) -> None:
+    # A pending level's provisional entries (TASK-031.108) die with its state: no stash could start.
+    window = _idle()
+    try:
+        _hold_returns(window, monkeypatch)
+        monkeypatch.setattr(window, "_pump_load_warm", lambda: None)
+        real = window._cache.is_level_resident
+        monkeypatch.setattr(window._cache, "is_level_resident", lambda mip: mip != 0 and real(mip))
+        events = _events(monkeypatch)
+        zero, below = [(0, 0), (1, 0)], [(2, 0)]
+        window._load_warm_queue = [(0, zero), (-1, below)]
+        window._start_level_warm()
+        assert window._return_warm == {-1: below}
+        assert not [e for e in events if e[0] == "return-stash" and e[1] == 0]
     finally:
         conftest.close_window(window)
 
@@ -449,6 +473,133 @@ def test_return_warm_off_stashes_nothing(monkeypatch) -> None:
         monkeypatch.setattr(window, "_pump_load_warm", lambda: None)
         window._start_level_warm()
         assert window._return_warm == {} and viewer_load_warm.return_stashes == before
+    finally:
+        conftest.close_window(window)
+
+
+# --- T8: the landing extension (TASK-031.111 L1) -------------------------------------------------------
+
+
+def _landing_setup(window):
+    """A level 0 stash of its landing view's first chunks, plus its last three evicted: (stash, rng, extension)."""
+    rng = window.map_view.viewport_reach_target(0)
+    stash = _cold(window, 0)
+    tail = _range(rng)[-3:]
+    _evict(window._cache, 0, tail)
+    added = [chunk for chunk in window._reach_chunks(0, rng) if chunk not in set(stash)]
+    assert set(tail) <= set(added), "vacuous: the evicted tail is not in the extension"
+    return stash, rng, added
+
+
+def _box_footprint(window, mip: int, chunks) -> int:
+    xs, ys = [cx for cx, _cy in chunks], [cy for _cx, cy in chunks]
+    return window._patch_footprint(mip, min(xs), min(ys), max(xs), max(ys))
+
+
+def test_a_return_entry_extends_its_stash_to_its_landing_view(monkeypatch) -> None:
+    set_viewer_global(monkeypatch, "RETURN_LANDING", True)
+    window = _idle()
+    try:
+        stash, rng, added = _landing_setup(window)
+        before = viewer_load_warm.return_landing_chunks
+        window._return_warm = {0: list(stash)}
+        starts = _spy_starts(window, monkeypatch)
+        window._pump_load_warm()
+        assert starts[0] == ("return", 0, stash + added)
+        assert set(added) <= set(_range(rng)), "the extension left the landing view"
+        assert viewer_load_warm.return_landing_chunks == before + len(added)
+        assert window._return_spent == _box_footprint(window, 0, stash + added)
+    finally:
+        conftest.close_window(window)
+
+
+def test_landing_off_starts_the_cut_stash_alone(monkeypatch) -> None:
+    window = _idle()
+    try:
+        stash, _rng, _added = _landing_setup(window)
+        before = viewer_load_warm.return_landing_chunks
+        window._return_warm = {0: list(stash)}
+        starts = _spy_starts(window, monkeypatch)
+        window._pump_load_warm()
+        assert starts[0] == ("return", 0, stash)
+        assert viewer_load_warm.return_landing_chunks == before
+    finally:
+        conftest.close_window(window)
+
+
+def test_an_extension_over_budget_falls_back_to_the_stash_then_drops(monkeypatch) -> None:
+    set_viewer_global(monkeypatch, "RETURN_LANDING", True)
+    window = _idle()
+    try:
+        stash, _rng, added = _landing_setup(window)
+        alone, whole = _box_footprint(window, 0, stash), _box_footprint(window, 0, stash + added)
+        assert whole > alone, "vacuous: the extension does not grow the footprint"
+        view = window.map_view.viewport_chunk_target()
+        used = window._patch_footprint(view[0], *view[1:]) + window._coarser_patch_footprint(view[0])
+        budget = {"n": used + whole - 1}
+        monkeypatch.setattr(window, "_chunk_budget", lambda: budget["n"])
+        before = viewer_load_warm.return_landing_chunks
+        window._return_warm = {0: list(stash)}
+        starts = _spy_starts(window, monkeypatch)
+        window._pump_load_warm()
+        assert starts[0] == ("return", 0, stash) and window._return_spent == alone
+        assert viewer_load_warm.return_landing_chunks == before
+
+        window._load_warmer.cancel()
+        window._return_running, window._return_spent = None, 0
+        budget["n"] = used + alone - 1
+        minus = _cold(window, -1)
+        assert _box_footprint(window, -1, minus) < alone, "vacuous: level -1 would not fit either"
+        window._return_warm = {0: list(stash), -1: minus}
+        window._pump_load_warm()
+        assert window._return_running == -1 and window._return_warm == {}
+    finally:
+        conftest.close_window(window)
+
+
+def test_an_empty_cut_is_dropped_whatever_its_landing_view_owes(monkeypatch) -> None:
+    set_viewer_global(monkeypatch, "RETURN_LANDING", True)
+    window = _idle()
+    try:
+        _landing_setup(window)
+        cached = _cached(window, 0, 2)
+        window._return_warm = {0: cached}
+        window._pump_load_warm()
+        assert window._return_running is None and window._return_warm == {}
+    finally:
+        conftest.close_window(window)
+
+
+def test_the_coarsest_level_gets_no_landing_extension(monkeypatch) -> None:
+    set_viewer_global(monkeypatch, "RETURN_LANDING", True)
+    window = _idle()
+    try:
+        coarsest = window._cache.mip_levels()[0]
+        chunks = _corners(window, coarsest)
+        before = viewer_load_warm.return_landing_chunks
+        window._return_warm = {coarsest: list(chunks)}
+        window._pump_load_warm()
+        assert window._return_running == coarsest and window._load_warmer.owed_chunks() == chunks
+        assert viewer_load_warm.return_landing_chunks == before
+    finally:
+        conftest.close_window(window)
+
+
+def test_a_preempted_extended_entry_restarts_with_each_chunk_once(monkeypatch) -> None:
+    set_viewer_global(monkeypatch, "RETURN_LANDING", True)
+    window = _idle()
+    try:
+        stash, _rng, added = _landing_setup(window)
+        window._return_warm = {0: list(stash)}
+        window._pump_load_warm()
+        owed = window._load_warmer.owed_chunks()
+        assert set(added) <= set(owed), "vacuous: the extension did not start"
+        window._preempt_return()
+        assert window._return_warm == {0: owed}
+        starts = _spy_starts(window, monkeypatch)
+        window._start_return()
+        restarted = starts[0][2]
+        assert len(restarted) == len(set(restarted)) and set(restarted) == set(owed)
     finally:
         conftest.close_window(window)
 

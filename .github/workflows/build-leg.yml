@@ -26,9 +26,9 @@ jobs:
     # GitHub-hosted jobs stop at 360 min whatever this says.
     timeout-minutes: ${{ inputs.job-minutes }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: '3.11'
           cache: pip
@@ -110,7 +110,7 @@ jobs:
         shell: pwsh
         run: Compress-Archive -Path dist/DEscape -DestinationPath "DEscape-$env:VERSION-${{ inputs.label }}.zip"
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: DEscape-${{ inputs.label }}
           path: |

@@ -117,11 +117,15 @@ GATES' placeholder_passes list each placeholder wait as a visit ({mip, start, en
 sharp, superseded or still open at the pass end) beside worst_wait_ms. The pending level's
 warm chain carries no pack derive (TASK-031.91 A1); --pending-pack keeps it, the A arm, and
 GATES pending_chain_pack records which. Level-warm installs are tagged by job kind
-(`install-walk`, `install-pack`, `install-native`, `install-flush`). A load warm dropped at a
-level below the anchor's coarser neighbour resumes as a return entry (TASK-031.104 R1, GATES
-return_warm); --no-return-warm stashes nothing, the B0 arm. GATES' margin_warm counts
-return_stashes and return_starts, lists return_events ({t, mip, kind, chunks}), and each start
-carries its kind (load, reach or return).
+(`install-walk`, `install-pack`, `install-native`, `install-flush`, `install-view`). A load warm
+dropped at a level below the anchor's coarser neighbour resumes as a return entry (TASK-031.104
+R1, GATES return_warm); --no-return-warm stashes nothing, the B0 arm. A return entry also warms the
+rest of its level's landing view (TASK-031.111 L1, GATES return_landing); --no-return-landing starts
+the stash alone. GATES' margin_warm counts return_stashes, return_starts and return_landing_chunks,
+lists return_events ({t, mip, kind, chunks}), and each start carries its kind (load, reach or
+return). A pending level's chain carries a view job whose provisional state lets its load entry
+start before the walk (TASK-031.108); --no-provisional drops it, the A arm, and GATES
+provisional_view records which (None on a --root without it).
 
 --profile-paint N wraps MapCanvasItem.paint in cProfile and prints the N
 slowest paints' top 25 by cumtime (cProfile inflates every figure; read it for
@@ -1356,6 +1360,7 @@ class _Recorder:
             "deadline_run_events": self.deadline_run_events,
             "return_stashes": _return_counter("return_stashes"),
             "return_starts": _return_counter("return_starts"),
+            "return_landing_chunks": _return_counter("return_landing_chunks"),
             "return_events": self.return_events,
             "starts": self.margin_starts,
             "ticks": [dict(asdict(a), ms=a.ms) for a in self.activities if a.kind == "margin-warm"],
@@ -1384,7 +1389,7 @@ class _Recorder:
             **{name: [dict(asdict(a), ms=a.ms) for a in rows] for name, rows in groups.items()},
             "level_drop_trace_version": self.level_drop_trace_version,
             "level_drops": drops,
-            "level_warm_ticks": [{"start": a.start, "end": a.end, "budget_ms": a.budget_ms}
+            "level_warm_ticks": [{"start": a.start, "end": a.end, "budget_ms": a.budget_ms, "split": a.split}
                                  for a in self.activities if a.kind == "level-warm"],
             "level_marks": marks,
             "counts": {name: {"raw": len(rows), "eligible": sum(bool(a.thread and a.thread.get("eligible")) for a in rows)}
@@ -1919,13 +1924,16 @@ def apply_module_arms(args, monkeypatch=None) -> None:
     import pytest
 
     from descape import level_warm, margin_warm
-    from testkit.render_family import set_render_cache_global
+    from testkit.render_family import render_cache_global_bound, set_render_cache_global
     from testkit.viewer_family import set_viewer_global, viewer_global_bound
 
     mp = monkeypatch if monkeypatch is not None else pytest.MonkeyPatch()
     # The pending level's chain without its pack (TASK-031.91 A1); --pending-pack is the A arm.
     if args.pending_pack:
         set_viewer_global(mp, "PENDING_CHAIN_PACK", True)
+    # The pending level's provisional view layer (TASK-031.108 B10); --no-provisional is the A arm.
+    if args.no_provisional and render_cache_global_bound("PROVISIONAL_VIEW_LAYER"):
+        set_render_cache_global(mp, "PROVISIONAL_VIEW_LAYER", False)
     # The level warmer's input budget (TASK-031.80 D1); --no-input-budget is the A arm.
     if args.no_input_budget:
         mp.setattr(level_warm, "INPUT_BUDGET_MS", level_warm.BUDGET_MS)
@@ -1952,6 +1960,9 @@ def apply_module_arms(args, monkeypatch=None) -> None:
     # Return entries (TASK-031.104 R1); --no-return-warm is B0. An older --root has none.
     if args.no_return_warm and viewer_global_bound("RETURN_WARM"):
         set_viewer_global(mp, "RETURN_WARM", False)
+    # The return entry's landing extension (TASK-031.111 L1); --no-return-landing is B0.
+    if args.no_return_landing and viewer_global_bound("RETURN_LANDING"):
+        set_viewer_global(mp, "RETURN_LANDING", False)
 
 
 def _return_counter(name: str) -> int | None:
@@ -1962,10 +1973,17 @@ def _return_counter(name: str) -> int | None:
 
 
 def _lapsed_gate(name: str) -> bool | None:
-    """A viewer switch's value (TASK-031.105, TASK-031.104), None on an older --root without it."""
+    """A viewer switch's value (TASK-031.105, TASK-031.104, PENDING_CHAIN_PACK), None on an older --root without it."""
     from testkit.viewer_family import viewer_global, viewer_global_bound
 
     return viewer_global(name) if viewer_global_bound(name) else None
+
+
+def _provisional_view() -> bool | None:
+    """Whether the pending level's provisional view layer is on, None on an older --root without it (TASK-031.108)."""
+    from testkit.render_family import render_cache_global
+
+    return render_cache_global("PROVISIONAL_VIEW_LAYER", None)
 
 
 def _input_pack_slice() -> int | None:
@@ -2003,7 +2021,6 @@ def _run_combo(args, style: str, sprites: bool, passes: list[str]):
 
     from descape import composite_backend, debug_log, margin_warm, perf_trace, render_cache_leveled, viewer
     from testkit.qt_window import ScenarioLoadError
-    from testkit.viewer_family import viewer_global
 
     if composite_backend.active_backend() != "native" and not args.allow_numpy:
         raise SystemExit(f"composite backend is {composite_backend.describe()}; build the native kernel or --allow-numpy")
@@ -2071,7 +2088,7 @@ def _run_combo(args, style: str, sprites: bool, passes: list[str]):
             f" native prime {'off' if args.no_margin_fix else 'on'}, margin defer {'off' if args.no_margin_fix else 'on'},"
             f" pending cap {margin_warm.PENDING_DEFER_MAX_MS}{' read at start' if args.freeze_pending_deadline else ''},"
             f" lapsed cap {_lapsed_gate('LAPSED_PENDING_CAP')}, lapsed while pending {_lapsed_gate('LAPSED_CAP_WHILE_PENDING')},"
-            f" return warm {_lapsed_gate('RETURN_WARM')},"
+            f" return warm {_lapsed_gate('RETURN_WARM')}, return landing {_lapsed_gate('RETURN_LANDING')},"
             f" marker prime {'on' if marker_prime else 'off'}, live masks {'on' if live_masks else 'off'}"
             f"{', fill attribution on' if args.fill_attribution else ''}"
             f"{f', blit trace {args.blit_trace}' if args.blit_trace else ''}"
@@ -2197,7 +2214,9 @@ def _run_combo(args, style: str, sprites: bool, passes: list[str]):
             "lapsed_cap": _lapsed_gate("LAPSED_PENDING_CAP"),
             "lapsed_while_pending": _lapsed_gate("LAPSED_CAP_WHILE_PENDING"),
             "return_warm": _lapsed_gate("RETURN_WARM"),
-            "pending_chain_pack": viewer_global("PENDING_CHAIN_PACK"), "level_warm_passes": warm_json,
+            "return_landing": _lapsed_gate("RETURN_LANDING"),
+            "pending_chain_pack": _lapsed_gate("PENDING_CHAIN_PACK"), "level_warm_passes": warm_json,
+            "provisional_view": _provisional_view(),
             "marker_prime": marker_prime, "live_masks": live_masks,
             "runtime": runtime,
         }, rec, bench, bounds)
@@ -2212,7 +2231,12 @@ def _run_combo(args, style: str, sprites: bool, passes: list[str]):
 def _child(args) -> None:
     root = (args.root or ROOT).resolve()
     sys.path.insert(0, str(root))
-    from descape import app_shutdown
+    import importlib
+    import importlib.util
+
+    # An older --root (before TASK-031.100) has no app_shutdown; a broken one still raises.
+    has_shutdown = importlib.util.find_spec("descape.app_shutdown") is not None
+    app_shutdown = importlib.import_module("descape.app_shutdown") if has_shutdown else None
     from testkit import qt_window, settings_isolation
 
     os.environ["QT_QPA_PLATFORM"] = "xcb"
@@ -2225,7 +2249,8 @@ def _child(args) -> None:
         sha = subprocess.run(["git", "-C", str(root), "rev-parse", "--short", "HEAD"], capture_output=True, text=True, check=False)
         print(f"descape from {root} ({sha.stdout.strip() or '?'}); loadavg {_loadavg()}")
         print("\n".join(output), flush=True)
-        app_shutdown.shutdown(window)  # as the app's quit does (TASK-031.100)
+        if app_shutdown is not None:
+            app_shutdown.shutdown(window)  # as the app's quit does (TASK-031.100)
         del window
     if args.core_dir:
         _allow_core()  # only now: a crash mid-run must not drop a core in the checkout
@@ -2300,6 +2325,9 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--no-return-warm", action="store_true",
                         help="a dropped coarser load warm is not kept for the way back out (TASK-031.104's B0;"
                         " the app keeps it, viewer_load_warm.RETURN_WARM)")
+    parser.add_argument("--no-return-landing", action="store_true",
+                        help="a return entry starts its stash alone, not the rest of its landing view"
+                        " (TASK-031.111's B0; the app warms it, viewer_load_warm.RETURN_LANDING)")
     parser.add_argument("--freeze-pending-deadline", action="store_true",
                         help="the load entry's deferral deadline is read once at its start, not each tick"
                         " (TASK-031.82 r3's D7, the defect count's control; the app reads it per tick)")
@@ -2312,6 +2340,9 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--pending-pack", action="store_true",
                         help="the pending level's warm chain keeps its pack derive (TASK-031.91 A1's A arm;"
                         " the app drops it, viewer_render.PENDING_CHAIN_PACK)")
+    parser.add_argument("--no-provisional", action="store_true",
+                        help="the pending level's chain gets no view job, so its load entry waits for the walk"
+                        " (TASK-031.108's A arm; render_cache_provisional.PROVISIONAL_VIEW_LAYER)")
     parser.add_argument("--no-marker-prime", action="store_true",
                         help="the window never primes generated markers (TASK-031.96 D1's same-tree A arm;"
                         " the app opts in)")
@@ -2338,7 +2369,7 @@ def child_command(args, style: str, sprites: str, passes: list[str]) -> list[str
     for flag in ("allow_numpy", "no_placeholders", "no_preframes", "no_reach", "no_input_budget", "no_margin_fix",
                  "no_pending_cap", "freeze_pending_deadline", "fill_attribution", "pending_pack", "no_marker_prime",
                  "no_input_pack_slice", "no_live_masks", "cold_layer_mask", "no_lapsed_cap", "hold_lapse_while_pending",
-                 "no_return_warm"):
+                 "no_return_warm", "no_return_landing", "no_provisional"):
         if getattr(args, flag):
             cmd.append(f"--{flag.replace('_', '-')}")
     return cmd

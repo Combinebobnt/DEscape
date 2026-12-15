@@ -1105,6 +1105,10 @@ class MapView(
         self._wheel_paste_query: Callable[[], bool] = lambda: False
         self._on_wheel_paste_turn: Callable[[int], None] = lambda direction: None
         self._paste_wheel_accum = 0
+        # TASK-793: set_wheel_cliff_hooks(); the last cliff-flip wheel event's time, for one flip per gesture.
+        self._wheel_cliff_query: Callable[[], bool] = lambda: False
+        self._on_wheel_cliff_flip: Callable[[], None] = lambda: None
+        self._cliff_wheel_t, self._cliff_wheel_accum, self._cliff_wheel_flipped = float("-inf"), 0, False
         # GH #356: set_wheel_selection_query()'s query; a selection turn shares _place_wheel_accum.
         self._wheel_selection_query: Callable[[], bool] = lambda: False
         self.set_wheel_bindings(settings.get_wheel_bindings())

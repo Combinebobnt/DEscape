@@ -48,6 +48,8 @@ First-run notes:
   (Ubuntu 20.04, Debian 10, RHEL 8 or later); the v0.7 builds need 2.35
   (Ubuntu 22.04, Debian 12, Fedora 36 or later). On an older distro they fail
   with a `GLIBC_2.xx not found` error; run from source there instead.
+  Map Analysis's XS linter needs glibc 2.34; on an older system that one
+  check reports itself unavailable and the rest of DEscape runs.
 - **Linux file dialogs:** when xdg-desktop-portal is running (most KDE and
   GNOME desktops), Open, Save As and the folder pickers use the desktop's own
   dialog; otherwise Qt's. To keep Qt's dialog anyway, start DEscape with an
@@ -245,25 +247,6 @@ Markdown in [`descape/help/`](descape/help/), readable on GitHub:
 [Getting Started](descape/help/getting-started.md) covers opening, saving,
 backups and autosave, and each mode and the map-wide tools have their own
 page.
-
-**Launch in AoE2:DE.** Tools > Launch in AoE2:DE writes the open map,
-unsaved edits included, to a fixed `DEscape_launch.aoe2scenario` in the game
-profile's scenario folder (never under your own file's name), then starts
-AoE2:DE through Steam. That file keeps `.bak`/`.orig` backups like any Save in
-the profile, and if it was changed outside DEscape you are asked before it is
-overwritten (the changed file is kept beside it under a dated `.bak` name).
-The game's arguments come from `aoe2de_launch_args` in config.yaml, one
-string split like a shell command line (default `EDITOR`).
-
-| Platform | How it starts the game |
-|---|---|
-| Linux, Flatpak Steam profile | `flatpak run com.valvesoftware.Steam -applaunch 813780 <args>` |
-| Linux, `steam` on PATH | `steam -applaunch 813780 <args>` |
-| Linux, otherwise | `xdg-open steam://run/813780//<args>/` |
-| Windows (UNTESTED) | `steam.exe -applaunch 813780 <args>` from the registry, else the `steam://` URL |
-| macOS | not supported: AoE2:DE has no macOS build |
-
-The Flatpak route is untested too.
 
 For XS scripts in Script Call triggers, including scripts longer than the
 in-game editor accepts, see `docs/XS_SCRIPTING.md`.
@@ -646,6 +629,9 @@ built by `tools/gen_test_map.py` from the shipped
   `descape/scenario_io.py`/`scenario_write.py` work around one of its
   version-support gaps rather than replacing it (see
   `docs/SCENARIO_IO.md`).
+- [xs-check](https://github.com/Divy1211/xs-check) by Alian713 (GPL-3.0),
+  the XS linter AoE2ScenarioParser bundles. DEscape runs it, unmodified,
+  for Map Analysis's XS check and Check Script (see `docs/XS_SCRIPTING.md`).
 - [genieutils-py](https://github.com/SiegeEngineers/genieutils-py) by the
   SiegeEngineers organization — parses the game's own `.dat` file to keep
   several committed `descape/*.json` tables accurate, including

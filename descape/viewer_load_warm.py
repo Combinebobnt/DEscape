@@ -6,6 +6,7 @@ from __future__ import annotations
 import functools
 
 from descape import margin_warm, perf_trace, settings
+from descape.render_cache_provisional import _inside
 
 # Without a native prime, a level that stops being pending keeps its D7 deadline (TASK-031.105;
 # bench --no-lapsed-cap clears it), even while another level is pending (bench --hold-lapse-while-pending clears that).
@@ -15,14 +16,24 @@ LAPSED_CAP_WHILE_PENDING = True
 # A load warm dropped at a level below the anchor's coarser neighbour is kept and resumed for the way back out
 # (TASK-031.104 R1; bench --no-return-warm clears it).
 RETURN_WARM = True
+# A return entry also warms the rest of its level's landing view after its stash (TASK-031.111 L1;
+# bench --no-return-landing clears it).
+RETURN_LANDING = True
 
-# Product counters, as margin_warm.deferrals: chunk lists stashed, and return entries started.
+# Product counters, as margin_warm.deferrals: chunk lists stashed, return entries started, and the
+# landing chunks those starts added beyond their stash.
 return_stashes = 0
 return_starts = 0
+return_landing_chunks = 0
 
 
 class _ViewerLoadWarmMixin:
     """The load and reach queues on _load_warmer, a base of _ViewerRenderMixin (viewer.py's docstring has the split's rules)."""
+
+    # (mip, inclusive chunk range) the last view job was asked for (TASK-031.108 B8), or None.
+    _pending_view_range: tuple[int, tuple[int, int, int, int]] | None = None
+    # (mip, view chunks) the pending level's last load entry was queued for, or None (B1's busy-skip).
+    _pending_entry_view: tuple[int, tuple[int, int, int, int]] | None = None
 
     def _queue_load_warm(self, mip: int) -> None:
         """Queues the load-time chunk warm for one neighbour mip once its
@@ -54,13 +65,23 @@ class _ViewerLoadWarmMixin:
         warmed neighbour then lands sharp with nothing composited in its paint.
 
         The level a placeholder waits on is not bounded at all: its warm is
-        the view's own chunk range at it (_queue_pending_load_warm(), D3)."""
+        the view's own chunk range at it (_queue_pending_load_warm(), D3).
+        It skips the residency gate, since its entry may composite from the
+        provisional range first (TASK-031.108 B3). A notify from any of its
+        chain's jobs but the view job is ignored while its entry for the
+        current view runs (B1's busy-skip): the walk's notify would cancel the
+        entry, whose drain refines instead. An entry for an older view is
+        replaced, else nothing would queue the new view's chunks."""
         if self._cache is None or not settings.get_preload_zoom_levels():
             return
-        if not self._cache.is_level_resident(mip):
-            return
         if mip == self._pending_level():
+            notifying = self._level_warmer.notifying
+            busy = self._load_warmer.is_active and self._load_warmer.mip == mip
+            if notifying not in (None, "view") and busy and self._pending_entry_view == (mip, self._pending_view_chunks(mip)):
+                return
             self._queue_pending_load_warm(mip)
+            return
+        if not self._cache.is_level_resident(mip):
             return
         target = self.map_view.viewport_chunk_target_at(mip)
         if target is None:
@@ -167,15 +188,20 @@ class _ViewerLoadWarmMixin:
         recomputes what is still uncached); if it was at a return level, the
         chunks it still owed are stashed as a return entry (TASK-031.104 R1),
         as is a running return entry. With nothing in view to warm it refines
-        at once."""
-        item = self.map_view._canvas_item
-        rect = self.map_view._current_scene_rect()
-        if item is None or rect is None:
-            return
-        view = item.view_chunks(mip, rect, self.map_view.view_device_scale())
+        at once.
+
+        A view not yet ready (cache.chunks_ready(), TASK-031.108 B3) queues
+        nothing: its level is neither resident nor provisionally ready there,
+        and the view job (re-run here for a grown view, B8) or the walk
+        notifies once it is."""
+        view = self._pending_view_chunks(mip)
         if view is None:
             return
+        if not self._cache.chunks_ready(mip, view):
+            self._grow_pending_view(mip, view)
+            return
         centre, ring = margin_warm.load_warm_parts(self._cache, mip, *view)
+        self._pending_entry_view = (mip, view)
         self._load_warm_queue = [entry for entry in self._load_warm_queue if entry[0] != mip]
         self._load_warm_queue[:0] = [(mip, chunks) for chunks in (centre, ring) if chunks]
         # A busy reach entry goes back to _reach_queue, not through _queue_load_warm() (TASK-031.11 D3).
@@ -192,6 +218,64 @@ class _ViewerLoadWarmMixin:
         if not centre:
             self._maybe_refine()
         self._pump_load_warm()
+
+    # --- the pending level's provisional view (TASK-031.108) ---------------
+
+    def _pending_view_chunks(self, mip: int) -> tuple[int, int, int, int] | None:
+        """MapCanvasItem.view_chunks() of the current view at `mip`, or None."""
+        item = self.map_view._canvas_item
+        rect = self.map_view._current_scene_rect()
+        if item is None or rect is None:
+            return None
+        return item.view_chunks(mip, rect, self.map_view.view_device_scale())
+
+    def _arm_pending_view(self, mip: int) -> tuple[tuple | None, bool]:
+        """B1 for a pending anchor `mip` that is not resident: the (mip, view
+        job) pair LevelWarmer.start() chains, over the view plus its ring,
+        recorded as the last requested range; and whether that range is
+        ready already, so its entry is queued now rather than on a notify."""
+        view = self._pending_view_chunks(mip)
+        if view is None or self._cache.is_level_resident(mip):
+            return None, False
+        rng = self._footprint_rect(mip, *view)
+        if self._cache.chunks_ready(mip, rng):
+            self._pending_view_range = (mip, rng)
+            return None, True
+        job = self._cache.view_warm_job(mip, rng)
+        if job is None:
+            return None, False
+        self._pending_view_range = (mip, rng)
+        return (mip, job), False
+
+    def _grow_pending_view(self, mip: int, view: tuple[int, int, int, int]) -> None:
+        """B8: a view that left the last requested range re-runs the view job
+        over its own range and ring, once per crossing, through
+        LevelWarmer.preempt(), so the walk resumes where it was. A view inside
+        that range waits for the job already asked for (or skipped, B7)."""
+        record = self._pending_view_range
+        if record is not None and record[0] == mip and _inside(record[1], view):
+            return
+        rng = self._footprint_rect(mip, *view)
+        job = self._cache.view_warm_job(mip, rng)
+        if job is not None and self._level_warmer.preempt(mip, job):
+            self._pending_view_range = (mip, rng)
+
+    def _leave_pending_view(self, anchor: int | None) -> None:
+        """B5: a re-anchor away from the level the last view job was for (None:
+        any) drops its provisional state, evicting its chunks while it is not
+        resident, and cancels its load entry still running, whose pooled
+        results would otherwise re-insert chunks after the eviction. Any
+        re-arm forgets the last entry's view: the busy-skip then holds only
+        for an entry queued since."""
+        self._pending_entry_view = None
+        record = self._pending_view_range
+        if record is None or record[0] == anchor:
+            return
+        self._pending_view_range = None
+        mip = record[0]
+        self._cache.drop_provisional(mip)
+        if not self._cache.is_level_resident(mip) and self._load_warmer.is_active and self._load_warmer.mip == mip:
+            self._load_warmer.cancel()
 
     def _pump_load_warm(self) -> None:
         """Starts the next queued (mip, chunks) pair on _load_warmer, if it
@@ -211,19 +295,21 @@ class _ViewerLoadWarmMixin:
         self._maybe_refine()
         if self._load_warmer.is_active:
             return
-        if not self._load_warm_queue:
-            # Every queued level is warm: a zoom frame refused across a level change may render now.
-            self.map_view.retry_refused_preframes()
-            self._start_return()
-            self._start_reach()
-            return
-        mip, chunks = self._load_warm_queue.pop(0)
-        # The pending level's entry defers too while input is live (TASK-031.82 D3), capped (D7) while
-        # it stays pending, or after it without a native prime: the warmer asks each deferring tick.
-        self._load_warmer.start(
-            self._cache, mip, chunks, on_drained=self._pump_load_warm,
-            defer_deadline=functools.partial(self._pending_defer_until, mip),
-        )
+        while self._load_warm_queue:
+            mip, chunks = self._load_warm_queue.pop(0)
+            # The pending level's entry defers too while input is live (TASK-031.82 D3), capped (D7) while
+            # it stays pending, or after it without a native prime: the warmer asks each deferring tick.
+            self._load_warmer.start(
+                self._cache, mip, chunks, on_drained=self._pump_load_warm,
+                defer_deadline=functools.partial(self._pending_defer_until, mip),
+            )
+            # A refused entry (no chunk of it ready, TASK-031.108 B3) fires no drain: try the next.
+            if self._load_warmer.is_active:
+                return
+        # Every queued level is warm: a zoom frame refused across a level change may render now.
+        self.map_view.retry_refused_preframes()
+        self._start_return()
+        self._start_reach()
 
     def _pending_defer_until(self, mip: int) -> float | None:
         """The deferral deadline for `mip`'s load entry: PENDING_DEFER_MAX_MS
@@ -265,10 +351,12 @@ class _ViewerLoadWarmMixin:
 
     def _stash_return(self, mip: int, chunks) -> None:
         """Keeps `chunks` owed at `mip` as a return entry, merged after any
-        already stashed for it (union, order kept). Only with RETURN_WARM;
-        counted, with the chunks it added, only when it added any."""
+        already stashed for it (union, order kept). Only with RETURN_WARM and
+        only at a resident level: a pending level's provisional entries
+        (TASK-031.108) die with its state, so their stash could never start.
+        Counted, with the chunks it added, only when it added any."""
         global return_stashes
-        if not RETURN_WARM or not chunks:
+        if not RETURN_WARM or not chunks or not self._cache.is_level_resident(mip):
             return
         owed = self._return_warm.setdefault(mip, [])
         seen, before = set(owed), len(owed)
@@ -285,12 +373,14 @@ class _ViewerLoadWarmMixin:
         reach's gate: no load entry queued or running, no level pending, the
         level and margin warmers idle. Its chunks are cut to the uncached ones
         inside the level's landing view (viewport_reach_target(), grown by the
-        ring; the coarsest level keeps all), and it starts only while its
-        footprint fits the chunk LRU beside the settled view, the coarser
-        neighbour's patch and the return entries run since the re-anchor. A
+        ring; the coarsest level keeps all), then, with RETURN_LANDING, the
+        landing view's other uncached chunks in reach order (TASK-031.111). It
+        starts only while its footprint fits the chunk LRU beside the settled
+        view, the coarser neighbour's patch and the return entries run since
+        the re-anchor, falling back to the cut stash alone. A
         start re-arms the reach, so its D5 sum counts the new footprint. A level that is empty after that, over budget or
         not resident (the warmer refuses it) is dropped, and the next one tried."""
-        global return_starts
+        global return_starts, return_landing_chunks
         if self._return_running is not None or self._load_warmer.is_active or self._load_warm_queue:
             return
         if self._level_warmer.is_active or self._margin_warmer.is_active or self._pending_level() is not None:
@@ -309,12 +399,22 @@ class _ViewerLoadWarmMixin:
             chunks = [chunk for chunk in chunks if not cache.has_chunk(mip, *chunk)]
             if not chunks:
                 continue
-            xs, ys = [cx for cx, _cy in chunks], [cy for _cx, cy in chunks]
-            footprint = self._patch_footprint(mip, min(xs), min(ys), max(xs), max(ys))
             budget = self._chunk_budget()
             used = self._patch_footprint(view[0], *view[1:]) + self._coarser_patch_footprint(view[0]) + self._return_spent
-            if budget is not None and footprint + used > budget:
+            added: list[tuple[int, int]] = []
+            if RETURN_LANDING and rng is not None:
+                stashed = set(chunks)
+                added = [chunk for chunk in self._reach_chunks(mip, rng) if chunk not in stashed]
+            # The landing extension first, then the stash alone if only that fits (TASK-031.111 L1).
+            for extra in ((added, []) if added else ([],)):
+                started = chunks + extra
+                xs, ys = [cx for cx, _cy in started], [cy for _cx, cy in started]
+                footprint = self._patch_footprint(mip, min(xs), min(ys), max(xs), max(ys))
+                if budget is None or footprint + used <= budget:
+                    break
+            else:
                 continue
+            chunks, added = started, extra
             self._return_running = mip
             self._load_warmer.start(
                 cache, mip, chunks, on_drained=self._on_return_drained,
@@ -330,6 +430,7 @@ class _ViewerLoadWarmMixin:
                 entries = self._reach_entries() if self._reach_on() else []
                 self._reach_queue, self._reach_keys = list(entries), tuple(entries)
             return_starts += 1
+            return_landing_chunks += len(added)
             perf_trace.level_event("return-start", mip, 0.0, tiles=len(chunks))
             return
 

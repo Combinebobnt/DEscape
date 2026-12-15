@@ -191,8 +191,8 @@ def test_the_frozen_resave_pair_keeps_the_truth_and_leaves_only_default_position
     assert unit.edit.index == 9 and not unit.ambiguous  # capture_flag, decided by the reference despite the game's rewrites
     assert condition.edit.index == 35 and condition.ambiguous  # allow_in_fog
     # Open: positions that read every source condition identically (33, 34) or differ from the
-    # truth in fewer than PAIR_MIN values (31, 32); the reference rules out 18..30.
-    assert sorted(e.index for e in [condition.edit, *condition.rivals]) == [31, 32, 33, 34, 35]
+    # truth in fewer than PAIR_MIN values (32); the reference rules out 18..31.
+    assert sorted(e.index for e in [condition.edit, *condition.rivals]) == [32, 33, 34, 35]
     raw = conftest.TEST_MAP_RESAVE_PATH.read_bytes()
     outcome = bt.classify(result, si.load_structure("1.59"), [raw], si.load_structure("1.58"))
     assert (outcome.kind, outcome.comparison.verdict) == (bt.AMBIGUOUS, bt.EXACT), outcome.detail
@@ -336,21 +336,10 @@ def test_the_corpus_backtest_is_never_wrong_and_keeps_its_coverage(pair, tmp_pat
     assert got == CORPUS_COVERAGE[pair], f"re-pin CORPUS_COVERAGE[{pair!r}] to {got} if the corpus or the search changed on purpose"
 
 
-# Single-sample WRONGs the unseen-block refusal doesn't cover, (pair, file stem, mode): the board
-# task tracking each. Listed so the rest of the sweep, the other mode included, stays guarded.
-KNOWN_SINGLE_SAMPLE_WRONG: dict[tuple[str, str, str], str] = {
-    # Ambiguous with the truth not among the candidates: a raw 8-byte insert in VariableStruct,
-    # likely the body tail the 1.37 truth leaves unread (no Files section before 1.40).
-    ("1.36->1.37", "DDay", "blind"): "TASK-790",
-    ("1.36->1.37", "DDay", "simulated"): "TASK-790",
-    # EffectStruct and ConditionStruct first change in this very bump, so the base-1.37 gate can't
-    # name them, and the new Files section is absorbed as a raw insert ending Triggers.
-    ("1.37->1.40", "1v3_Desert_Fort_Invasion", "simulated"): "TASK-790",
-    # Blind absorbs the out-of-vocabulary dependent Triggers insert as a Files retype; simulated
-    # misreads Files.ai_files_present.
-    ("1.46->1.47", "F1_Alaric_4 CO-OP - 3 players", "blind"): "TASK-790",
-    ("1.46->1.47", "F1_Alaric_4 CO-OP - 3 players", "simulated"): "TASK-790",
-}
+# Single-sample WRONGs no refusal covers yet, (pair, file stem, mode): the board task tracking each.
+# Empty since the one-input anchor-gap refusal; a future known WRONG goes here so the rest of the
+# sweep, the other mode included, stays guarded.
+KNOWN_SINGLE_SAMPLE_WRONG: dict[tuple[str, str, str], str] = {}
 
 
 @pytest.mark.corpus
@@ -360,7 +349,9 @@ def test_one_thin_sample_alone_is_never_wrong(pair, rank) -> None:
     """Each of the two smallest distinct game-saved files of the new version, alone, blind and
     simulated, compared on every file of that version: a refusal or an ambiguity is fine, a confident
     misread is not. Thin inputs (units but no conditions, or neither) are what the unseen-block
-    refusal guards; outcome kinds aren't pinned. Two, not three: the third smallest took the sweep
+    refusal guards; outcome kinds aren't pinned. A bump that only an anchor shows (a section's
+    tail growing) refuses there on one sample, so the sweep mostly exercises located rounds.
+    Two, not three: the third smallest took the sweep
     from 6.5 to 12 minutes at 4 workers (load 13-26, 2026-12-12). A file the truth can't walk (some 1.54 Joan files)
     gives no simulated reference, so it runs blind only."""
     found = {f"{a}->{b}": (a, b, files) for a, b, files in _corpus_transitions()}

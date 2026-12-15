@@ -429,6 +429,8 @@ class TriggerPanel(
         # GH #139: a text box's stored height in lines by key, and its store (None resets). Assigned by the window.
         self.text_box_lines = lambda key: None
         self.on_text_box_lines = lambda key, lines: None
+        # TASK-784: Check Script's result text for (trigger_index, kind, entry_index). Assigned by the window.
+        self.check_script = lambda trigger_index, kind, entry_index: ""
         # GH #387: the picker opened, so the window can bring the Trigger Details dock to the front.
         self.on_detail_shown = lambda: None
         # GH #166: (vocabulary, trigger_ids) -> trigger_status.StatusContext, called on every
@@ -467,6 +469,8 @@ class TriggerPanel(
         # The same pair for the entry clipboard, a separate slot (GH #137).
         self._entry_clipboard_ready = False
         self._entry_clipboard_reason = ""
+        # The entry row a jump scrolls to again once the layout settles (TASK-803).
+        self._revealing_entry = None
 
         # Built on first open and then kept, so a variables edit can refresh a
         # dialog that is still showing. Closed and dropped by clear_document().
@@ -756,7 +760,7 @@ class TriggerPanel(
         )
         pane_layout.addLayout(self.trigger_buttons)
 
-        # Glyph tool buttons beside Duplicate: with full labels this row needs ~560 px.
+        # Icon tool buttons beside Duplicate (ui_icons.PANEL_BUTTON_ICONS): with full labels this row needs ~560 px.
         self.reorder_buttons = QHBoxLayout()
         self.reorder_buttons.setContentsMargins(0, 0, 0, 0)
         self.trigger_copy_button = QPushButton("Duplicate")
@@ -766,19 +770,18 @@ class TriggerPanel(
         )
         self.trigger_copy_button.clicked.connect(lambda checked=False: self._request_trigger_op("copy"))
         self.reorder_buttons.addWidget(self.trigger_copy_button, stretch=1)
-        for attribute, glyph, name, tip, op in (
-            ("trigger_move_up_button", "▲", "Move Up", self._MOVE_UP_TIP, "move_up"),
-            ("trigger_move_down_button", "▼", "Move Down", self._MOVE_DOWN_TIP, "move_down"),
-            ("section_up_button", "⇈", "Section Up", self._SECTION_UP_TIP, "section_up"),
-            ("section_down_button", "⇊", "Section Down", self._SECTION_DOWN_TIP, "section_down"),
+        for attribute, name, tip, op in (
+            ("trigger_move_up_button", "Move Up", self._MOVE_UP_TIP, "move_up"),
+            ("trigger_move_down_button", "Move Down", self._MOVE_DOWN_TIP, "move_down"),
+            ("section_up_button", "Section Up", self._SECTION_UP_TIP, "section_up"),
+            ("section_down_button", "Section Down", self._SECTION_DOWN_TIP, "section_down"),
         ):
             if op == "section_up":
                 self.reorder_buttons.addSpacing(6)
             # GH #211: ▲▼ read Shift and Ctrl off their own click; ⇈⇊ have one distance.
             is_move = op in ("move_up", "move_down")
             button = _MoveButton() if is_move else QToolButton()
-            button.setText(glyph)
-            # The glyph alone is no name for AT-SPI locators or screen readers.
+            # The icon alone is no name for AT-SPI locators or screen readers.
             button.setAccessibleName(name)
             button.setToolTip(tip)
             button.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Preferred)
@@ -851,12 +854,11 @@ class TriggerPanel(
         moves = QHBoxLayout()
         moves.setContentsMargins(0, 0, 0, 0)
         moves.setSpacing(2)
-        for attribute, glyph, name, tip, op in (
-            ("entry_move_up_button", "▲", "Move Entry Up", self._ENTRY_MOVE_UP_TIP, "move_up"),
-            ("entry_move_down_button", "▼", "Move Entry Down", self._ENTRY_MOVE_DOWN_TIP, "move_down"),
+        for attribute, name, tip, op in (
+            ("entry_move_up_button", "Move Entry Up", self._ENTRY_MOVE_UP_TIP, "move_up"),
+            ("entry_move_down_button", "Move Entry Down", self._ENTRY_MOVE_DOWN_TIP, "move_down"),
         ):
             button = _MoveButton()
-            button.setText(glyph)
             # Named apart from the trigger row's pair, for AT-SPI locators.
             button.setAccessibleName(name)
             button.setToolTip(tip)

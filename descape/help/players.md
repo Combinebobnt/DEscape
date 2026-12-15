@@ -44,7 +44,7 @@ Each sets both coordinates in one undo step. **View > Show Player Cameras** mark
 
 **Disabled Objects…** at the bottom of the panel opens the list of buildings, units and technologies each player can't use, the same dialog as **Map > Disabled Objects…** ([Map Tools](map-tools.md) covers it).
 
-GAIA has only Civilization, Architecture, the two locks, Starting age, the four resources, Colour and Population limit, the rows the in-game editor shows for it.
+GAIA has only Civilization, Architecture, the two locks, Starting age, the four resources, Colour and Population limit, the rows the in-game editor shows for it. GAIA's buildings draw in its architecture and starting age, and its units take its architecture's regional look, as a player's do.
 
 Where this is in the in-game editor: the Players tab, with the starting camera under the Options tab's Point of View.
 
@@ -52,9 +52,12 @@ Where this is in the in-game editor: the Players tab, with the starting camera u
 
 **Swap Players…** at the bottom of the panel, or **Map > Swap Players…**, makes two players exchange slots, so the scenario plays as before with the two renumbered. The dialog starts on the player selected here, or Player 1 when GAIA is selected. Only the scenario's own players can be swapped, never GAIA.
 
-Each player's units, every setting on this panel, Personality and disabled objects always move to the other. Two boxes, both ticked to start, choose the rest:
+Every setting on this panel, Personality and disabled objects always move to the other. Three boxes, all ticked to start, choose the rest:
 
+- **Swap units**: each one's units and buildings move to the other's slot.
 - **Swap players in triggers**: conditions and effects that name one of the two as their source or target player name the other instead. A condition or effect type DEscape doesn't know is left as it is, and the dialog counts them.
 - **Swap diplomacy**: each one's stances toward the others, the others' stances toward them, and allied victory.
 
-Trigger names, messages and scripts are never rewritten, so a message or script that mentions a player by number still does after the swap. The line under the boxes says what will move, or why this file can't be swapped, and Swap stays greyed then. The whole swap is one undo step. In the in-game editor, this is the Players tab's Swap Players.
+Trigger names, messages and scripts are never rewritten, so a message or script that mentions a player by number still does after the swap. The line under the boxes says what will move, or why this file can't be swapped, and Swap stays greyed then. The whole swap is one undo step.
+
+The in-game editor's Swap Players (on its Players tab) exchanges only the two players' settings and diplomacy: units and trigger players stay on their slot. To match it, untick Swap units and Swap players in triggers. DEscape also swaps civilization and architecture, which the game's own swap does not.

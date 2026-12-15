@@ -325,6 +325,7 @@ def test_no_warm_or_gc_hold_restarts_inside_a_shown_parse(window, dialogs, shown
     assert window.unit_edits is not None, "the held prebuild never ran after the parse"
 
 
+@pytest.mark.real_gc_freeze  # asserts the parse's real gc.freeze()
 def test_a_cancelled_shown_parse_restores_gc_and_busy(window, dialogs, shown_parse, monkeypatch) -> None:
     inside, state = shown_parse
     _arm_everything(window, monkeypatch, inside, state)
@@ -349,6 +350,7 @@ def _settle_for(ms: int) -> None:
         time.sleep(0.01)
 
 
+@pytest.mark.real_gc_freeze  # asserts the parse's real gc.freeze()
 def test_a_first_entry_freezes_and_a_second_does_not(window, dialogs, monkeypatch) -> None:
     freezes: list[int] = []
     real = gc.freeze
@@ -360,6 +362,7 @@ def test_a_first_entry_freezes_and_a_second_does_not(window, dialogs, monkeypatc
     assert freezes == [1], "the memoized entry froze again"
 
 
+@pytest.mark.real_gc_freeze  # asserts the parse's real gc.freeze()
 def test_an_indirect_first_parse_freezes_too(window, dialogs, monkeypatch) -> None:
     freezes: list[int] = []
     real = gc.freeze

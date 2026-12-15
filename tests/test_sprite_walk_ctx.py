@@ -144,6 +144,7 @@ def _oracle(scenario, sloped, with_farms=True, **layers):
             contributions[id(unit)] = c
             if c is not None:
                 render_sprites._accumulate_contribution(c, by_anchor, bboxes, skip_ids, farm)
+    render_sprites.freeze_anchors(by_anchor)  # as the walk's freeze phase does
     layer = render_sprites.SpriteLayer(by_anchor=by_anchor, bboxes=bboxes, skip_ids=frozenset(skip_ids), farm_by_tile=farm)
     return layer, contributions
 
@@ -176,16 +177,18 @@ def test_the_ctx_walk_equals_the_ctx_free_resolves(install, sloped, layers):
     oracle, contributions = _oracle(scenario, sloped, **layers)
     # Every branch is really taken, so no case passes on a fallback mark.
     for const in (PLAIN, PASTURE, MARKER, HOST, TOWN_CENTER, WALL, HERO, TREE):
-        assert contributions[id(_unit(scenario, const))].by_anchor, const
-    assert contributions[id(_unit(scenario, FARM))].farm_tiles
-    assert contributions[id(_unit(scenario, PASTURE))].farm_tiles
+        assert len(contributions[id(_unit(scenario, const))]) > 2, const
+    assert contributions[id(_unit(scenario, FARM))][1]
+    assert contributions[id(_unit(scenario, PASTURE))][1]
     assert contributions[id(_unit(scenario, NO_ART))] is None
     assert tile_span(TOWN_CENTER, (1, 1)) == (4, 4)
-    assert len(contributions[id(_unit(scenario, TOWN_CENTER))].by_anchor) > 1, "the building was not column-sliced"
-    host_draws = sum(len(v) for v in contributions[id(_unit(scenario, HOST))].by_anchor.values())
+    assert len(render_sprites.contribution_by_anchor(contributions[id(_unit(scenario, TOWN_CENTER))])) > 1, (
+        "the building was not column-sliced"
+    )
+    host_draws = sum(len(v) for v in render_sprites.contribution_by_anchor(contributions[id(_unit(scenario, HOST))]).values())
     assert host_draws == 2, "the host drew no garrison flag"
     p0, p1 = (contributions[id(_unit(scenario, PASTURE, n))] for n in (0, 1))
-    seeded = [[d[0].rgba.tobytes() for v in c.by_anchor.values() for d in v] for c in (p0, p1)]
+    seeded = [[d[0][0].tobytes() for v in render_sprites.contribution_by_anchor(c).values() for d in v] for c in (p0, p1)]
     assert seeded[0] != seeded[1], "the two pastures' seeds picked the same variant"
 
     assert _normalized(_walk(scenario, sloped, **layers)) == _normalized(oracle)

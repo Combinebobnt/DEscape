@@ -595,9 +595,17 @@ def test_pending_pack_reaches_the_child_and_tagged_installs_parse():
     assert [(e.mip, e.kind, e.count) for e in bz.parse_levels(line)] == [(3, "install-walk", 1), (3, "install-native", 2)]
 
 
+def test_no_provisional_reaches_the_child_and_view_installs_parse():
+    """TASK-031.108: the A arm is forwarded, and the view job's install parses as a level kind."""
+    assert "--no-provisional" in bz.child_command(bz.build_parser().parse_args(["--no-provisional"]), "Flat", "on", ["roll"])
+    assert "--no-provisional" not in bz.child_command(bz.build_parser().parse_args([]), "Flat", "on", ["roll"])
+    line = "perf view: levels: 3 install-view 0.1ms (level-warm), 3 install-walk 0.2ms (level-warm), mip 2->3"
+    assert [(e.mip, e.kind) for e in bz.parse_levels(line)] == [(3, "install-view"), (3, "install-walk")]
+
+
 @pytest.mark.parametrize(
     "flag", [None, "--no-margin-fix", "--no-input-budget", "--no-pending-cap", "--pending-pack", "--no-input-pack-slice",
-             "--no-lapsed-cap", "--hold-lapse-while-pending", "--no-return-warm"],
+             "--no-lapsed-cap", "--hold-lapse-while-pending", "--no-return-warm", "--no-return-landing", "--no-provisional"],
 )
 def test_module_arms_set_each_switch_only_for_its_flag(monkeypatch, flag):
     """--no-margin-fix clears the native prime and its re-queue (WARM_NATIVE_INPUTS), the
@@ -621,6 +629,8 @@ def test_module_arms_set_each_switch_only_for_its_flag(monkeypatch, flag):
     assert (bz._lapsed_gate("LAPSED_PENDING_CAP"), bz._lapsed_gate("LAPSED_CAP_WHILE_PENDING")) == (
         flag != "--no-lapsed-cap", flag != "--hold-lapse-while-pending")
     assert viewer_global("RETURN_WARM") is bz._lapsed_gate("RETURN_WARM") is (flag != "--no-return-warm")
+    assert viewer_global("RETURN_LANDING") is bz._lapsed_gate("RETURN_LANDING") is (flag != "--no-return-landing")
+    assert render_cache_global("PROVISIONAL_VIEW_LAYER") is (flag != "--no-provisional") is bz._provisional_view()
     pinned = render_cache_global("PACK_WARM_TILES") == level_warm.INPUT_PACK_TILES
     assert pinned is (flag == "--no-input-pack-slice")
     idle = render_cache_global("PACK_WARM_TILES")
@@ -657,6 +667,9 @@ class _NoPrimeCache:
     def has_native_prime(self) -> bool:
         return False
 
+    def drop_provisional(self, mip: int | None = None) -> None:
+        pass  # closeEvent's _cancel_warms() calls it while this fake is still installed
+
 
 @pytest.mark.gui
 @pytest.mark.parametrize("flag", [None, "--no-lapsed-cap", "--hold-lapse-while-pending"])
@@ -681,7 +694,7 @@ def test_lapsed_cap_flags_reach_the_viewers_lapsed_entry(monkeypatch, flag):
 
 
 def test_lapsed_cap_flags_reach_the_child():
-    for flag in ("--no-lapsed-cap", "--hold-lapse-while-pending", "--no-return-warm"):
+    for flag in ("--no-lapsed-cap", "--hold-lapse-while-pending", "--no-return-warm", "--no-return-landing"):
         assert flag in bz.child_command(bz.build_parser().parse_args([flag]), "Flat", "on", ["roll"])
         assert flag not in bz.child_command(bz.build_parser().parse_args([]), "Flat", "on", ["roll"])
 
@@ -695,6 +708,9 @@ def test_freeze_pending_deadline_parses_and_reaches_the_child():
 
 class _ResidentCache:
     def is_level_resident(self, mip: int) -> bool:
+        return True
+
+    def chunks_ready(self, mip: int, chunks) -> bool:
         return True
 
     def pack_cold(self, mip: int) -> bool:
@@ -771,6 +787,7 @@ def test_a_start_records_its_kind_and_return_markers_are_listed(start_window):
     assert [s["kind"] for s in data["starts"]] == ["load", "reach", "return"]
     assert [(e["mip"], e["kind"], e["chunks"]) for e in data["return_events"]] == [(0, "return-start", 4)]
     assert isinstance(data["return_stashes"], int) and isinstance(data["return_starts"], int)
+    assert isinstance(data["return_landing_chunks"], int)
 
 
 @pytest.mark.gui
@@ -999,10 +1016,11 @@ def test_level_markers_leave_g1_s_population_alone_and_print_apart():
     ]
     # Timestamped install/refine marks and level-warm ticks (TASK-031.91 A4); placeholders and drops are not marks.
     rec.activities.extend([bz.Activity(0.3, 0.3, "level", "-1 install-walk (level-warm)", {}, "level-warm"),
-                           bz.Activity(0.31, 0.314, "level-warm", "", {}, budget_ms=3)])
+                           bz.Activity(0.31, 0.314, "level-warm", "", {"view 3 setup": 4.0}, budget_ms=3)])
     diag = rec.diagnostics()
     assert diag["level_marks"] == [{"t": 0.2, "mip": 0, "kind": "refine"}, {"t": 0.3, "mip": -1, "kind": "install-walk"}]
-    assert diag["level_warm_ticks"] == [{"start": 0.31, "end": 0.314, "budget_ms": 3}]
+    # Per-job split ms per tick, for the view job's step maxima (TASK-031.108 Step 8).
+    assert diag["level_warm_ticks"] == [{"start": 0.31, "end": 0.314, "budget_ms": 3, "split": {"view 3 setup": 4.0}}]
 
 
 def test_the_reach_line_counts_same_level_zoom_outs_that_composite_apart_from_the_coarsest_and_pending():

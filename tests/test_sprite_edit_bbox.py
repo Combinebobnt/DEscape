@@ -209,7 +209,7 @@ def _sprite_rect(scenario, proj, elevation: int) -> tuple[int, int, int, int]:
     mm = scenario.map_manager
     elevations = np.full((mm.map_height, mm.map_width), elevation, dtype=np.int64)
     layer = render_sprites.sprite_draws_by_anchor(scenario, proj, elevations)
-    entries = [entry for v in layer.by_anchor.values() for entry in v]
+    entries = [entry for v in layer.by_anchor.values() for entry in render_sprites.unpacked(v)]
     assert entries and len({(ax, ay) for _, ax, ay, _, _ in entries}) == 1, f"expected one sprite, got {entries}"
     rects = []
     for draw, ax, ay, _rise, _order in entries:
@@ -223,7 +223,7 @@ def _sprite_rect(scenario, proj, elevation: int) -> tuple[int, int, int, int]:
     with pytest.MonkeyPatch.context() as mp:
         set_render_global(mp, "SPRITE_COLUMN_SLICING", False)
         whole = render_sprites.sprite_draws_by_anchor(scenario, proj, elevations)
-    [(draw, ax, ay, _rise, _order)] = [entry for v in whole.by_anchor.values() for entry in v]
+    [(draw, ax, ay, _rise, _order)] = [entry for v in whole.by_anchor.values() for entry in render_sprites.unpacked(v)]
     h, w = draw.rgba.shape[:2]
     assert union == (ax - draw.hotspot_x, ay - draw.hotspot_y, ax - draw.hotspot_x + w, ay - draw.hotspot_y + h)
     return union
@@ -358,18 +358,21 @@ def test_zeroing_the_reaches_reproduces_the_sprites_off_bbox_exactly(sprite_inst
 
 
 @pytest.mark.parametrize(
-    ("span", "coord"),
+    ("span", "coord", "tie_art"),
     [
-        ((1, 1), (60.3, 60.7)),   # odd span, arbitrary float -- the non-building case
-        ((2, 2), (60.0, 60.0)),   # even, aligned: ax == tile_x0, the LEFT bound
-        ((2, 2), (60.5, 60.5)),   # even, off-parity: ax == tile_x0 + 2*half_w, the RIGHT bound
-        ((2, 2), (60.0, 60.5)),   # mixed: ay == tile_origin_y + half_h -- needs the BOTTOM slack
-        ((2, 2), (60.5, 60.0)),   # mixed: ay == tile_origin_y - half_h -- needs the TOP slack
-        ((4, 1), (60.0, 60.3)),   # a gate: mixed span parity within one unit
-        ((8, 8), (60.0, 60.0)),   # the widest span in BUILDING_TILE_SPANS
+        ((1, 1), (60.3, 60.7), True),   # odd span, arbitrary float -- the non-building case
+        ((2, 2), (60.0, 60.0), True),   # even, aligned: ax == tile_x0, the LEFT bound
+        # even, off-parity on both axes: its art at the stored point, ax == tile_x0 + half_w (TASK-779)
+        ((2, 2), (60.5, 60.5), True),
+        # the same with TIE_ART_AT_STORED_POINT off (the revert): ax == tile_x0 + 2*half_w, the RIGHT bound
+        ((2, 2), (60.5, 60.5), False),
+        ((2, 2), (60.0, 60.5), True),   # mixed: ay == tile_origin_y + half_h -- needs the BOTTOM slack
+        ((2, 2), (60.5, 60.0), True),   # mixed: ay == tile_origin_y - half_h -- needs the TOP slack
+        ((4, 1), (60.0, 60.3), True),   # a gate: mixed span parity within one unit
+        ((8, 8), (60.0, 60.0), True),   # the widest span in BUILDING_TILE_SPANS
     ],
 )
-def test_the_bbox_covers_the_sprite_at_every_span_parity(sprite_install, monkeypatch, span, coord):
+def test_the_bbox_covers_the_sprite_at_every_span_parity(sprite_install, monkeypatch, span, coord, tie_art):
     """Test 4. The F2 check: the anchor is only pinned to its tile's diamond to
     within HALF A TILE, in each axis independently.
 
@@ -381,9 +384,11 @@ def test_the_bbox_covers_the_sprite_at_every_span_parity(sprite_install, monkeyp
     the bottom and top edges by a single pixel with it and miss by half a tile
     without it.
 
-    Off-parity placements are real, not theoretical: unit_tile_bounds' own
-    docstring records 46 of 158 Mills and 32 of 254 Castles in the example
-    corpus sitting on the parity their size does not expect.
+    Off-parity placements are real, not theoretical: 46 span-2 and 32 span-4
+    building axis values in the example corpus sit on the parity their size
+    does not expect (tests/test_unit_footprints.py's corpus guard). Off on
+    both axes, a building's art paints at its stored point (TASK-779), the
+    band's middle; the right bound is the revert switch's.
 
     Asserts the FULL returned bbox, never _sprite_reach_px in isolation -- the
     padding is only correct in combination with the tile origin, the elevation
@@ -393,6 +398,7 @@ def test_the_bbox_covers_the_sprite_at_every_span_parity(sprite_install, monkeyp
     exactly where the naive claim breaks.
     """
     monkeypatch.setitem(BUILDING_TILE_SPANS, CONST, span)
+    set_render_global(monkeypatch, "TIE_ART_AT_STORED_POINT", tie_art)
     scenario, dirty, elevations, proj = _edited_scenario(*coord)
     bbox = dirty_screen_bbox_iso(
         scenario, dirty, elevations.copy(), proj, with_units=True, with_sprites=True

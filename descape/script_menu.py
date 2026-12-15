@@ -50,6 +50,7 @@ def build(window, tools_menu: QMenu) -> QMenu:
     """Tools > Scripts, with Open Scripts Folder. Sets `window.scripts_menu`
     and `window.open_scripts_folder_action`; the rows come on aboutToShow."""
     menu = tools_menu.addMenu("&Scripts")
+    menu.setObjectName("scripts_menu")
     menu.menuAction().setToolTip("Run a Python script from your scripts folder against the open scenario")
     menu.setToolTipsVisible(True)
     action = QAction("&Open Scripts Folder", window)

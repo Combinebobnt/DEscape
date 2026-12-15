@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import json
 import os
-from functools import lru_cache
+from functools import lru_cache, partial
 from pathlib import Path
 
 import numpy as np
@@ -24,20 +24,22 @@ import conftest
 from test_unit_sprites import CONST, FILE_NAME, build_sld, install  # noqa: F401 -- a fixture
 
 X2_NAME = FILE_NAME[:-3] + "_x2"
+# No PLAYERCOLOR layer, so no tint: a draw's colour then names its file and frame.
+_bare_sld = partial(build_sld, playercolor=False)
 X1_BASE, X2_BASE, MOD_X1_BASE, MOD_X2_BASE = 0, 10, 20, 25
 ENLARGED, NATIVE, SHRUNK = 64, 48, 32  # half_w: sprite_scale 1.33, 1.0, 0.67
 
 
-def _pair(install, x2_frames: int = 4, x2: bool = True) -> None:  # noqa: F811
-    install.write(build_sld(4, colour_base=X1_BASE))
+def _pair(install, x2_frames: int = 4, x2: bool = True, playercolor: bool = False) -> None:  # noqa: F811
+    install.write(build_sld(4, colour_base=X1_BASE, playercolor=playercolor))
     if x2:
-        install.write(build_sld(x2_frames, canvas=16, colour_base=X2_BASE), X2_NAME)
+        install.write(build_sld(x2_frames, canvas=16, colour_base=X2_BASE, playercolor=playercolor), X2_NAME)
     install.register(angle_count=4, frame_count=1)
 
 
 def _red(base: int, frame: int = 0) -> int:
     """The red byte of frame `frame` in a file built with colour_base `base`."""
-    return int(SLDFile(build_sld(frame + 1, colour_base=base)).decode_frame(frame).main[0, 0, 0])
+    return int(SLDFile(_bare_sld(frame + 1, colour_base=base)).decode_frame(frame).main[0, 0, 0])
 
 
 def _draw(half_w: int, rotation: float = 0.0):
@@ -72,7 +74,7 @@ def test_x2_stem():
 def test_off_is_byte_identical_to_an_install_without_x2(install, half_w):  # noqa: F811
     _pair(install, x2=False)
     want = _draw(half_w)
-    install.write(build_sld(4, canvas=16, colour_base=X2_BASE), X2_NAME)
+    install.write(_bare_sld(4, canvas=16, colour_base=X2_BASE), X2_NAME)
     unit_sprites.clear_caches()
     got = _draw(half_w)
     assert np.array_equal(got.rgba, want.rgba) and (got.hotspot_x, got.hotspot_y) == (want.hotspot_x, want.hotspot_y)
@@ -222,8 +224,8 @@ def test_x2_comes_from_the_folder_x1_does(install, tmp_path, monkeypatch):  # no
     _pair(install)  # AoE2 folder: x1 and x2 at X1_BASE / X2_BASE
     ror = tmp_path / "ror_graphics"
     ror.mkdir()
-    (ror / f"{FILE_NAME}.sld").write_bytes(build_sld(4, colour_base=MOD_X1_BASE))
-    (ror / f"{X2_NAME}.sld").write_bytes(build_sld(4, canvas=16, colour_base=MOD_X2_BASE))
+    (ror / f"{FILE_NAME}.sld").write_bytes(_bare_sld(4, colour_base=MOD_X1_BASE))
+    (ror / f"{X2_NAME}.sld").write_bytes(_bare_sld(4, canvas=16, colour_base=MOD_X2_BASE))
     real = unit_sprites._sld_path
     monkeypatch.setattr(
         unit_sprites, "_sld_path", lambda directory, name: ror / f"{name}.sld" if name == FILE_NAME else real(directory, name)
@@ -247,8 +249,8 @@ def _profile(tmp_path: Path, monkeypatch, mods: dict[str, dict[str, bytes]]) -> 
     unit_sprites.clear_caches()
 
 
-MOD_X1 = build_sld(4, colour_base=MOD_X1_BASE)
-MOD_X2 = build_sld(4, canvas=16, colour_base=MOD_X2_BASE)
+MOD_X1 = _bare_sld(4, colour_base=MOD_X1_BASE)
+MOD_X2 = _bare_sld(4, canvas=16, colour_base=MOD_X2_BASE)
 
 
 @pytest.mark.parametrize(
@@ -259,7 +261,7 @@ MOD_X2 = build_sld(4, canvas=16, colour_base=MOD_X2_BASE)
         ({"A": {X2_NAME: MOD_X2}}, X1_BASE),  # the install's x1 never gets a mod's x2
         ({"A": {FILE_NAME: MOD_X1}, "B": {X2_NAME: MOD_X2}}, MOD_X1_BASE),  # two mods never mix
         # a mod x2 whose frame count differs from its x1 could map a different facing
-        ({"A": {FILE_NAME: MOD_X1, X2_NAME: build_sld(1, canvas=16, colour_base=MOD_X2_BASE)}}, MOD_X1_BASE),
+        ({"A": {FILE_NAME: MOD_X1, X2_NAME: _bare_sld(1, canvas=16, colour_base=MOD_X2_BASE)}}, MOD_X1_BASE),
     ],
     ids=["mod-x1", "mod-x1-and-x2", "mod-x2-only", "two-mods", "mod-x2-frame-count"],
 )
@@ -279,6 +281,7 @@ def test_mod_reach_counts_a_mods_x2_art_at_enhanced(monkeypatch):
     # As _walked_reach() moves the anchor: a piece offset to the right shortens the left reach.
     monkeypatch.setattr(unit_sprites, "_walked_reach", lambda walked, fmt, dx, dy: (2001 - dx, 0, 0, 0))
     monkeypatch.setattr(unit_sprites, "sld_frame_count", lambda name: 1)
+    monkeypatch.setattr(mod_graphics, "drawn_sprite_mods", mod_graphics.live)  # no mod tree: the fakes above are the mods
     mod_graphics.set_enabled(True)
     assert unit_sprites.sprite_reach()[0] == unit_sprites.MAX_SPRITE_REACH_LEFT
     unit_sprites.set_hi_res(True)
@@ -288,13 +291,13 @@ def test_mod_reach_counts_a_mods_x2_art_at_enhanced(monkeypatch):
 # --- composites, walls and Flat ----------------------------------------------
 
 
-def _composite(install, x2_for_second: bool) -> None:  # noqa: F811
+def _composite(install, x2_for_second: bool, playercolor: bool = False) -> None:  # noqa: F811
     second = "t_second_x1"
-    install.write(build_sld(4, colour_base=X1_BASE))
-    install.write(build_sld(4, canvas=16, colour_base=X2_BASE), X2_NAME)
-    install.write(build_sld(4, colour_base=5), second)
+    install.write(build_sld(4, colour_base=X1_BASE, playercolor=playercolor))
+    install.write(build_sld(4, canvas=16, colour_base=X2_BASE, playercolor=playercolor), X2_NAME)
+    install.write(build_sld(4, colour_base=5, playercolor=playercolor), second)
     if x2_for_second:
-        install.write(build_sld(4, canvas=16, colour_base=15), "t_second_x2")
+        install.write(build_sld(4, canvas=16, colour_base=15, playercolor=playercolor), "t_second_x2")
     piece = {"unit_id": CONST, "angle_count": 4, "frame_count": 1}
     install.register_composite(CONST, [
         {**piece, "file_name": FILE_NAME, "dx": 0, "dy": 0},
@@ -345,9 +348,9 @@ def test_a_flat_icon_shrinking_x2_is_box_filtered_and_tinted_once(install, monke
     """The footprint fits the x1 art at 1.5x (8 px, or the composite's 20x14),
     so x2 at twice the size shrinks to 0.75."""
     if composite:
-        _composite(install, x2_for_second=True)
+        _composite(install, x2_for_second=True, playercolor=True)
     else:
-        _pair(install)
+        _pair(install, playercolor=True)
     calls = []
     real = unit_sprites._box_resize_rgba
     monkeypatch.setattr(unit_sprites, "_box_resize_rgba", lambda *a: calls.append(a[1:]) or real(*a))
@@ -498,7 +501,7 @@ def test_the_dlc_probe_is_the_villagers_x2_file(install, monkeypatch):  # noqa: 
     _pair(install, x2=False)
     monkeypatch.setattr(unit_sprites, "X2_PROBE_FILE", f"{X2_NAME}.sld")
     assert not unit_sprites.x2_art_installed()
-    install.write(build_sld(4, canvas=16), X2_NAME)
+    install.write(_bare_sld(4, canvas=16), X2_NAME)
     assert not unit_sprites.x2_art_installed(), "cached until the art caches clear"
     unit_sprites.clear_caches()
     assert unit_sprites.x2_art_installed()
@@ -509,9 +512,9 @@ def test_the_own_x2_probe_is_any_x2_file_in_the_games_own_root(install):  # noqa
 
     ror_graphics = games.ROR.root(asset_source.get_install_path()) / unit_sprites.GRAPHICS_SUBPATH
     ror_graphics.mkdir(parents=True)
-    (ror_graphics / f"{FILE_NAME}.sld").write_bytes(build_sld(4))
+    (ror_graphics / f"{FILE_NAME}.sld").write_bytes(_bare_sld(4))
     assert not unit_sprites.own_x2_art_installed(games.ROR)
-    (ror_graphics / f"{X2_NAME}.sld").write_bytes(build_sld(4, canvas=16))
+    (ror_graphics / f"{X2_NAME}.sld").write_bytes(_bare_sld(4, canvas=16))
     assert not unit_sprites.own_x2_art_installed(games.ROR), "cached until the art caches clear"
     unit_sprites.clear_caches()
     assert unit_sprites.own_x2_art_installed(games.ROR)

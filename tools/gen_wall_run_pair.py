@@ -81,6 +81,20 @@ Three edits, all deliberately asymmetric so "did anything change" becomes
      into a Stone Wall the same way. In "out" and "in" every wall in the
      site's 8-neighbourhood, the new one included, stores what the file's
      own neighbours derive.
+ 16. Wall pieces beside an L corner (GH #266 follow-up), an oracle look
+     rather than a pair. scene16_integer is the in-game editor's blank
+     240x240 map with one block per wall-family const (sea wall on painted
+     water), each holding: four Ls of 5-tile arms, one per corner direction
+     on screen; a straight 7-tile run along x and one along y; a ladder of
+     five corner-at-top Ls whose two pieces beside the corner store 0..4
+     (set_wall_variant()); and a y run with a 3-tile x stub off its middle
+     (a T, whose neighbours carry a diagonal bit with no L corner); and two
+     corner-at-top Ls with 2- and 3-tile arms, the size in the issue's shots.
+     scene16_radian is an unedited copy of the radian corpus file, with the
+     straight-run walls whose stored radian value decodes to a shape other
+     than the run listed as spots to look at. Writes scene16_STEPS.md and,
+     with a configured install, DEscape renders scene16_descape_*.png.
+     `--scene 16` runs this scene alone.
 
 Writes into build/wall_run_pairs/, which is gitignored.
 """
@@ -1099,8 +1113,318 @@ def _replace_case(label: str, name: str) -> None:
     print("         " + " / ".join(path.name for path in files.values()))
 
 
+LCORNER_BLANK = ROOT / "tests" / "fixtures" / "real_blank_240x240.aoe2scenario"
+LCORNER_RADIAN = "C2_ElCid_coop_1_v0_16.aoe2scenario"
+# Screen-aligned layout: (u, v) is tile (X0 + u - v, Y0 + u + v), so u runs right on screen and v down.
+LCORNER_BLOCK_UV = (34, 23)  # one family block's extent
+LCORNER_STEP_UV = (40, 32)  # block to block
+LCORNER_COLS = 3
+SEA_WALL = 788
+WATER_SHALLOW = 1
+LCORNER_SPOTS = 2  # radian spots per decoded index
+
+
+def _l_tiles(ox: int, oy: int, corner: str, arm: int = 4) -> tuple[list, tuple[int, int], list]:
+    """An L of `arm`-tile arms in the tile box at (ox, oy): (x arm, corner, y arm) as tile
+    lists ordered away from the corner. `corner` is where it sits on screen (+x draws
+    up-right, +y down-right)."""
+    cx, cy, sx, sy = {"top": (arm, 0, -1, 1), "right": (arm, arm, -1, -1), "bottom": (0, arm, 1, -1), "left": (0, 0, 1, 1)}[corner]
+    cx, cy = ox + cx, oy + cy
+    x_arm = [(cx + sx * i, cy) for i in range(1, arm + 1)]
+    y_arm = [(cx, cy + sy * i) for i in range(1, arm + 1)]
+    return x_arm, (cx, cy), y_arm
+
+
+def _lcorner_layout(tile) -> list[tuple[str, list[list], dict]]:
+    """One family block, `tile(u, v)` mapping its screen offsets to tiles: [(case,
+    drag groups, {label: tiles})], each group one plan_wall_run() in order. Rows:
+    v 0 the four Ls, v 9 the ladder, v 18 the runs, the T and two short corner-at-top
+    Ls (2- and 3-tile arms, the GH #266 shot's size), left to right."""
+    cases = []
+    ls = [(f"L corner {corner}", tile(6 * i, 0), corner, 4) for i, corner in enumerate(("top", "right", "bottom", "left"))]
+    ls += [(f"ladder {k}", tile(6 * k, 9), "top", 4) for k in range(5)]
+    ls += [("L arm 2", tile(23, 18), "top", 2), ("L arm 3", tile(28, 18), "top", 3)]
+    for case, (ox, oy), corner, arm in ls:
+        x_arm, c, y_arm = _l_tiles(ox, oy, corner, arm)
+        cases.append((case, [[*x_arm[::-1], c, *y_arm]], {"x arm": x_arm, "corner": [c], "y arm": y_arm}))
+    ox, oy = tile(0, 18)
+    x_run = [(ox + i, oy) for i in range(7)]
+    ox, oy = tile(8, 18)
+    y_run = [(ox, oy + i) for i in range(7)]
+    cases.append(("x run", [x_run], {"run": x_run}))
+    cases.append(("y run", [y_run], {"run": y_run}))
+    ox, oy = tile(16, 18)
+    t_run = [(ox, oy + i) for i in range(7)]
+    stub = [(ox + 1 + i, oy + 3) for i in range(3)]
+    cases.append(("T", [t_run, stub], {"y run": t_run, "x stub": stub}))
+    return cases
+
+
+def _expected_l(arm: list, run_index: int) -> list[int]:
+    return [run_index] * (len(arm) - 1) + [2]
+
+
+def _lcorner_expected(case: str, part: str, tiles: list) -> list[int]:
+    """What plan_wall_run() (plus the ladder's set_wall_variant()) stores along a part."""
+    if part == "corner":
+        return [2]
+    if case.startswith("ladder"):
+        k = int(case.split()[1])
+        return [k, *_expected_l(tiles, 0 if part == "x arm" else 1)[1:]]
+    if case.startswith("L"):
+        return _expected_l(tiles, 0 if part == "x arm" else 1)
+    if case == "T":
+        return [2, 1, 1, 2, 1, 1, 2] if part == "y run" else [0, 0, 2]
+    run_index = 1 if part == "y run" or case == "y run" else 0
+    return [2] + [run_index] * (len(tiles) - 2) + [2]
+
+
+def _lcorner_integer() -> tuple[Path, list[tuple[int, tuple, list[str], str]]]:
+    from descape import object_catalog, placement_rules
+    from descape.batch_api import set_terrain
+
+    loaded = load_map_and_units(LCORNER_BLANK)
+    mm = loaded.map_manager
+    w, h = mm.map_width, mm.map_height
+    (bu, bv), (su, sv) = LCORNER_BLOCK_UV, LCORNER_STEP_UV
+    families = unit_sprites.wall_family_consts()
+    rows = -(-len(families) // LCORNER_COLS)
+    # The whole grid's (u, v) centre lands on the map centre.
+    uc, vc = ((LCORNER_COLS - 1) * su + bu) // 2, ((rows - 1) * sv + bv) // 2
+    x0, y0 = w // 2 - (uc - vc), h // 2 - (uc + vc)
+    model = UnitEditModel(loaded)
+    history = EditHistory()
+    blocks = []
+    for n, const in enumerate(families):
+        u0, v0 = (n % LCORNER_COLS) * su, (n // LCORNER_COLS) * sv
+
+        def tile(u: int, v: int, u0=u0, v0=v0) -> tuple[int, int]:
+            return x0 + u0 + u - v0 - v, y0 + u0 + u + v0 + v
+
+        # The block's screen rectangle, by its four corner tiles, with room for the arms.
+        corners = [tile(-2, -4), tile(bu + 2, -4), tile(-2, bv + 2), tile(bu + 2, bv + 2)]
+        if const == SEA_WALL:
+            # The sea wall stands on water only: every tile of its screen rectangle.
+            for y in range(h):
+                for x in range(w):
+                    du, dv = (x - x0 + y - y0) / 2 - u0, (y - y0 - x + x0) / 2 - v0
+                    if -2 <= du <= bu + 2 and -4 <= dv <= bv + 2:
+                        set_terrain(mm.terrain[y * w + x], WATER_SHALLOW)
+        gaps = placement_rules.TerrainGaps(loaded, const)
+        layout = _lcorner_layout(tile)
+        assert all(0 <= t[0] < w and 0 <= t[1] < h for _c, g, _p in layout for grp in g for t in grp), const
+        for case, groups, parts in layout:
+            for group in groups:
+                assert not any(t in gaps for t in group), (const, case, "terrain refuses the wall")
+                existing_tiles, existing_walls = wall_run.wall_scene(loaded, w, h)
+                plan = wall_run.plan_wall_run(
+                    group, unit_const=const, existing_tiles=existing_tiles, existing_walls=existing_walls
+                )
+                assert len(plan.nodes) == len(group) and not plan.skipped, (const, case, len(plan.nodes))
+                model.begin_unit_edit(wall_run.touched_players(PLAYER, plan))
+                wall_run.apply_wall_plan(model, PLAYER, plan)
+                model.commit_unit_edit("Place wall run", history)
+            if case.startswith("ladder"):
+                k = int(case.split()[1])
+                _t, walls = wall_run.wall_scene(loaded, w, h)
+                at = {(wall.tx, wall.ty): wall for wall in walls}
+                model.begin_unit_edit([PLAYER])
+                for part in ("x arm", "y arm"):
+                    model.set_wall_variant(at[parts[part][0]].unit, k)
+                model.commit_unit_edit("Set wall shape", history)
+        blocks.append((const, (corners, tile(bu // 2, bv // 2)), layout, object_catalog.display_name(const)))
+    path = OUT / "scene16_integer.aoe2scenario"
+    write_scenario(loaded, path, units=model, backup=False)
+
+    # The M check, on the file as written: every tile stores what the layout says.
+    _t, walls = wall_run.wall_scene(load_map_and_units(path), w, h)
+    stored = {(wall.tx, wall.ty): (wall.unit.unit_const, wall.unit.rotation) for wall in walls}
+    assert all(unit_sprites.is_literal_variant_index(r, 5) for _c, r in stored.values()), "a rotation is not literal"
+    out = []
+    for const, box, layout, title in blocks:
+        lines = []
+        for case, _groups, parts in layout:
+            cells = []
+            for part, tiles in parts.items():
+                got = [unit_sprites.variant_index(stored[t][1], 5) for t in tiles]
+                assert all(stored[t][0] == const for t in tiles), (const, case, part)
+                assert got == _lcorner_expected(case, part, tiles), (const, case, part, got)
+                cells.append(f"{part} {tiles[0]}..{tiles[-1]} stores {got}")
+            lines.append(f"{case}: " + "; ".join(cells))
+        out.append((const, box, lines, title))
+    return path, out
+
+
+def _radian_spots(loaded, w: int, h: int) -> list[tuple[tuple[int, int], str, int, int, float]]:
+    """Straight-run walls (exactly W|E or N|S among all 8 neighbours) whose stored
+    radian value decodes to another shape: (tile, axis, decoded, drawn, stored), at most
+    LCORNER_SPOTS per decoded index, 8 tiles apart, no other object in front of it
+    within 2 tiles, so nothing draws over the piece. The highest decoded indices pick
+    first: 3 and 4 store values no whole-number reading of the field gives."""
+    tiles, walls = wall_run.wall_scene(loaded, w, h)
+    blocked = wall_run.blocked_tiles(loaded, w, h)
+    picked: list = []
+    per: dict[int, int] = {}
+    for wall in sorted(walls, key=lambda wl: (-unit_sprites.variant_index(wl.unit.rotation, 5), wl.ty, wl.tx)):
+        mask = unit_sprites.neighbour_mask(wall.tx, wall.ty, tiles, diagonals=True)
+        if mask not in (unit_sprites.WEST | unit_sprites.EAST, unit_sprites.NORTH | unit_sprites.SOUTH):
+            continue
+        drawn = unit_sprites.wall_variant_from_neighbours8(mask)
+        decoded = unit_sprites.variant_index(wall.unit.rotation, 5)
+        if decoded == drawn or per.get(decoded, 0) >= LCORNER_SPOTS:
+            continue
+        if any(max(abs(wall.tx - t[0]), abs(wall.ty - t[1])) < 8 for t, *_r in picked):
+            continue
+        # In front on screen: tiles drawn lower (dy - dx > 0) or level with it, within 2.
+        front = [(dx, dy) for dx in range(-2, 3) for dy in range(-2, 3) if dy - dx >= 0]
+        if any((wall.tx + dx, wall.ty + dy) in blocked for dx, dy in front):
+            continue
+        per[decoded] = per.get(decoded, 0) + 1
+        picked.append(((wall.tx, wall.ty), "x" if drawn == 0 else "y", decoded, drawn, wall.unit.rotation))
+    return picked
+
+
+def _lcorner_renders(integer_path: Path, blocks, radian_path: Path, spots) -> list[str]:
+    """DEscape's Stepped render of each block and spot, or a line saying why not."""
+    try:
+        import gen_wall_shapes_review_pack as wsp
+    except ImportError as exc:  # pragma: no cover - a stripped checkout
+        return [f"no DEscape renders: {exc}"]
+    from PIL import Image, ImageDraw
+
+    from descape import iso_geometry
+
+    try:
+        wsp._isolated()
+    except SystemExit as exc:
+        return [f"no DEscape renders: {exc}"]
+
+    def crop(cache, tiles, headroom: float = 3.0, mark=None):
+        """The screen rect over `tiles`, with `mark`'s ground diamond outlined in red."""
+        proj = cache._levels[0].proj
+        rows, cols = cache.elevations.shape
+        xs, ys = [], []
+        for raw_x, raw_y in tiles:
+            tx, ty = min(max(raw_x, 0), cols - 1), min(max(raw_y, 0), rows - 1)
+            sx, sy = iso_geometry.tile_screen_origin(tx, ty, int(cache.elevations[ty, tx]), proj)
+            xs += [sx, sx + 2 * proj.half_w]
+            ys += [sy, sy + 2 * proj.half_h]
+        left, top = max(0, min(xs)), max(0, min(ys) - int(headroom * 2 * proj.half_h))
+        img = Image.fromarray(cache._composite_rect(0, left, top, max(xs), max(ys))[..., :3].copy())
+        if mark is not None:
+            sx, sy = iso_geometry.tile_screen_origin(*mark, int(cache.elevations[mark[1], mark[0]]), proj)
+            sx, sy, hw, hh = sx - left, sy - top, proj.half_w, proj.half_h
+            ImageDraw.Draw(img).polygon(
+                [(sx + hw, sy), (sx + 2 * hw, sy + hh), (sx + hw, sy + 2 * hh), (sx, sy + hh)], outline=(255, 0, 0), width=3
+            )
+        return img
+
+    written = []
+    cache = wsp._cache(load_map_and_units(integer_path))
+    shots = []
+    for const, (corners, _centre), _lines, title in blocks:
+        img = crop(cache, corners, headroom=1.0)
+        png = OUT / f"scene16_descape_{const}.png"
+        img.save(png)
+        shots.append((img, f"{const} {title}"))
+        written.append(png.name)
+    # One overview sheet: the blocks in family order, three to a row, labelled.
+    thumb_w = 520
+    thumbs = [(im.resize((thumb_w, max(1, im.height * thumb_w // im.width))), label) for im, label in shots]
+    row_h = max(t.height for t, _l in thumbs) + 24
+    sheet = Image.new("RGB", (thumb_w * LCORNER_COLS, row_h * -(-len(thumbs) // LCORNER_COLS)), (32, 32, 32))
+    draw = ImageDraw.Draw(sheet)
+    for n, (t, label) in enumerate(thumbs):
+        x, y = (n % LCORNER_COLS) * thumb_w, (n // LCORNER_COLS) * row_h
+        sheet.paste(t, (x, y + 24))
+        draw.text((x + 6, y + 6), label, fill=(230, 230, 230))
+    sheet.save(OUT / "scene16_descape_overview.png")
+    written.append("scene16_descape_overview.png")
+    cache = wsp._cache(load_map_and_units(radian_path))
+    for (tx, ty), *_rest in spots:
+        png = OUT / f"scene16_descape_radian_{tx}_{ty}.png"
+        near = [(tx - 6, ty - 6), (tx + 6, ty - 6), (tx - 6, ty + 6), (tx + 6, ty + 6)]
+        crop(cache, near, mark=(tx, ty)).save(png)
+        written.append(png.name)
+    return [f"DEscape renders: {', '.join(written)}"]
+
+
+def _lcorner_case() -> None:
+    integer_path, blocks = _lcorner_integer()
+    loaded = load_map_and_units(ROOT / "examples" / LCORNER_RADIAN)
+    mm = loaded.map_manager
+    w, h = mm.map_width, mm.map_height
+    radian_path = OUT / "scene16_radian.aoe2scenario"
+    write_scenario(loaded, radian_path, backup=False)
+    reread = load_map_and_units(radian_path)
+    _t, walls = wall_run.wall_scene(reread, w, h)
+    assert unit_sprites.file_is_radian((wall.unit.rotation for wall in walls), 5), "the radian copy is not radian"
+    spots = _radian_spots(reread, w, h)
+    renders = _lcorner_renders(integer_path, blocks, radian_path, spots)
+
+    md = [
+        "# Scene 16: wall pieces beside an L corner (GH #266 follow-up)",
+        "",
+        "Tile (x, y): +x draws up-right on screen, +y down-right.",
+        "Open each file in the in-game Scenario Editor (AoE2:DE) and screenshot each block or spot below;",
+        "compare with the DEscape render named on each (scene16_descape_<const>.png per block).",
+        "",
+        f"## {integer_path.name}",
+        "",
+        "The in-game editor's blank 240x240 map, one block per wall family, laid out on screen as a",
+        "grid of three blocks to a row in the order below, around the map centre (the sea wall's block",
+        "on water; the map centre is tile (120, 120)). Each block has three rows, read left to right on",
+        "screen: four Ls with the corner at the top, right, bottom and left of the L; five corner-at-top Ls whose two pieces beside the",
+        "corner store 0, 1, 2, 3, 4 (the stored-index ladder); an x run, a y run and a y run with a",
+        "3-tile x stub off its middle (a T), then two corner-at-top Ls with 2- and 3-tile arms.",
+        "Screenshot each block whole, zoomed so each piece reads.",
+        "",
+    ]
+    for const, (_corners, centre), lines, title in blocks:
+        md.append(f"### {title} (const {const}), centre tile {centre}")
+        md.append("")
+        md += [f"- {line}" for line in lines]
+        md.append("")
+    md += [
+        f"## {radian_path.name}",
+        "",
+        "An unedited copy of a corpus file whose walls store radian values. Each spot below is a wall in",
+        "the middle of a straight run, which DEscape draws as the run piece; its stored value decodes to",
+        "another shape. If the game draws that shape at a spot decoding to 3 or 4, it reads radian values;",
+        "at a 0, 1 or 2 spot it shows only that the game draws the stored value, not the neighbours' shape.",
+        "",
+    ]
+    md += [
+        f"- tile {tile}: {axis} run, stores {stored:.4f}, decodes to {decoded}, DEscape draws {drawn} "
+        f"(scene16_descape_radian_{tile[0]}_{tile[1]}.png)"
+        for tile, axis, decoded, drawn, stored in spots
+    ]
+    md += ["", *renders, ""]
+    (OUT / "scene16_STEPS.md").write_text("\n".join(md))
+
+    print(f"lcorner {integer_path.name} (owner {PLAYER}), {len(blocks)} family blocks")
+    for const, (_corners, centre), lines, title in blocks:
+        print(f"         {title} ({const}), centre tile {centre}")
+        for line in lines:
+            print(f"           {line}")
+    print(f"lcorner {radian_path.name}: {len(spots)} radian spots")
+    for tile, axis, decoded, drawn, _stored in spots:
+        print(f"           {tile}: {axis} run, decodes to {decoded}, DEscape draws {drawn}")
+    for line in renders:
+        print(f"         {line}")
+    print("         scene16_STEPS.md")
+
+
 def main() -> None:
+    import argparse
+
+    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    parser.add_argument("--scene", choices=("all", "16"), default="all", help="run every scene, or scene 16 alone")
+    args = parser.parse_args()
     OUT.mkdir(parents=True, exist_ok=True)
+    if args.scene == "16":
+        _lcorner_case()
+        return
     for label, name, kind, owner in CASES:
         src = ROOT / "examples" / name
         loaded = load_map_and_units(src)
@@ -1164,6 +1488,7 @@ def main() -> None:
         _junction_case(label, name)
     for label, name in REPLACE_CASES:
         _replace_case(label, name)
+    _lcorner_case()
 
 
 if __name__ == "__main__":

@@ -20,6 +20,7 @@ import conftest
 
 
 def _python_owned_parentless() -> list:
+    gc.unfreeze()  # get_objects() skips frozen objects, and the harness freezes at every periodic collect
     app = QCoreApplication.instance()
     return [
         o for o in gc.get_objects()

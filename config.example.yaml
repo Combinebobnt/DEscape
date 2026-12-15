@@ -26,11 +26,6 @@ aoe2de_install: /path/to/steamapps/common/AoE2DE
 # See content_roots.py's module docstring.
 # aoe2de_profile: /path/to/Games/Age of Empires 2 DE
 
-# What Tools > Launch in AoE2:DE passes the game after Steam's app id, split
-# like a shell command line. Default: "EDITOR" (boot into the
-# scenario editor). See game_launch.py.
-# aoe2de_launch_args: EDITOR
-
 # Path to your Age of Kings / The Conquerors install, the folder holding
 # Data/ and language.dll. Optional: with it, 1999 .scn/.scx files show with
 # that game's own data, view-only. Also settable from Settings >
@@ -205,6 +200,7 @@ view_layers:
 #   cliff_piece (default null): null for the family's first piece, or a
 #     cliff unit id
 #   cliff_frame (default 0): 0 or more
+#   cliff_facing (default front): front, back
 #   unit_brush_density (default 100): 1-100
 #   unit_brush_random (default true): true or false
 #   unit_shape_kind (default rectangle): rectangle, ellipse, triangle,
@@ -652,7 +648,6 @@ keybinds:
   elevation_flat: ''
   elevation_stepped: ''
   elevation_sloped: ''
-  launch_game: ''
   analysis_run: ''
   macro_record: ''
   macro_run: ''

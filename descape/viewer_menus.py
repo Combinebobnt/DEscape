@@ -38,7 +38,6 @@ from descape import (
     unit_pick,
     view_layers,
     viewer_canvas,
-    viewer_game_launch,
     viewer_legacy_convert,
     viewer_trigger_import,
 )
@@ -95,6 +94,7 @@ class _ViewerMenusMixin:
         self.open_action.triggered.connect(self.open_file)
         file_menu.addAction(self.open_action)
         self.recent_menu = file_menu.addMenu("Open &Recent")
+        self.recent_menu.setObjectName("recent_menu")
         self.recent_menu.menuAction().setToolTip("Reopen a scenario you opened before")
         self._rebuild_recent_files_menu()
         # Always enabled, like Recover: it works with no map open.
@@ -250,9 +250,10 @@ class _ViewerMenusMixin:
         # `modifiers` for this path to read.
         edit_menu.addSeparator()
         rotate_menu = edit_menu.addMenu("R&otate Selection")  # Redo owns R
+        rotate_menu.setObjectName("rotate_menu")
         rotate_menu.menuAction().setToolTip(
             "Turn the selected units one step or a quarter turn each (Units mode), or a pasted or selected "
-            "region as a block; Rotate Group turns the selected units as one group"
+            "region as a block, or flip the Cliff tool's Facing; Rotate Group turns the selected units as one group"
         )
         self._rotate_actions: list[QAction] = []
         for attr, label, handler in (
@@ -277,7 +278,8 @@ class _ViewerMenusMixin:
             action.setToolTip(
                 self._rotate_units_tip + ". With no unit selected and a region just pasted, "
                 "turns that whole region a quarter turn, as an undo step of its own; with a "
-                "region selected instead, turns it a quarter turn in place, the units on it included"
+                "region selected instead, turns it a quarter turn in place, the units on it included. "
+                "With the Cliff tool active, flips the cliff Facing instead, ahead of a selected region"
             )
             action.triggered.connect(handler)
             rotate_menu.addAction(action)
@@ -307,6 +309,7 @@ class _ViewerMenusMixin:
         # Cycle Variant: trees, doodads and scenery store a graphic-variant
         # index in `rotation`. Same selection-acting shape as Rotate above.
         variant_menu = edit_menu.addMenu("Cycle &Variant")
+        variant_menu.setObjectName("variant_menu")
         variant_menu.menuAction().setToolTip("Change the graphic variant of the selected trees and scenery (Units mode)")
         self._variant_actions: list[QAction] = []
         for attr, label, handler in (
@@ -329,6 +332,7 @@ class _ViewerMenusMixin:
         # GH #197 mirrors a just-pasted region as a block; TASK-256 a unit
         # selection or a committed region in place, on_selection_transform()'s order.
         flip_menu = edit_menu.addMenu("F&lip Selection")  # Find and Replace owns F
+        flip_menu.setObjectName("flip_menu")
         flip_menu.menuAction().setToolTip(
             "Mirror a just-pasted region, the selected units or the selected region across its own edges, "
             "swapping its West and North or its West and South corners"
@@ -426,11 +430,13 @@ class _ViewerMenusMixin:
 
         # TASK-270. Every row is a command, which KeepOpenMenu never keeps open, so a Go closes it and shows the map.
         saved_menu = KeepOpenMenu("Sa&ved Views", view_menu)
+        saved_menu.setObjectName("saved_views_menu")
         view_menu.addMenu(saved_menu)
         saved_menu.menuAction().setToolTip("Keep nine places on this map, each with its zoom, and jump back to them")
         self.saved_view_go_actions: dict[int, QAction] = {}
         self.saved_view_save_actions: dict[int, QAction] = {}
         save_menu = QMenu("&Save View", saved_menu)
+        save_menu.setObjectName("save_view_menu")
         save_menu.menuAction().setToolTip("Keep the place you are looking at, with its zoom, in one of nine slots")
         for n in saved_views.SLOTS:
             self.saved_view_go_actions[n] = go = QAction(f"Go to View {n}", self)
@@ -878,12 +884,6 @@ class _ViewerMenusMixin:
 
         tools_menu = menu_bar.addMenu("&Tools")
         tools_menu.setToolTipsVisible(True)  # a disabled item's tooltip says why it is off
-        self.launch_game_action = QAction(viewer_game_launch.ACTION_LABEL, self)
-        self.launch_game_action.setToolTip(viewer_game_launch.ACTION_TIP)
-        self.launch_game_action.setEnabled(False)  # re-gated by _update_tool_enabled()
-        self.launch_game_action.triggered.connect(self.launch_in_game)
-        tools_menu.addAction(self.launch_game_action)
-        tools_menu.addSeparator()
         self.analysis_action = QAction("Map &Analysis…", self)
         self.analysis_action.setToolTip(_ANALYSIS_TIP)
         self.analysis_action.setEnabled(False)  # re-gated by _update_tool_enabled()
@@ -1130,7 +1130,6 @@ class _ViewerMenusMixin:
             "map_mirror": self.mirror_action,
             "map_disables": self.disables_action,
             "map_swap_players": self.swap_players_action,
-            "launch_game": self.launch_game_action,
             "analysis_run": self.analysis_action,
             "macro_record": self.macro_record_action,
             "macro_run": self.macro_run_action,

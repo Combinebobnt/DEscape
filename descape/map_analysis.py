@@ -144,9 +144,11 @@ from descape.map_analysis_types import (  # noqa: F401 -- re-exported: map_analy
     _trigger_label,
     triggers_unavailable,
 )
+from descape.map_analysis_xs import check_script_calls, check_xs_lint, check_xs_non_ascii
 from descape.messages_fields import STRING_ID_UNSET
 from descape.player_fields import defined_player_ids
-from descape.render_units import unit_footprint_centre, unit_tile_bounds
+from descape.render_sprites import unit_drawn_centre
+from descape.render_units import unit_tile_bounds
 from descape.scenario_io import LoadedScenario, parse_triggers
 from descape.terrain_palette import BUILDING_TILE_SPANS
 from descape.unit_kind import gaia_only_consts, invisible_consts, mobile_unit_consts
@@ -243,7 +245,7 @@ def _drawn_at_clause(unit, span: tuple[int, int]) -> str:
     Only when such an axis is itself off the half grid, so the clause names the problem."""
     if not any(s > 1 and not _on_half_grid(v) for v, s in ((unit.x, span[0]), (unit.y, span[1]))):
         return "; no game-made building sits there"
-    cx, cy = unit_footprint_centre(unit)
+    cx, cy = unit_drawn_centre(unit)
     if span[0] > 1 and span[1] > 1:
         return f"; AoE2:DE keeps the value but draws it at ({cx:g}, {cy:g})"
     axis, value = ("x", cx) if span[0] > 1 else ("y", cy)
@@ -940,6 +942,9 @@ CHECKS: tuple[tuple[str, Callable[[LoadedScenario], CheckResult]], ...] = (
     ("incomplete_triggers", check_incomplete_triggers),
     ("trigger_players", check_trigger_players),
     ("never_started_triggers", check_never_started_triggers),
+    ("xs_non_ascii", check_xs_non_ascii),
+    ("xs_script_calls", check_script_calls),
+    ("xs_lint", check_xs_lint),
     ("garrison_links", check_garrison_links),
     ("garrison_fit", check_garrison_fit),
     ("players_without_units", check_players_without_units),
@@ -955,16 +960,20 @@ def analyze(
     next_unit_id: int | None = None,
     defined_players: list[int] | None = None,
     foreign_data: str = "",
+    script_name: str | None = None,
 ) -> AnalysisReport:
     """The open document's state Save would write, where it differs from the
     file: `next_unit_id` is UnitEditModel.next_unit_id, `defined_players`
-    the player count as edited (None reads the file's own for either), and
+    the player count as edited (None reads the file's own for either),
     `foreign_data` why the game data shown is another game's, which makes
-    the game-data checks unavailable."""
+    the game-data checks unavailable, and `script_name` the Script filename
+    as edited (None reads the file's)."""
     checks = dict(CHECKS)
     checks["unit_ids"] = partial(check_unit_ids, next_unit_id=next_unit_id)
     checks["undefined_player_units"] = partial(check_undefined_player_units, defined_players=defined_players)
     checks["trigger_players"] = partial(check_trigger_players, defined_players=defined_players)
+    for name in ("xs_non_ascii", "xs_script_calls", "xs_lint"):
+        checks[name] = partial(checks[name], script_name=script_name)
     for name in ("unknown_objects", "unknown_terrains", "garrison_fit", "off_map_units", "edge_units"):
         checks[name] = partial(checks[name], foreign_data=foreign_data)
     return _with_trigger_refs(AnalysisReport(tuple(check(loaded) for check in checks.values())), loaded)

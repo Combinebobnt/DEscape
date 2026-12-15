@@ -510,3 +510,20 @@ def test_the_dialog_combo_switches_the_form_and_cancel_puts_it_back(close: str) 
     finally:
         dialog.close()
         conftest.close_window(window)
+
+
+def test_the_reorder_arrows_fit_with_details_docked_under_the_map() -> None:
+    """TASK-798: the drawn arrows that replaced the glyphs, in the arrangement that reshapes the column."""
+    from descape import ui_icons
+
+    window = _bottom_window()
+    try:
+        panel = window.trigger_panel
+        for attribute in ui_icons.PANEL_BUTTON_ICONS:
+            button = getattr(panel, attribute)
+            assert button.isVisible(), attribute
+            assert not button.icon().isNull(), attribute
+            assert button.width() >= button.sizeHint().width(), f"{attribute} gets {button.width()} px"
+            assert button.height() >= button.iconSize().height(), f"{attribute} clips its icon"
+    finally:
+        conftest.close_window(window)

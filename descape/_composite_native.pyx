@@ -19,7 +19,7 @@ from libc.string cimport memcpy, memset
 
 # Bump on any signature or semantics change, together with
 # composite_backend.EXPECTED_KERNEL_ABI, so a stale build is never used.
-KERNEL_ABI = 12
+KERNEL_ABI = 13
 
 
 cdef inline bint _gather_scatter(
@@ -1507,7 +1507,7 @@ def sld_decode_layer(const uint8_t[::1] data, const uint32_t[::1] layers, const 
 
 
 # ---------------------------------------------------------------------------
-# Sprites (GH #254): unit_sprites._tinted past its early return, and
+# Sprites (GH #254): team_tint.tinted past its early return, and
 # _box_resize_rgba's premultiplied area average with _area_taps' taps. float32
 # op for op in numpy's order (no FMA, see tools/build_native.py), truncated.
 
@@ -1522,15 +1522,18 @@ cdef inline uint8_t _clip_u8(float v) noexcept nogil:
 
 def tint_rgba(uint8_t[:, :, ::1] out, const uint8_t[:, :, ::1] playercolor, int r, int g, int b,
               const uint8_t[:, ::1] row):
-    """unit_sprites._tinted on `out`, a copy of main, in place: each pixel
-    playercolor covers (alpha > 0 and red > 0) becomes rgb * (1 - cov) +
-    rgb * t * cov, with cov = red / 255 and t = (r, g, b) / 255. With a
-    (256, 3) `row` (else (0, 3)), a pixel smx_decoder marked (alpha > 0,
-    red 0, blue 255) becomes row[green]."""
+    """team_tint.tinted on `out`, a copy of main, in place: each pixel
+    playercolor covers (alpha > 0 and red > 0, m = red / 255) gets the team
+    shader in team_tint's docstring with T = (r, g, b) / 255, rounded to a
+    byte. With a (256, 3) `row` (else (0, 3)), a pixel smx_decoder marked
+    (alpha > 0, red 0, blue 255) becomes row[green]."""
     cdef Py_ssize_t h = out.shape[0], w = out.shape[1], y, x, c
     cdef float t[3]
-    cdef float cov, keep, v
-    cdef bint lookup = row.shape[0] > 0
+    cdef float cv[3]
+    cdef float a, m, lum, p, k, f, wt, base, shade
+    cdef float half = 0.5, one = 1.0, two = 2.0
+    cdef float w0 = 0.299, w1 = 0.587, w2 = 0.114
+    cdef bint lookup = row.shape[0] > 0, below
     if out.shape[2] != 4 or playercolor.shape[0] != h or playercolor.shape[1] != w or playercolor.shape[2] != 4:
         raise ValueError("out and playercolor must be (h, w, 4) and the same size")
     if lookup and (row.shape[0] != 256 or row.shape[1] != 3):
@@ -1538,6 +1541,7 @@ def tint_rgba(uint8_t[:, :, ::1] out, const uint8_t[:, :, ::1] playercolor, int 
     t[0] = <float>r / <float>255.0
     t[1] = <float>g / <float>255.0
     t[2] = <float>b / <float>255.0
+    a = t[0] * w0 + t[1] * w1 + t[2] * w2
     with nogil:
         for y in range(h):
             for x in range(w):
@@ -1548,11 +1552,26 @@ def tint_rgba(uint8_t[:, :, ::1] out, const uint8_t[:, :, ::1] playercolor, int 
                         for c in range(3):
                             out[y, x, c] = row[playercolor[y, x, 1], c]
                     continue
-                cov = <float>playercolor[y, x, 0] / <float>255.0
-                keep = <float>1.0 - cov
                 for c in range(3):
-                    v = <float>out[y, x, c]
-                    out[y, x, c] = _clip_u8(v * keep + v * t[c] * cov)
+                    cv[c] = <float>out[y, x, c] / <float>255.0
+                m = <float>playercolor[y, x, 0] / <float>255.0
+                lum = cv[0] * w0 + cv[1] * w1 + cv[2] * w2
+                p = a + (half - a) * m
+                k = half + (a - half) * m
+                below = lum < p
+                if below:
+                    f = k + k
+                    wt = lum / p
+                else:
+                    f = ((lum - half) * two * (half - k) + k) * two
+                    wt = (one - lum) / (one - p)
+                for c in range(3):
+                    base = cv[c] * f
+                    if below:
+                        shade = wt * t[c]
+                    else:
+                        shade = one - wt * (one - t[c])
+                    out[y, x, c] = _clip_u8((base + (shade - base) * m) * <float>255.0 + half)
 
 
 def box_shrink_rgba(const uint8_t[:, :, ::1] rgba, const int64_t[:, ::1] ys, const float[:, ::1] wy,

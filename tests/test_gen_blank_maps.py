@@ -157,6 +157,7 @@ def test_the_planted_verifier_rejects_units_other_than_the_planned_ones(tool, tm
         ["--sizes", "15", "--min-tiles", "16"],
         ["--sizes", "0", "--min-tiles", "0"],
         ["--sizes", "12x40", "--min-tiles", "8"],
+        ["--sizes", "120", "61x70"],
     ],
 )
 def test_main_refuses_bad_size_requests_before_writing(tool, tmp_path, monkeypatch, argv) -> None:
@@ -167,9 +168,10 @@ def test_main_refuses_bad_size_requests_before_writing(tool, tmp_path, monkeypat
 
 
 def test_main_writes_a_probe_file_below_the_floor_with_its_checklist(tool, tmp_path, monkeypatch, capsys) -> None:
-    argv = ["gen_blank_maps", "--out", str(tmp_path), "--sizes", "16", "--min-tiles", "16", "--name", "p.aoe2scenario"]
+    n = tool.MIN_MAP_TILES - 1
+    argv = ["gen_blank_maps", "--out", str(tmp_path), "--sizes", str(n), "--min-tiles", str(n), "--name", "p.aoe2scenario"]
     monkeypatch.setattr(sys, "argv", argv)
     tool.main()
     out = capsys.readouterr().out
-    assert "verified 16x16 blank" in out and tool.probe_checklist(16) in out
+    assert f"verified {n}x{n} blank" in out and tool.probe_checklist(n) in out
     assert (tmp_path / "p.aoe2scenario").is_file()

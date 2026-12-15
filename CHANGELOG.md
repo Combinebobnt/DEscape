@@ -22,10 +22,14 @@ file. Verification detail and rationale belong in the commit itself (git
 history already keeps it); if an entry would otherwise restate a doc's
 content, link the doc instead of summarizing it.
 
-## [Unreleased]
+## [0.12] - 2026-12-15
 
 ### Added
 
+- **Cliff tool Facing**: a Front / Back option on the Cliff tool's row lays a run's low back ridge on purpose; the Rotate commands and the wheel's rotate bindings flip it, before a drag or during one. A diagonal staircase drag now faces the same way however the drag starts ([terrain guide](descape/help/terrain.md)).
+- **Map Analysis: XS script errors**: two new checks read every Script Call body with the embedded or named script, as the game joins them. One flags Script Calls the game will not run (a bare call with arguments, a call to an undefined function, a function two bodies define); the other runs the bundled xs-check linter and lists its errors with their trigger and line.
+- **Check Script** in Trigger Details: a button under a Script Call's box checks that script as Map Analysis does, joined with the other Script Call bodies and the script file, and lists its problems by line and column ([triggers guide](descape/help/triggers.md)).
+- **Map Analysis: non-ASCII characters in XS scripts**: flags a character outside ASCII in a Script Call body, an embedded script or the named script file, which can stop AoE2:DE from running the script at all.
 - **Map Analysis: units the game moves in from the map edge** (GH #152): lists each unit or resource so close to the map's edge that AoE2:DE moves it inward when it loads the scenario, and where it lands.
 - **Regional unit art** (GH #284): units draw their owner's architecture's look, as in the game: monks, kings, trade carts, merchants, ship sails and ram flags (the Chronicles civilizations' unit lines by the same rule, unchecked in game).
 - **Unit captions** (GH #283): the Units Inspector's Caption box shows and edits a unit's caption, for one unit or every selected one.
@@ -49,10 +53,6 @@ content, link the doc instead of summarizing it.
   reaches, and that of other aura units such as the Strategos or the Caravanserai (square). Only
   the auras the game shows are drawn, from the base game data; the colour is Settings > Appearance's
   Aura ring.
-- **Tools > Launch in AoE2:DE** (GH #4): writes the open map, unsaved edits included, to
-  `DEscape_launch.aoe2scenario` in the game profile's scenario folder and starts the game through
-  Steam (Linux and Windows). A launch copy changed in-game is asked about before it is replaced.
-  The game's arguments are the `aoe2de_launch_args` setting; no default key.
 - **Age of Empires (1997) and Rise of Rome scenarios** (GH #312) open view-only: the map, units,
   players and messages. With your own Age of Empires (Rise of Rome) install set in Settings >
   Advanced > Game data they show with that game's units, names, art and terrain, and otherwise
@@ -232,9 +232,23 @@ content, link the doc instead of summarizing it.
   SWFALL through their facings.
 - **Minimap zoom** (GH #404): the minimap zooms in and out (wheel or
   right-click menu), and its panel can be made much shorter.
+- **More menu and panel icons**: the Rotate Selection, Flip Selection, Cycle
+  Variant, Saved Views, Save View, Macros, Scripts, Addons, Open Recent and
+  Data Mod submenus get icons, and the trigger list's Move Up, Move Down,
+  Section Up and Section Down buttons and the Trigger Details pane's move
+  buttons draw arrows instead of font characters.
 
 ### Changed
 
+- **Swap Players can leave units in place** (GH #185): a Swap units box, on by default, decides whether the two players' units and buildings change slots; untick it with Swap players in triggers to match the in-game editor's swap ([players guide](descape/help/players.md)).
+- **Mirror Map reshapes cliffs**: a mirrored cliff takes the piece and shape that cover exactly the mirrored tiles, so its joins and corners follow the mirror instead of keeping the original's (the game keeps a cliff's written shape). Under West ↔ North, West ↔ South, 4-way rotational, 4-way map axes and 8-way, a corner cliff has no such shape and is copied unchanged and counted in the summary, as is the odd piece a cliff family lacks the mirrored shape of.
+- **Shaded icons**: toolbar, menu and panel icons have shaded faces and an
+  outline drawn against the colour behind them, so they stay readable on a
+  highlighted menu row, a hovered or checked tool and every theme. Neighbouring
+  menu icons no longer share a main colour (Save As, Clipboard History, Prefabs,
+  Go to View, Manage Macros).
+- **Opening a map is faster**: elevations are read without a per-tile coordinate lookup, and a profile with Mod Art on but no mod shipping sprites skips the mod art scan. A 480x480 map opens about 0.2 s sooner.
+- **GAIA's buildings draw in GAIA's own architecture and starting age** (GH #331), as the in-game editor draws them, and repaint when GAIA's Players-mode settings change. GAIA's regional unit art, portraits and object names follow its architecture too, as players' do.
 - **Smaller maps** (GH #162): New Map and Resize Map go down to 16x16 (was 61x61). A size that is not one of the game's own shows a warning, and sizes under 36x36 add a second one: they are not extensively tested and may crash the game.
 - **A straight Cliff drag is front-facing whichever way it goes** (GH #44), as
   in the game's editor: dragging right to left no longer lays the low back ridge.
@@ -263,7 +277,7 @@ content, link the doc instead of summarizing it.
 - **Footprint Outlines at All no longer stutter on large maps**: moving a unit or dragging elevation with
   outlines around every unit keeps up with the stroke, and switching the outlines on is faster.
 - **Off-grid, Alt and the arrow nudge keep buildings bigger than 1x1 on the tile grid** (GH #163), where AoE2:DE
-  draws them whatever their stored position, and the Status Log says so; Map Analysis says where the game draws an off-grid building.
+  draws them from any position off the half-tile grid, and the Status Log says so; Map Analysis says where the game draws an off-grid building.
 - **Each move, turn and flip of a just-pasted region is its own undo step**: undoing one puts the paste
   back where it was, still selected and movable, and Redo steps forward the same way.
 - **Perf Trace adds a `viewport paint` figure** after `repaint`: the whole map paint, overlays such as
@@ -290,7 +304,7 @@ content, link the doc instead of summarizing it.
 - **Faster unit sprites on zoom**: on unit-heavy maps, Stepped resolves a
   zoom level's unit sprites about a third faster, Sloped about a quarter.
 - **Shorter idle pauses on unit-heavy maps**: the memory clean-up that runs once the map
-  goes quiet after zooming takes about half as long (about 200 to 100 ms on a large map).
+  goes quiet after zooming takes about a third as long (about 200 to 70 ms on a large map).
 - **Faster first view of a map**: preparing the opening zoom level's units takes about half
   as long, about 65 ms less on a 480x480 map.
 - **Smoother first zoom on a fresh map**: terrain blend edges are sized in the background,
@@ -302,6 +316,9 @@ content, link the doc instead of summarizing it.
   instead of blurred.
 - **Sharper sooner after a fast zoom with units shown**: the zoom level you stop on prepares its unit
   sprites without a step it only needs later, so at the closer zoom levels it starts drawing sharp about 100 ms sooner.
+- **Sharp sooner at the closest zoom with units shown** (not top-down Flat): after a fast zoom in to the closest zoom
+  level, the part of the map on screen starts drawing sharp in about 140 ms instead of about 420; the rest of that
+  level now finishes a little later.
 - **Faster undo of scattered terrain edits**: in the Elevation view, undoing or redoing a terrain
   edit spread across the map, such as a long winding Draw stroke, repaints only the parts that changed.
 - **Faster elevation edits under units**: after an elevation change, Stepped and Sloped move
@@ -405,6 +422,18 @@ content, link the doc instead of summarizing it.
 
 ### Fixed
 
+- **Player colours on unit sprites** (GH #82): units are shaded in their player's colour the way AoE2:DE shades them,
+  so light cloth goes lighter than the colour instead of darker. Blue was the most visibly off; GAIA's units now get
+  the game's lighter trim too. A few colours (blue most) still sit a few levels from the game's.
+- **Map Analysis cut a long finding off at the dialog's edge**: a finding now wraps onto more lines to fit the
+  dialog, and hovering it shows its whole text.
+- **A jump to a condition or effect left it out of sight**: double-clicking a Map Analysis finding or a Find and
+  Replace match selected the entry but could leave it below the visible part of a long trigger's list; it now scrolls into view.
+- **v0.11's note on a same-type Replace Object was wrong** (GH #167): a Replace Object that keeps the unit type does
+  turn the unit to its Facet in game, so the facet preview's arrow there was right all along.
+- **Buildings stored half a tile off the tile grid on both axes**: such a building, as some Mills and Castles in
+  game-made scenarios are, now draws where AoE2:DE draws it, at its stored position. A unit standing on the
+  left face of such a building's art draws whole in front of it.
 - **Unit captions typed in the game's editor** (GH #283): a scenario with a unit caption typed in the AoE2:DE editor no
   longer refuses unit editing, and each caption saves back in the form it was stored in.
 - **Data mod cache** (GH #58): the data-mod table cache no longer grows forever: a mod's tables unused for 30 days, and
@@ -594,6 +623,9 @@ content, link the doc instead of summarizing it.
   garrison, not onto the map.
 - **Top-down view no longer leaves a sliver of a moved unit's old image** in
   the next tile when you nudge or move a unit off the tile centre.
+- **Settings > Advanced no longer cuts off the second line of its notes**
+  (GH #405), such as the install row captions, in a narrow Settings window
+  or with a large UI font; the tab scrolls instead.
 
 ## [0.11] - 2026-11-11
 

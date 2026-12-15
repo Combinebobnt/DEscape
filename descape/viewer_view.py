@@ -28,6 +28,7 @@ from descape import (
 from descape.options_model import (
     COLOUR_MOOD_FIELD_ID,
 )
+from descape.script_check_row import ScriptCheckRow
 from descape.unit_filter import MAX_PLAYER_ID, UnitFilter
 from descape.viewer_common import (
     MINIMAP_DEBOUNCE_MS,
@@ -726,6 +727,10 @@ class _ViewerViewMixin:
         self._refresh_history_dialog()
         self._macro_history_changed()  # Here, not in the History window's refresh, which skips while it is hidden
         key = self.edit_history.content_key
+        if self._script_check_key is not None and key != self._script_check_key:
+            self._script_check_key = None
+            for row in self.trigger_detail_dock.findChildren(ScriptCheckRow):
+                row.clear()
         if key != self._minimap_key:
             self._minimap_key = key
             self._schedule_minimap()

@@ -246,8 +246,7 @@ def _sprite_hashes(loaded):
     for anchor, draws in layer.by_anchor.items():
         digest = hashlib.sha1(usedforsecurity=False)
         for item in draws:
-            draw = item[0] if isinstance(item, tuple) else item
-            digest.update(draw.rgba.tobytes())
+            digest.update(item[0][render_sprites.RGBA].tobytes())
         hashes[anchor] = digest.hexdigest()
     return hashes
 

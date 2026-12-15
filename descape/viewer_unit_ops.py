@@ -135,6 +135,9 @@ class _ViewerUnitOpsMixin:
         if self._region_turn_target():
             self.on_region_transform(region_transform.ROTATE_CW if steps > 0 else region_transform.ROTATE_CCW)
             return
+        if self._cliff_flip_target():  # TASK-793: after an armed paste, before a committed region
+            self.flip_cliff_facing()
+            return
         if self._region_rotate_target():
             if not (self._stroke_in_progress() or self.map_view.region_drag_live()):
                 self._transform_region(region_transform.ROTATE_CW if steps > 0 else region_transform.ROTATE_CCW, "Rotate")
@@ -443,6 +446,9 @@ class _ViewerUnitOpsMixin:
         # GH #197: a region has one step size, so the coarse pair turns it a quarter turn too.
         if self._region_turn_target():
             self.on_region_transform(region_transform.ROTATE_CW if direction > 0 else region_transform.ROTATE_CCW)
+            return
+        if self._cliff_flip_target():
+            self.flip_cliff_facing()
             return
         if self._region_rotate_target():
             self.on_unit_rotate(direction)  # TASK-256: the committed region's quarter turn

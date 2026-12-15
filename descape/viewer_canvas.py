@@ -884,9 +884,9 @@ class MapCanvasItem(QGraphicsItem):
         return self._cache.missing_chunks(mip, cx0 * size, cy0 * size, (cx1 + 1) * size, (cy1 + 1) * size)
 
     def view_ready(self, mip: int, scene_rect: QRectF, device_scale: float = 0.0) -> bool:
-        """Whether a paint of `scene_rect` at `mip` builds nothing: the level
-        is resident and every chunk in view_chunks() is cached."""
-        return self._cache.is_level_resident(mip) and self._view_missing(mip, scene_rect, device_scale) == 0
+        """Whether a paint builds nothing: view_chunks() cached at a resident or (pending only) provisionally ready level."""
+        chunks = self.view_chunks(mip, scene_rect, device_scale) if mip == self._pending_mip else None
+        return self._cache.chunks_ready(mip, chunks) and self._view_missing(mip, scene_rect, device_scale) == 0
 
     def _placeholder_source(
         self, mip: int, scene_rect: QRectF, device_scale: float, *, missing_counts: dict[str, float] | None = None,

@@ -97,8 +97,7 @@ def flipped(native):
 
 # resources/_common/palettes/spritecolors.json's TeamColors block, as RGB.
 # Index is the scenario's own player id: 0 is GAIA, 1..8 the real players.
-# GAIA's (255, 255, 255) multiplies to identity, so a GAIA unit needs no
-# special case anywhere.
+# GAIA's is (255, 255, 255), which the team shader brightens (team_tint).
 DE_TEAM_COLORS = (
     (255, 255, 255),  # GAIA
     (0, 0, 255),

@@ -528,11 +528,12 @@ def _dirty_screen_bbox(
         #
         # The half_w/half_h slack, because the anchor is only pinned to its
         # tile's diamond to within half a tile. _span_start has a half-tile
-        # branch, so an even-span building sits on either parity (46 of 158
-        # Mills in the example corpus do, and a gate is span (4, 1), mixed
+        # branch, so an even-span building sits on either parity (46 span-2
+        # axis values in the example corpus do, and a gate is span (4, 1), mixed
         # within one unit) -- putting ax anywhere in [tile_x0, tile_x0 +
         # 2*half_w] and ay anywhere in [tile_origin_y, tile_origin_y +
-        # 2*half_h]. BOTH bands are the tile's own diamond bounding box, and
+        # 2*half_h] (a both-axes tie's art, at its stored point, lands at the
+        # band's middle, TASK-779). BOTH bands are the tile's own diamond bounding box, and
         # they must stay that way: tile_screen_origin returns that box's
         # TOP-LEFT, so the y band runs from it, not symmetrically about it.
         #

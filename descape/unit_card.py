@@ -118,7 +118,7 @@ class UnitCard(QWidget):
         # The portrait as the loader gave it, kept so a new owner colour can refill it.
         self._raw_portrait: tuple[object, str | None, object] = (None, None, None)
         self._team_rgb: tuple[int, int, int] = PORTRAIT_COLORS[0]
-        # The owner's portrait civ (GH #372, civ_art.portrait_civ()); None shows GAIA's.
+        # The owner's portrait civ (GH #372, civ_art.portrait_civ()); None shows the standard one.
         self._civ: int | None = None
         # The shown name's prefix while show_const() derived the name, so set_civ() can rename; None otherwise.
         self._derived_prefix: str | None = None
