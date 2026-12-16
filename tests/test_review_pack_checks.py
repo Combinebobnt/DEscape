@@ -144,33 +144,13 @@ ROWS: tuple[PackCheck, ...] = (
     PackCheck("gen_flat_cliffs_review_pack", ("--game", "aoe2")),
     PackCheck("gen_flat_cliffs_review_pack", ("--game", "aoe1"), _needs("aoe1")),
     PackCheck("gen_flat_structures_review_pack"),
-    PackCheck(
-        "gen_gbg_shell_review_pack", needs=_needs("profile", "genieutils"),
-        xfail=XFail("TASK-820", "sibling-file inject over its localized ceiling",
-                    ("FAIL: inject sibling-file on b: changed ",), 1),
-    ),
-    PackCheck(
-        "gen_grid_review_pack",
-        xfail=XFail(
-            "TASK-817", "grid-over-sprites reaches no unit body",
-            tuple(f"FAIL: grid-over-sprites is too faint on the unit in {f}" for f in ("figure_b", "figure_c", "keep"))
-            + tuple(f"FAIL: no-occlusion is not smaller than grid-over-sprites on {f}"
-                    for f in ("figure_b", "figure_c", "keep", "rise_a", "rise_b", "step")),
-            9,
-        ),
-    ),
-    PackCheck(
-        "gen_hd_review_pack", needs=_needs("hd"), timeout=540,
-        xfail=XFail("TASK-821", "tree-remap part alone changes no frame",
-                    ("FAIL: part tree-remap: alone it changes [], expected ['d', 'e', 'g']",), 1),
-    ),
+    PackCheck("gen_gbg_shell_review_pack", needs=_needs("profile", "genieutils")),
+    PackCheck("gen_grid_review_pack"),
+    PackCheck("gen_hd_review_pack", needs=_needs("hd"), timeout=540),
     PackCheck("gen_height_reuse_review_pack", needs=_needs("native")),
     PackCheck("gen_hero_glow_review_pack"),
     PackCheck("gen_hover_outline_review_pack", needs=_needs("qt")),
-    PackCheck(
-        "gen_marker_review_pack",
-        xfail=XFail("TASK-818", "no-skip inject changes no pixels", ("FAIL: inject no-skip: changed no pixels",), 1),
-    ),
+    PackCheck("gen_marker_review_pack"),
     PackCheck("gen_mod_art_review_pack", needs=_needs("mod_profile")),
     PackCheck("gen_pasture_review_pack"),
     PackCheck("gen_selection_review_pack", needs=_needs("qt")),
@@ -179,14 +159,7 @@ ROWS: tuple[PackCheck, ...] = (
     PackCheck("gen_start_upgrade_review_pack", needs=_needs("examples:blank_map.aoe2scenario")),
     PackCheck("gen_static_span_review_pack", needs=_needs("qt")),
     PackCheck("gen_tie_building_review_pack", needs=_needs("qt")),
-    PackCheck(
-        "gen_trigger_overlay_review_pack", needs=_needs("qt"),
-        xfail=XFail(
-            "TASK-819", "its injects change no pixels",
-            tuple(f"FAIL: inject {i}: changed no pixels" for i in ("quad", "offset", "short")),
-            6,
-        ),
-    ),
+    PackCheck("gen_trigger_overlay_review_pack", needs=_needs("qt")),
     PackCheck("gen_trigger_unit_ref_review_pack", needs=_needs("qt")),
     PackCheck("gen_unit_art_review_pack"),
     PackCheck("gen_wall_shapes_review_pack", ("--pack", "shapes")),

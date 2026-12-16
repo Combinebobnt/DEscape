@@ -35,6 +35,7 @@ INVISIBLE_OBJECT_A = 1291
 MAP_REVEALER = 837
 BLOCKER = 1776
 BLOCKER_3X1 = 2424
+NESSIE = 1973  # TASK-828: an art-less "(Invisible)" graphic, once a grey placeholder
 EMPTY_TC_ANNEX = 890
 FARM = 50  # no map entry, but real art: not invisible, no marker
 
@@ -239,7 +240,7 @@ def test_the_revealer_uses_the_games_visibility_icon_when_installed(tmp_path):
 # --- the sprite seam --------------------------------------------------
 
 
-@pytest.mark.parametrize("const", [INVISIBLE_OBJECT_A, MAP_REVEALER, BLOCKER])
+@pytest.mark.parametrize("const", [INVISIBLE_OBJECT_A, MAP_REVEALER, BLOCKER, NESSIE])
 def test_sprite_pieces_for_returns_the_marker(const):
     pieces = unit_sprites.sprite_pieces_for(const, 0.0, 1, 32)
     assert len(pieces) == 1

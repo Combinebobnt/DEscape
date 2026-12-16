@@ -376,9 +376,9 @@ class _ViewerInfoMixin:
         self.info_tree.fit_columns()
 
     def _set_hover_text(self, text: str) -> None:
-        # Page 0's label and the Terrain page's one-line copy, so the readout survives the page swap.
+        # One label under every page (TASK-824); it elides, so the tooltip holds the whole line.
         self.hover_label.setText(text)
-        self.terrain_panel.set_hover_text(text)
+        self.hover_label.setToolTip(text)
 
     def on_hover(self, tile: tuple[int, int] | None) -> None:
         self._hover_tile = tile
@@ -400,7 +400,7 @@ class _ViewerInfoMixin:
             return
         # Flat indexing, not get_tile_safe(): that returns None for every tile of a non-square map.
         tile = mm.terrain[y * mm.map_width + x]
-        # Before elevation: the Terrain page's copy elides on the right.
+        # Before elevation: the readout elides on the right.
         drawn = id_map.drawn_terrain_ids(self.scenario)
         shown = id_map.drawn_terrain_id(drawn, tile.terrain_id)
         stored = f" (stored {id_map.source_name(self.scenario)} id {tile.terrain_id})" if shown != tile.terrain_id else ""

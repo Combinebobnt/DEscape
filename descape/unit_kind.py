@@ -131,13 +131,15 @@ shipwrecks, TREBU_D and the four invisible flares are not passable eye candy,
 so a wall run is refused on their whole footprint too. FLR_R 201 and the three
 rubbles are passable eye candy and block nothing.
 
-## invisible_consts(): no .dat standing graphic, 115 consts
+## invisible_consts(): no .dat standing graphic, 116 consts
 
 object_catalog.json carries `no_graphic: true` on exactly these (GH #53):
 `standing_graphic[0]` is -1 or the .dat's `BLANK` graphic, which has no art
-file. The 2026-09-22 game patch moved 20 of these consts (Empty TC annex and
-the other class-27 scaffolding) from -1 to BLANK, and on 2026-09-26 the user
-decided BLANK counts as no graphic everywhere, flares included. The
+file, or NESSIE 1973's art-less `Nessie (Invisible)` graphic
+(tools/gen_object_catalog.py). The 2026-09-22 game patch moved 20 of these
+consts (Empty TC annex and the other class-27 scaffolding) from -1 to BLANK,
+and on 2026-09-26 the user decided BLANK counts as no graphic everywhere,
+flares included. The
 game's own "Erase Invisible Objects" is engine-side, with no data file listing
 its members, so the set is derived from the .dat instead.
 
@@ -151,8 +153,8 @@ and the Flames until GH #256 did the same, and the waterfalls until GH #330.)
 Members that are not hidden in the editor: Invisible Object A-E (1291, 2551,
 2553, 2555, 2563, class 38), Map Revealer / Medium / Giant (837, 1774, 1775,
 class 30), BLOCKER 1776 and Blocker 1x3/3x1 2423/2424 (class 14), the flares
-FLARE2 274 and FLARE5 1689/1785, and OLD-ACADEMY 0 / OLD_EXPLORER 127. The rest are hidden-in-editor scaffolding,
-e.g. class 27's Empty TC annex 890, and stay in: if a file places one it still
+FLARE2 274 and FLARE5 1689/1785, NESSIE 1973 (class 11), and OLD-ACADEMY 0 /
+OLD_EXPLORER 127. The rest are hidden-in-editor scaffolding, e.g. class 27's Empty TC annex 890, and stay in: if a file places one it still
 draws as a box and is still invisible in the game. Corpus placements (21 files,
 measured 2026-09-26): REVEAL 837 459 across 8 files, FLARE4 697 230 (all in
 R4_LeLoi_4), 1774 50, 1775 3, BLOCKER 1776 36, Invisible Object A 25 across

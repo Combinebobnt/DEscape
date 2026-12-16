@@ -19,7 +19,7 @@ from libc.string cimport memcpy, memset
 
 # Bump on any signature or semantics change, together with
 # composite_backend.EXPECTED_KERNEL_ABI, so a stale build is never used.
-KERNEL_ABI = 13
+KERNEL_ABI = 14
 
 
 cdef inline bint _gather_scatter(
@@ -57,7 +57,7 @@ cdef inline void _darken(
     uint8_t[:, :, :] img, Py_ssize_t base_y, Py_ssize_t base_x,
     const int64_t[::1] dst_y, const int64_t[::1] dst_x, const float[::1] factors,
 ) noexcept nogil:
-    """render._clipped_darken: uint8 * float32, truncated back to uint8."""
+    """render_iso._clipped_darken: uint8 * float32, truncated back to uint8."""
     cdef Py_ssize_t k, n = dst_y.shape[0], h = img.shape[0], w = img.shape[1]
     cdef Py_ssize_t py, px
     cdef float f
@@ -87,7 +87,7 @@ def paint_diamond(uint8_t[:, :, :] img, Py_ssize_t base_y, Py_ssize_t base_x,
                   const int64_t[::1] dst_y, const int64_t[::1] dst_x,
                   const int64_t[::1] src_y, const int64_t[::1] src_x,
                   const uint8_t[:, :, :] top_block):
-    """render._clipped_paint(img, base_y, base_x, dst_y, dst_x,
+    """render_paint._clipped_paint(img, base_y, base_x, dst_y, dst_x,
     top_block[src_y, src_x]): an opaque uint8 scatter, dropping any
     destination pixel outside img."""
     cdef bint ok
@@ -101,7 +101,7 @@ def paint_diamond(uint8_t[:, :, :] img, Py_ssize_t base_y, Py_ssize_t base_x,
 
 def render_tile_iso(uint8_t[:, :, :] img, Py_ssize_t base_y, Py_ssize_t base_x,
                     const uint8_t[:, :, :] top_block, list skirts, tuple diamond, list darkens):
-    """One Stepped tile, every paint in render._render_tile_iso's order:
+    """One Stepped tile, every paint in render_iso._render_tile_iso's order:
     skirts (dst_y, dst_x, src_y, src_x, lut), then the diamond (dst_y,
     dst_x, src_y, src_x), then each darken (dst_y, dst_x, factors, ...) in
     list order (seams, seam apex, shadow bands, apex wedge). The caller
@@ -140,7 +140,7 @@ def paint_sloped(uint8_t[:, :, :] img, Py_ssize_t base_y, Py_ssize_t base_x,
                  const int64_t[::1] dst_y, const int64_t[::1] dst_x,
                  const int64_t[::1] src_y, const int64_t[::1] src_x, const int64_t[::1] uv_idx,
                  const uint8_t[:, :, :] top_block, const float[::1] shade):
-    """render._render_tile_sloped's paint: top_block[src] * shade[uv_idx] in
+    """render_sloped._render_tile_sloped's paint: top_block[src] * shade[uv_idx] in
     float32, clipped to [0, 255], truncated to uint8, scattered with a clip."""
     cdef Py_ssize_t k, n = dst_y.shape[0], h = img.shape[0], w = img.shape[1]
     cdef Py_ssize_t th = top_block.shape[0], tw = top_block.shape[1], ns = shade.shape[0]
@@ -175,7 +175,7 @@ def paint_sloped(uint8_t[:, :, :] img, Py_ssize_t base_y, Py_ssize_t base_x,
 
 def paint_solid(uint8_t[:, :, :] img, Py_ssize_t base_y, Py_ssize_t base_x,
                 const int64_t[::1] dst_y, const int64_t[::1] dst_x, uint8_t r, uint8_t g, uint8_t b):
-    """render._clipped_paint with one colour for every pixel (farm outlines,
+    """render_paint._clipped_paint with one colour for every pixel (farm outlines,
     unit marks)."""
     cdef Py_ssize_t k, n = dst_y.shape[0], h = img.shape[0], w = img.shape[1]
     cdef Py_ssize_t py, px
@@ -196,7 +196,7 @@ def paint_solid(uint8_t[:, :, :] img, Py_ssize_t base_y, Py_ssize_t base_x,
 def lerp(uint8_t[:, :, :] img, Py_ssize_t base_y, Py_ssize_t base_x,
          const int64_t[::1] dst_y, const int64_t[::1] dst_x,
          const uint16_t[:, :] target, const uint16_t[:, :] alpha):
-    """render._clipped_lerp with per-pixel (n, 3) target and (n, 1) alpha:
+    """render_paint._clipped_lerp with per-pixel (n, 3) target and (n, 1) alpha:
     (t*a + d*(255-a)) // 255 in integers, clipped."""
     cdef Py_ssize_t k, n = dst_y.shape[0], h = img.shape[0], w = img.shape[1]
     cdef Py_ssize_t py, px, c
@@ -216,7 +216,7 @@ def lerp(uint8_t[:, :, :] img, Py_ssize_t base_y, Py_ssize_t base_x,
 
 
 def blit_rgba(uint8_t[:, :, :] img, Py_ssize_t base_y, Py_ssize_t base_x, const uint8_t[:, :, :] rgba):
-    """render._clipped_paint_rgba: integer alpha blend of an (h, w, 4) block
+    """render_paint._clipped_paint_rgba: integer alpha blend of an (h, w, 4) block
     at (base_y, base_x), clipped to img by rectangle intersection."""
     cdef Py_ssize_t h = rgba.shape[0], w = rgba.shape[1], ih = img.shape[0], iw = img.shape[1]
     cdef Py_ssize_t sy0, sx0, sy1, sx1, y, x, c, py, px
@@ -242,7 +242,7 @@ def blit_rgba(uint8_t[:, :, :] img, Py_ssize_t base_y, Py_ssize_t base_x, const 
 # ---------------------------------------------------------------------------
 # N2: one call per rect. descape/native_composite.py builds every input; the
 # per-tile gates, paint order and arithmetic below mirror
-# render._paint_candidates_iso/_sloped exactly: one interleaved loop with
+# render_iso._paint_candidates_iso/_sloped exactly: one interleaved loop with
 # sprites off, terrain then objects (two_pass) with them on.
 
 ctypedef struct Canvas:
@@ -305,9 +305,11 @@ ctypedef struct Blend:
     const int32_t* samp_x
     Py_ssize_t n_samp
 
-# Blend op kinds (native_composite.BLEND_LAYER/BLEND_NEIGHBOUR).
+# Blend op kinds (native_composite.BLEND_LAYER/BLEND_NEIGHBOUR/BLEND_NEIGHBOUR_LAYER).
+# A BLEND_NEIGHBOUR_LAYER op prefixes the BLEND_NEIGHBOUR op right after it: that neighbour's layer.
 DEF BLEND_LAYER = 0
 DEF BLEND_NEIGHBOUR = 1
+DEF BLEND_NEIGHBOUR_LAYER = 2
 
 # Unit-pack rows (native_composite.UnitPack): ROW_W int32s, (kind, y, x,
 # slot or rgb, base rise).
@@ -316,7 +318,7 @@ DEF ROW_CONFORM = 1
 DEF ROW_SPRITE = 2
 DEF ROW_W = 5
 
-# render.INK_NONE: "no ink" in a two-pass ink plane, above every rise.
+# render_paint.INK_NONE: "no ink" in a two-pass ink plane, above every rise.
 DEF INK_NONE = 0x7FFFFFFF
 
 # Stepped op-table layout (native_composite.stepped_tables).
@@ -331,7 +333,7 @@ DEF PER_RISE = 5
 
 cdef inline int _clip_state(const int32_t* e, Py_ssize_t by, Py_ssize_t bx, const Canvas* c) noexcept nogil:
     """0 wholly outside (or empty), 1 wholly inside, 2 straddling an edge:
-    render._clipped_paint's extent pre-check."""
+    render_paint._clipped_paint's extent pre-check."""
     if e[0] > e[1]:
         return 0
     if by + e[1] < 0 or by + e[0] >= c.h or bx + e[3] < 0 or bx + e[2] >= c.w:
@@ -409,7 +411,7 @@ cdef void _op_solid(const Canvas* c, const Ops* t, Py_ssize_t op, Py_ssize_t by,
 cdef void _op_solid_ink(const Canvas* c, const Ops* t, Py_ssize_t op, Py_ssize_t by, Py_ssize_t bx,
                         uint8_t r, uint8_t g, uint8_t b, int32_t* ink, int32_t rise) noexcept nogil:
     """_op_solid for a two-pass mark: every pixel also records `rise` in ink
-    (render._record_ink)."""
+    (render_paint._record_ink)."""
     cdef int st = _clip_state(t.ext + 4 * op, by, bx, c)
     cdef Py_ssize_t k, py, px
     cdef uint8_t* d
@@ -429,7 +431,7 @@ cdef void _op_solid_ink(const Canvas* c, const Ops* t, Py_ssize_t op, Py_ssize_t
 
 cdef void _op_restore(const Canvas* c, const Ops* t, Py_ssize_t op, Py_ssize_t by, Py_ssize_t bx,
                       const uint8_t* snap, int32_t* ink, int32_t height) noexcept nogil:
-    """render._restore_under over one coverage op: ink based below `height`
+    """render_paint._restore_under over one coverage op: ink based below `height`
     gives way to the terrain snapshot and is cleared."""
     cdef int st = _clip_state(t.ext + 4 * op, by, bx, c)
     cdef Py_ssize_t k, py, px, p
@@ -450,7 +452,7 @@ cdef void _op_restore(const Canvas* c, const Ops* t, Py_ssize_t op, Py_ssize_t b
 
 cdef void _op_shade(const Canvas* c, const Ops* t, Py_ssize_t op, Py_ssize_t by, Py_ssize_t bx,
                     const Src* s, const float* shade) noexcept nogil:
-    """render._render_tile_sloped's paint: float32 multiply, clip, truncate."""
+    """render_sloped._render_tile_sloped's paint: float32 multiply, clip, truncate."""
     cdef int st = _clip_state(t.ext + 4 * op, by, bx, c)
     cdef Py_ssize_t k, py, px, ch
     cdef uint8_t* d
@@ -479,7 +481,7 @@ cdef void _op_shade(const Canvas* c, const Ops* t, Py_ssize_t op, Py_ssize_t by,
 
 
 cdef void _stamp(const Canvas* c, const Stamps* g, Py_ssize_t sid, Py_ssize_t by, Py_ssize_t bx) noexcept nogil:
-    """render._clipped_lerp of one baked grid stamp."""
+    """render_paint._clipped_lerp of one baked grid stamp."""
     cdef int st = _clip_state(g.ext + 4 * sid, by, bx, c)
     cdef Py_ssize_t k, py, px, ch
     cdef uint8_t* d
@@ -499,7 +501,7 @@ cdef void _stamp(const Canvas* c, const Stamps* g, Py_ssize_t sid, Py_ssize_t by
 
 cdef void _blit(const Canvas* c, const uint8_t* rgba, Py_ssize_t h, Py_ssize_t w,
                 Py_ssize_t base_y, Py_ssize_t base_x) noexcept nogil:
-    """render._clipped_paint_rgba on a contiguous (h, w, 4) block."""
+    """render_paint._clipped_paint_rgba on a contiguous (h, w, 4) block."""
     cdef Py_ssize_t sy0, sx0, sy1, sx1, y, x, ch
     cdef const uint8_t* q
     cdef uint8_t* d
@@ -530,7 +532,7 @@ cdef void _blit(const Canvas* c, const uint8_t* rgba, Py_ssize_t h, Py_ssize_t w
 cdef void _blit_ink(const Canvas* c, const uint8_t* rgba, Py_ssize_t h, Py_ssize_t w,
                     Py_ssize_t base_y, Py_ssize_t base_x, int32_t* ink, int32_t rise) noexcept nogil:
     """_blit for a two-pass sprite: every pixel with alpha > 0 also records
-    `rise` in ink (render._record_ink_rgba)."""
+    `rise` in ink (render_paint._record_ink_rgba)."""
     cdef Py_ssize_t sy0, sx0, sy1, sx1, y, x, ch
     cdef const uint8_t* q
     cdef uint8_t* d
@@ -564,7 +566,7 @@ cdef void _blit_ink(const Canvas* c, const uint8_t* rgba, Py_ssize_t h, Py_ssize
 
 cdef void _farm_and_grid(const Canvas* c, const Units* u, Py_ssize_t t, const Ops* edges, Py_ssize_t edge0,
                          const Stamps* g, Py_ssize_t sid, Py_ssize_t by, Py_ssize_t bx) noexcept nogil:
-    """The rest of a tile's terrain half, in render._paint_terrain_*'s order:
+    """The rest of a tile's terrain half, in render_iso._paint_terrain_iso's (render_sloped's for Sloped) order:
     farm outline, then grid."""
     cdef Py_ssize_t j
     cdef uint8_t mask
@@ -583,7 +585,7 @@ cdef void _farm_and_grid(const Canvas* c, const Units* u, Py_ssize_t t, const Op
 cdef void _unit_rows(const Canvas* c, const Units* u, Py_ssize_t t, const Ops* marks, Py_ssize_t mark_op,
                      const Ops* conform, Py_ssize_t conform_op, Py_ssize_t by, Py_ssize_t bx,
                      Py_ssize_t off_x, Py_ssize_t off_y, int32_t* ink) noexcept nogil:
-    """A tile's objects half, in render._paint_objects_*'s order: marks, then
+    """A tile's objects half, in render_iso._paint_objects_iso's (render_sloped's for Sloped) order: marks, then
     sprites. ink, when not NULL, records each row's base rise under its pixels."""
     cdef Py_ssize_t i, r0, slot
     cdef const int32_t* row
@@ -620,7 +622,7 @@ cdef void _unit_rows(const Canvas* c, const Units* u, Py_ssize_t t, const Ops* m
 
 cdef inline void _row_floor(const Units* u, Py_ssize_t t, int32_t* floor) noexcept nogil:
     """Lowers floor[0] to the lowest base rise among tile t's rows
-    (render._ink_floor)."""
+    (render_sprites._ink_floor)."""
     cdef Py_ssize_t i, r0 = u.index[2 * t]
     for i in range(r0, r0 + u.index[2 * t + 1]):
         if u.rows[ROW_W * i + 4] < floor[0]:
@@ -663,6 +665,13 @@ cdef void _compose(const Blend* b, Py_ssize_t spec, Py_ssize_t px, const Src* ow
     cdef uint8_t* drow = NULL
     cdef uint8_t* d
     cdef unsigned int a, d0, d1, d2
+    cdef Py_ssize_t kind, lstride = 0, lms = 0
+    cdef const uint8_t* ltex = NULL
+    cdef const uint8_t* lmask = NULL
+    cdef const uint8_t* lrow = NULL
+    cdef const uint8_t* lmrow = NULL
+    cdef const uint8_t* l
+    cdef unsigned int m, t0, t1, t2
     tex = own.tex + own.oy * own.stride + own.ox * 3
     stride = own.stride
     row = -1
@@ -682,15 +691,57 @@ cdef void _compose(const Blend* b, Py_ssize_t spec, Py_ssize_t px, const Src* ow
         d[1] = <uint8_t>d1
         d[2] = <uint8_t>d2
     for j in range(b.start[spec], b.start[spec + 1]):
+        kind = b.ops[3 * j]
         slot = b.ops[3 * j + 1]
         mid = b.ops[3 * j + 2]
+        if kind == BLEND_NEIGHBOUR_LAYER:
+            # Recorded for the neighbour op right after it; none when the layer would leave the crop unchanged.
+            ltex = NULL
+            if mid >= 0 and srcs[slot].tex != NULL:
+                lstride = srcs[slot].stride
+                lms = b.mask_stride[mid]
+                ltex = srcs[slot].tex + own.oy * lstride + own.ox * 3
+                lmask = b.masks[mid] + own.oy * lms + own.ox
+            continue
         if mid < 0 or srcs[slot].tex == NULL:
+            ltex = NULL
             continue
         stride = srcs[slot].stride
         ms = b.mask_stride[mid]
         tex = srcs[slot].tex + own.oy * stride + own.ox * 3
         row = -1
-        if b.ops[3 * j] == BLEND_LAYER:
+        if kind == BLEND_NEIGHBOUR and ltex != NULL:
+            # terrain_blend._layered() per sampled texel: the neighbour's layer lerped in, then the bleed.
+            mask = b.masks[mid]
+            for i in range(n):
+                sy = samp_y[i]
+                sx = samp_x[i]
+                if sy != row:
+                    row = sy
+                    trow = tex + sy * stride
+                    mrow = mask + sy * ms
+                    drow = block + sy * px * 3
+                    lrow = ltex + sy * lstride
+                    lmrow = lmask + sy * lms
+                a = mrow[sx]
+                if a != 128:
+                    q = trow + sx * 3
+                    l = lrow + sx * 3
+                    m = lmrow[sx]
+                    t0 = (q[0] * (256 - m) + l[0] * m + 128) >> 8
+                    t1 = (q[1] * (256 - m) + l[1] * m + 128) >> 8
+                    t2 = (q[2] * (256 - m) + l[2] * m + 128) >> 8
+                    d = drow + sx * 3
+                    d0 = (d[0] * a + t0 * (128 - a) + 64) >> 7
+                    d1 = (d[1] * a + t1 * (128 - a) + 64) >> 7
+                    d2 = (d[2] * a + t2 * (128 - a) + 64) >> 7
+                    d[0] = <uint8_t>d0
+                    d[1] = <uint8_t>d1
+                    d[2] = <uint8_t>d2
+            ltex = NULL
+            continue
+        ltex = NULL
+        if kind == BLEND_LAYER:
             mask = b.masks[mid] + own.oy * ms + own.ox
             for i in range(n):
                 sy = samp_y[i]
@@ -788,14 +839,19 @@ cdef int _blend_init(Blend* b, tuple blend, Py_ssize_t n, Py_ssize_t px, list te
                 raise ValueError("blended textures differ in size")
             size = tex_size[i]
     shapes = [m.shape for m in masks]
+    spec_end = [False] * (nops + 1)
+    for i in range(nspec + 1):
+        spec_end[start[i]] = True
     for i in range(nops):
         kind = ops[3 * i]
         slot = ops[3 * i + 1]
         mid = ops[3 * i + 2]
-        if kind != BLEND_LAYER and kind != BLEND_NEIGHBOUR or not 0 <= slot < nt or mid >= nm:
+        if kind not in (BLEND_LAYER, BLEND_NEIGHBOUR, BLEND_NEIGHBOUR_LAYER) or not 0 <= slot < nt or mid >= nm:
             raise ValueError("blend op out of range")
+        if kind == BLEND_NEIGHBOUR_LAYER and (spec_end[i + 1] or ops[3 * i + 3] != BLEND_NEIGHBOUR):
+            raise ValueError("blend layer prefix without its neighbour")
         # A layer mask is the texture's period, wrap-padded by px where px does not divide it (TASK-599).
-        need = (size + (px if size % px else 0)) if kind == BLEND_LAYER else px
+        need = (size + (px if size % px else 0)) if kind != BLEND_NEIGHBOUR else px
         if mid >= 0 and need and shapes[mid] != (need, need):
             raise ValueError("blend mask is the wrong size")
     b.cand = _p32(cand)
@@ -933,7 +989,7 @@ def composite_iso(uint8_t[:, :, ::1] img, Py_ssize_t off_x, Py_ssize_t off_y,
                   const int32_t[::1] cand_tex, const int32_t[::1] cand_grid,
                   const int64_t[:, :] elev, tuple geom, tuple tables, tuple textures,
                   tuple stamps, tuple units, tuple blend, bint two_pass):
-    """render._paint_candidates_iso's loop over the ordered candidates.
+    """render_iso._paint_candidates_iso's loop over the ordered candidates.
     geom is (origin_x, origin_y, half_w, half_h, elev_step, tile_px,
     max_rise). Returns False, having painted nothing, when a neighbour rise
     is past the tables' max_rise; the caller then takes the per-tile path.
@@ -1051,7 +1107,7 @@ def composite_iso(uint8_t[:, :, ::1] img, Py_ssize_t off_x, Py_ssize_t off_y,
                             bx = origin_x + (tx + ty) * half_w - off_x
                             by = origin_y + (ty - tx) * half_h - own * step - off_y
                             if ink != NULL and own * step > floor:
-                                # render._occlude_iso: both skirts, then the diamond.
+                                # render_iso._occlude_iso: both skirts, then the diamond.
                                 dl = max(own - elev[ty, tx - 1], 0) if tx > 0 else 0
                                 dr = max(own - elev[ty + 1, tx], 0) if ty + 1 < mh else 0
                                 if dl > 0:
@@ -1077,7 +1133,7 @@ def composite_sloped(uint8_t[:, :, ::1] img, Py_ssize_t off_x, Py_ssize_t off_y,
                      const int64_t[:, :] corner_rise, tuple geom, tuple quads, tuple edges,
                      tuple diamond, const float[::1] shade, tuple textures, tuple stamps, tuple units,
                      tuple blend, bint two_pass):
-    """render._paint_candidates_sloped's loop. geom is (origin_x, origin_y,
+    """render_sloped._paint_candidates_sloped's loop. geom is (origin_x, origin_y,
     half_w, half_h, tile_px); cand_shape indexes quads (one op per shape) and
     edges (four per shape), cand_shade is each candidate's offset into
     shade. blend and two_pass as composite_iso's; a tile's occluder height
@@ -1699,7 +1755,7 @@ def box_shrink_rgba(const uint8_t[:, :, ::1] rgba, const int64_t[:, ::1] ys, con
 
 
 def box_reduce2(const uint8_t[:, :, ::1] src, uint8_t[:, :, ::1] out):
-    """render_cache._box_reduce2_numpy into out (ceil(H/2), ceil(W/2), C):
+    """render_cache_common._box_reduce2_numpy into out (ceil(H/2), ceil(W/2), C):
     (a + b + c + d + 2) >> 2 per channel over each 2x2 block, an odd last
     row or column paired with itself."""
     cdef Py_ssize_t H = src.shape[0], W = src.shape[1], C = src.shape[2]

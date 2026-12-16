@@ -15,6 +15,8 @@ where its whole surface is above the object's base. The `slope` frame sits
 on that rule, with the object at the top of a ramp that falls away in front.
 The `rise` frame covers the other side of it: Sloped ground higher than the
 object standing in front of it, a sand ramp rising towards the viewer.
+--check also measures how much of the ruin's foot on `slope` runs on the tile
+slant, the premise of that frame's question.
 
 Run:
     tools/gen_clipped_sprite_review_pack.py --out-dir /tmp/review
@@ -345,13 +347,29 @@ def _spec() -> rp.PackSpec:
         "irregular and blend into the surrounding rock or stone. WHOLE if no part of the lower half is replaced by "
         "plain ground along straight lines, SLICED if any part is."
     )
+    # The ruin's foot: under 10% of its bottom outline on the tile slant clean, over 40% cut (_slope_measure).
+    lower_half_ruin = (
+        "Look at the large object in the middle of the frame, a ruined stone castle, and at its lower half in "
+        "particular: its outline from its left end round the bottom to its right end, and everything inside that "
+        "outline. First describe it: where the ruin meets the ground along the bottom of that outline, does its edge "
+        "follow the rounded feet of its towers and its rubble, or does it run in long, dead-straight slanted lines; "
+        "and is the surface inside the outline the ruin's own stone throughout, or does any patch of it show plain "
+        "ground instead? Then the closed question: is any part of the ruin's lower half missing, with plain ground "
+        "shown in its place over a region bounded by long, dead-straight lines, whether that region cuts into the "
+        "outline or sits inside the ruin like a window? The ruin's walls have straight upright faces and straight "
+        "courses of masonry of their own: those do not count. What counts is where stone gives way to ground: the "
+        "ruin's own foot is rounded and broken, while a cut runs at the same slant as the ground's diamond tiles and "
+        "can end a round tower in a flat slanted line. Do not count the ruin's own shadow, the straight edges of the "
+        "ground itself where no object reaches them, or the ruin's own patches of green moss or grass. WHOLE if no "
+        "part of the lower half is replaced by plain ground along straight lines, SLICED if any part is."
+    )
     checks = (
         rp.Check(id="lower_half", question=lower_half, frames=("open",), answers=("WHOLE", "SLICED", "CANNOT-TELL")),
         rp.Check(
             id="lower_half_edge", question=lower_half, frames=("plateau",), answers=("WHOLE", "SLICED", "CANNOT-TELL"),
         ),
         rp.Check(
-            id="lower_half_fall", question=lower_half, frames=("slope",), answers=("WHOLE", "SLICED", "CANNOT-TELL"),
+            id="lower_half_fall", question=lower_half_ruin, frames=("slope",), answers=("WHOLE", "SLICED", "CANNOT-TELL"),
         ),
         rp.Check(
             id="raised_overlap",
@@ -473,6 +491,44 @@ def _rise_measure(img: np.ndarray, ground: np.ndarray, all_sand: np.ndarray) -> 
     return line, int(plain.sum())
 
 
+# A bottom-outline window is on the tile slant when its fitted slope is this close to +-0.5 ...
+_SLANT_SLOPE_TOL = 0.08
+# ... and no column in it sits further than this many px off the fitted line.
+_SLANT_FIT_TOL = 0.75
+_SLANT_WINDOW, _SLANT_STEP = 16, 4
+# Bounds on the share of slant windows: measured 1.6% clean, 56% interleaved.
+_CLEAN_SLANT_MAX, _COARSE_SLANT_MIN = 0.10, 0.40
+
+
+def _slope_ground() -> np.ndarray:
+    """The slope frame's ground with no object on it, through the same cache and crop."""
+    _const, ground, style = _FRAMES["slope"]
+    cache = _cache(_scenario(None, ground), style)
+    return cache._composite_rect(0, *_box(cache))
+
+
+def _slope_measure(img: np.ndarray, ground: np.ndarray) -> tuple[str, float]:
+    """(printed line, share of straight tile-slant windows). lower_half_fall's ruin paragraph
+    rests on it: the ruin's own foot is rarely a straight 2:1 line, a coarse cut's mostly is."""
+    obj = rp.changed_pixels(img, ground)
+    cols = np.nonzero(obj.any(axis=0))[0]
+    h = obj.shape[0]
+    bottom = np.array([h - 1 - int(np.argmax(obj[::-1, c])) for c in cols], dtype=float)
+    straight = windows = 0
+    for i in range(0, len(cols) - _SLANT_WINDOW + 1, _SLANT_STEP):
+        xs, ys = cols[i : i + _SLANT_WINDOW].astype(float), bottom[i : i + _SLANT_WINDOW]
+        if xs[-1] - xs[0] != _SLANT_WINDOW - 1:
+            continue
+        windows += 1
+        k, b = np.polyfit(xs, ys, 1)
+        if abs(abs(k) - 0.5) <= _SLANT_SLOPE_TOL and np.abs(ys - (k * xs + b)).max() <= _SLANT_FIT_TOL:
+            straight += 1
+    share = straight / windows if windows else 0.0
+    lowest = int(bottom.max()) if bottom.size else None
+    line = f"slope: object px {int(obj.sum())}, bottom row {lowest}, straight tile-slant windows {straight} of {windows}"
+    return line, share
+
+
 def check() -> None:
     """Spec coupling, frame band, each inject's reach printed per frame, the
     kernel against the numpy path on every clean frame, and the rise frame's
@@ -500,6 +556,12 @@ def check() -> None:
     # BEHIND and ON-RAISED rest on these: none of the clean object over plain sand, some under no-cover.
     if plain:
         failures.append(f"rise: {plain} px of the clean object lie over plain sand")
+    slope_ground = _slope_ground()
+    line, slant = _slope_measure(clean["slope"], slope_ground)
+    print(f"measure: clean {line}")
+    # lower_half_fall's "the ruin's own foot is rounded" holds only while this stays low.
+    if slant > _CLEAN_SLANT_MAX:
+        failures.append(f"slope: {slant:.0%} of the clean ruin's foot runs on the tile slant")
     reach = {}
     for name in INJECTS:
         injected = _frame_images(name)
@@ -507,6 +569,10 @@ def check() -> None:
         print(f"measure: {name} {line}")
         if name == "no-cover" and not plain:
             failures.append("rise: no-cover puts none of the object over plain sand")
+        line, slant = _slope_measure(injected["slope"], slope_ground)
+        print(f"measure: {name} {line}")
+        if name == COARSE_INJECT and slant < _COARSE_SLANT_MIN:
+            failures.append(f"slope: only {slant:.0%} of {name}'s cut foot runs on the tile slant")
         touched = {}
         for frame in spec.frames:
             mask = rp.changed_pixels(clean[frame.id], injected[frame.id])

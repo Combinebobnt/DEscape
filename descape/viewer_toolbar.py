@@ -35,7 +35,7 @@ from descape import (
 )
 from descape.load_progress import LoadProgress
 from descape.minimap_panel import DEFAULT_WIDTH as DEFAULT_MINIMAP_WIDTH
-from descape.panel_scroll import PanelScrollArea
+from descape.panel_scroll import PanelScrollArea, with_footer
 from descape.spin_boxes import keep_cursor_before_suffix
 from descape.terrain_palette import name_for_terrain_id
 from descape.terrain_style import STYLE_LABELS, label_for
@@ -106,7 +106,8 @@ class _ViewerToolbarMixin:
         self.panel_dock = QDockWidget(settings.MODE_LABELS[self.mode], self)
         self.panel_dock.setObjectName("panel_dock")
         # TASK-750: scrolls when the window is too short for it and Trigger Details together.
-        self.panel_dock.setWidget(PanelScrollArea(self.left_stack))
+        self.panel_scroll = PanelScrollArea(self.left_stack)
+        self.panel_dock.setWidget(with_footer(self.panel_scroll, self.hover_label))
         self.panel_dock.setAllowedAreas(Qt.LeftDockWidgetArea | Qt.RightDockWidgetArea)
         self.panel_dock.setFeatures(features)
         self.log_dock = QDockWidget("Status Log", self)
@@ -1486,7 +1487,7 @@ class _ViewerToolbarMixin:
             floor = max(floor, self.trigger_panel.minimumSizeHint().width())
         self.left_stack.setMinimumWidth(floor)
         # The scroll area hears the stack only on a posted event; resizeDocks() right after must see the floor.
-        self.panel_dock.widget().updateGeometry()
+        self.panel_scroll.refit()
 
     def _widen_left_column(self, min_width: int) -> None:
         """Grow the editor panel to `min_width` on entering a mode whose page

@@ -1149,6 +1149,17 @@ def cliff_const_set() -> frozenset[int]:
     return _CLIFF_VARIANT_BY_GAME.active()
 
 
+# A cliff frame whose native ink is at most this many px on its long side is blank (TASK-822).
+CLIFF_DOT_PX = 3
+
+
+def _cliff_dot_dropped(unit_const: int, native):
+    """`native`, or None for a cliff's dot-sized frame (a 1999 file's frame-7 dot), so the mark draws."""
+    if native is not None and max(native[0].shape[:2]) <= CLIFF_DOT_PX and unit_const in cliff_const_set():
+        return None
+    return native
+
+
 def rotation_is_variant(unit_const: int) -> bool:
     """Whether unit_const's `rotation` field selects a shape variant
     (variant_index()) rather than a facing (angle_index()) -- Tier B
@@ -2575,7 +2586,8 @@ def _draw_for_entry(
         scale /= 2
         offset = (offset[0] * 2, offset[1] * 2)
     else:
-        native = _drawn_frame(entry["file_name"], index, blank_mod_fallback)
+        # Keyed without the const: safe while each cliff file belongs to one cliff const.
+        native = _cliff_dot_dropped(unit_const, _drawn_frame(entry["file_name"], index, blank_mod_fallback))
     if native is None:
         _scaled_cache.put(key, _MISS)  # see _MISS -- re-deriving this is expensive
         return None
@@ -2846,7 +2858,7 @@ def _native_piece(
     index = _frame_for(unit_const, entry, rotation, angle_offset_deg, seed, piece_index)
     if x2:
         return _x2_native_frame(entry["file_name"], index)
-    return _drawn_frame(entry["file_name"], index, blank_mod_fallback)
+    return _cliff_dot_dropped(unit_const, _drawn_frame(entry["file_name"], index, blank_mod_fallback))
 
 
 def _native_pieces_for(

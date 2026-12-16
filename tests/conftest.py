@@ -431,6 +431,19 @@ def dialog_and_window():
     return SettingsDialog(window), window
 
 
+def bump_ui_font_to_max(dialog) -> None:
+    """A live Appearance > UI font size change to the maximum, applied now rather than on its timer."""
+    from PyQt5.QtWidgets import QApplication
+
+    from descape import settings
+
+    dialog.ui_font_size_spin.setValue(settings.UI_FONT_SIZE_MAX)
+    dialog._ui_font_apply_timer.stop()
+    dialog._apply_ui_font()
+    for _ in range(4):
+        QApplication.processEvents()
+
+
 def choose_display_mode(view, mode: str) -> None:
     """A user's pick in a catalog's display dropdown (GH #195): `activated`, as choosing an item emits."""
     combo = view.display_combo

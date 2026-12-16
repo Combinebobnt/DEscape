@@ -383,7 +383,8 @@ def test_worker_kernels_join_the_warm_bucket_and_can_flush_alone():
     perf_trace.enable(True)
     perf_trace.warm_tick(3.0, 2, 1.6)
     perf_trace.warm_worker(1.2)
-    perf_trace.warm_worker(2.4)
+    perf_trace.warm_worker(2.4, timing=(0.0, 0.1, 0.2, 0.3, 0.4))  # TASK-674: the bench's timing changes nothing here
+    perf_trace.warm_stop("budget", 2)  # a bench hook point only
     perf_trace.flush_idle()
     perf_trace.warm_worker(5.0)
     perf_trace.flush_idle()

@@ -22,6 +22,20 @@ file. Verification detail and rationale belong in the commit itself (git
 history already keeps it); if an entry would otherwise restate a doc's
 content, link the doc instead of summarizing it.
 
+## [Unreleased]
+
+### Changed
+
+- **Hovered tile line in every mode**: the line describing the tile under the cursor now sits at the bottom of the side panel in every mode, as in Terrain mode; hover it for the full text when the panel is narrow.
+
+### Fixed
+
+- **Age of Kings / The Conquerors cliffs on an empty frame**: a cliff placed on a frame its 1999 art leaves empty now shows the marker instead of a stray dot.
+- **Settings > Game after a UI font change**: the tab no longer draws its notes over the scanned-folders list, and the list keeps showing five rows.
+- **Status lines after a UI font change**: the green and red status lines in Settings, Find and Replace and Mirror Map now follow a live UI font size change.
+- **Zooming on maps with layered terrain**: zooming in is smooth again; tiles beside a layered tile no longer stall each new area at the closest zoom levels (a slowdown since 0.12).
+- **Nessie**: the game's invisible Nessie object now draws as an invisible-object marker instead of a grey placeholder tile, and counts as an invisible object everywhere (Show Invisible Objects, the Eraser's Invisible Objects target, Map Analysis).
+
 ## [0.12] - 2026-12-15
 
 ### Added

@@ -71,7 +71,7 @@ The Mode box at the left of the toolbar picks what the side panel shows and whic
 | Diplomacy | Who is allied with whom | [Diplomacy](diplomacy.md) |
 | Messages | Instructions, hints, victory and defeat text | [Messages](messages.md) |
 
-View mode's side panel shows the file, one player's counts at a time (pick the player in its first row), the eight most common terrains, and technical details. The line above it describes the tile under the cursor. You can select rows and copy them as text ([Keyboard and Mouse](keyboard-and-mouse.md) has the key). The in-game editor has no counterpart to View mode.
+View mode's side panel shows the file, one player's counts at a time (pick the player in its first row), the eight most common terrains, and technical details. You can select rows and copy them as text ([Keyboard and Mouse](keyboard-and-mouse.md) has the key). The in-game editor has no counterpart to View mode.
 
 The commands that work on the whole map, such as Resize Map, Mirror Map, Find and Replace and Map Analysis, are in [Map Tools](map-tools.md).
 

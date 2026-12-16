@@ -37,7 +37,7 @@ pytestmark = [
 # branch is patch_rects(), not a dirty_screen_bbox_* call -- so Move's
 # Stepped/Sloped branch has no coverage from them at all.
 # These pin both: pixels move correctly, AND the splice actually engaged
-# (render_sprites.sprite_draws_by_anchor(), the wholesale per-level rebuild D4's
+# (render_sprites.sprite_draws_by_anchor_sliced(), the wholesale per-level walk D4's
 # splice exists to avoid, is never called) -- a call-counted oracle in the
 # same spirit as test_invalidate_units_splice.py's own, but through the real
 # ViewerWindow wiring D5 added rather than a direct cache call.
@@ -74,8 +74,8 @@ def _move_without_wholesale_rebuild(window, monkeypatch) -> None:
     before = window._cache.render_rect(0, 0, canvas_w, canvas_h).copy()
 
     calls = []
-    real = render_sprites.sprite_draws_by_anchor
-    set_render_global(monkeypatch, "sprite_draws_by_anchor", lambda *a, **k: (calls.append(1), real(*a, **k))[1])
+    real = render_sprites.sprite_draws_by_anchor_sliced
+    set_render_global(monkeypatch, "sprite_draws_by_anchor_sliced", lambda *a, **k: (calls.append(1), real(*a, **k))[1])
 
     window.units_panel.unit_field_editors["x"].setValue(old_x + 5)
     after = window._cache.render_rect(0, 0, canvas_w, canvas_h)
@@ -117,14 +117,21 @@ def _move_then_undo_redo_without_wholesale_rebuild(window, monkeypatch) -> None:
     moved_x = entry.unit.x
     assert moved_x != old_x
 
+    # A rebuild is lazy (the next composite of a stale level), so each move is
+    # composited: without it a wholesale invalidation would pass unseen.
+    canvas_w, canvas_h = window._cache.canvas_dims(0)
+    window._cache.render_rect(0, 0, canvas_w, canvas_h)
+
     calls = []
-    real = render_sprites.sprite_draws_by_anchor
-    set_render_global(monkeypatch, "sprite_draws_by_anchor", lambda *a, **k: (calls.append(1), real(*a, **k))[1])
+    real = render_sprites.sprite_draws_by_anchor_sliced
+    set_render_global(monkeypatch, "sprite_draws_by_anchor_sliced", lambda *a, **k: (calls.append(1), real(*a, **k))[1])
 
     window.undo()
     assert entry.unit.x == old_x
+    window._cache.render_rect(0, 0, canvas_w, canvas_h)
     window.redo()
     assert entry.unit.x == moved_x
+    window._cache.render_rect(0, 0, canvas_w, canvas_h)
     assert calls == [], "undo/redo of a fields_only edit should not pay for a wholesale sprite-source rebuild"
 
 

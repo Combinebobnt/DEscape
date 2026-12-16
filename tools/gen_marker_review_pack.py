@@ -191,12 +191,17 @@ def _inject_no_tint():
 
 def _inject_no_skip():
     """The coloured mark painted under each marker, as if it had not resolved to a sprite."""
-    real = render_sprites.sprite_draws_by_anchor
+    real = render_sprites.sprite_draws_by_anchor_sliced
 
+    # The chunk cache calls the sliced walk directly; the drained wrapper looks it up too.
     def unskipped(*args, **kwargs):
-        return dataclasses.replace(real(*args, **kwargs), skip_ids=frozenset())
+        out = yield from real(*args, **kwargs)
+        if isinstance(out, tuple):
+            layer, memo = out
+            return dataclasses.replace(layer, skip_ids=frozenset()), memo
+        return dataclasses.replace(out, skip_ids=frozenset())
 
-    return RENDER, "sprite_draws_by_anchor", unskipped
+    return RENDER, "sprite_draws_by_anchor_sliced", unskipped
 
 
 def _inject_tiny_symbol():

@@ -343,6 +343,7 @@ def test_the_install_row_reads_recommended_and_warns_when_unset(opened) -> None:
 
     from descape.settings_game_tab import NO_INSTALL_STATUS
     from descape.viewer_common import status_color
+    from descape.viewer_dialogs import label_ink
 
     dialog, _window, _rescans = opened
     page = _select_tab(dialog, "Game")
@@ -350,7 +351,7 @@ def test_the_install_row_reads_recommended_and_warns_when_unset(opened) -> None:
     assert any("install path (recommended)" in text for text in texts)
     assert not any("optional" in text.lower() for text in texts)
     assert dialog.install_status_label.text() == NO_INSTALL_STATUS
-    assert status_color(False, on_tab_page=True) in dialog.install_status_label.styleSheet()
+    assert label_ink(dialog.install_status_label) == status_color(False, on_tab_page=True)
 
 
 @pytest.mark.parametrize(("title", "label"), [
@@ -379,20 +380,20 @@ def test_a_theme_change_restyles_the_profile_status_line() -> None:
     """Light to parchment, as test_themes' install-label twin: their status colours differ."""
     from descape import settings
     from descape.viewer_common import status_color
-    from descape.viewer_dialogs import apply_theme
+    from descape.viewer_dialogs import apply_theme, label_ink
 
     with conftest.restoring_app_theme() as app:
         apply_theme(app, "light", {})
         dialog, window = conftest.dialog_and_window()
         try:
             ok = dialog._profile_status_ok
-            before = dialog.profile_status_label.styleSheet()
-            assert before == f"color: {status_color(ok, on_tab_page=True)};"
+            before = label_ink(dialog.profile_status_label)
+            assert before == status_color(ok, on_tab_page=True)
             settings.set_theme("editor_parchment_red")
             apply_theme(app, "editor_parchment_red", {})
-            after = dialog.profile_status_label.styleSheet()
+            after = label_ink(dialog.profile_status_label)
             assert after != before
-            assert after == f"color: {status_color(ok, on_tab_page=True)};"
+            assert after == status_color(ok, on_tab_page=True)
         finally:
             dialog.close()
             conftest.close_window(window)

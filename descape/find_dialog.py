@@ -53,7 +53,7 @@ from descape.find_triggers import TriggerFindCriteria, TriggerHit, hits_to_csv
 from descape.scenario_write import WriteBlockedError
 from descape.value_picker import _configure_scrolling
 from descape.viewer_common import _add_player_item, _player_icon, _relabel_player_rows
-from descape.viewer_dialogs import status_text_color
+from descape.viewer_dialogs import set_label_ink, status_text_color
 
 _KIND_LABELS = (
     ("trees", "Trees"),
@@ -75,9 +75,9 @@ _ERROR_COLOR = "#c62828"
 AREA_WHOLE, AREA_REGION, AREA_CUSTOM = 0, 1, 2
 
 
-def _error_style() -> str:
-    """The pattern-error labels' sheet. Both sit on a tab page, and the shade follows the live theme."""
-    return f"color: {status_text_color(_ERROR_COLOR, on_tab_page=True)};"
+def _error_ink() -> str:
+    """The pattern-error labels' ink. Both sit on a tab page, and the shade follows the live theme."""
+    return status_text_color(_ERROR_COLOR, on_tab_page=True)
 
 
 def confirm_with_choices(
@@ -237,7 +237,7 @@ class _ObjectsTab(QWidget):
         for box in (self.regex_box, self.case_box):
             box.toggled.connect(self._validate)
         self.pattern_error = QLabel("")
-        self.pattern_error.setStyleSheet(_error_style())
+        set_label_ink(self.pattern_error, _error_ink())
         self.pattern_error.setVisible(False)
         name_row = QHBoxLayout()
         name_row.addWidget(QLabel("Name:"))
@@ -860,7 +860,7 @@ class _TriggersTab(QWidget):
         for box in (self.regex_box, self.case_box):
             box.toggled.connect(self._validate)
         self.pattern_error = QLabel("")
-        self.pattern_error.setStyleSheet(_error_style())
+        set_label_ink(self.pattern_error, _error_ink())
         self.pattern_error.setVisible(False)
         text_row = QHBoxLayout()
         text_row.addWidget(QLabel("Text:"))
@@ -1397,7 +1397,7 @@ class FindDialog(QDialog):
         # Modeless, so it can be open across a theme change: the error colour is re-derived.
         if event.type() == QEvent.PaletteChange and hasattr(self, "triggers_tab"):
             for tab in (self.objects_tab, self.triggers_tab):
-                tab.pattern_error.setStyleSheet(_error_style())
+                set_label_ink(tab.pattern_error, _error_ink())
         super().changeEvent(event)
 
     def showEvent(self, event) -> None:

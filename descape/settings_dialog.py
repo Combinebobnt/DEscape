@@ -85,7 +85,7 @@ from descape.viewer_common import (
     _sync_hi_res,
     status_color,
 )
-from descape.viewer_dialogs import apply_saved_theme, apply_ui_font, system_theme_applier
+from descape.viewer_dialogs import apply_saved_theme, apply_ui_font, label_ink, set_label_ink, system_theme_applier
 
 if TYPE_CHECKING:
     from descape.viewer import ViewerWindow
@@ -102,6 +102,14 @@ class _VerticalScrollArea(QScrollArea):
             return hint
         width = page.minimumSizeHint().width() + self.verticalScrollBar().sizeHint().width() + 2 * self.frameWidth()
         return QSize(max(hint.width(), width), hint.height())
+
+    def showEvent(self, event) -> None:
+        # A page laid out while hidden can keep a nested layout's old-font size (TASK-823).
+        page = self.widget()
+        if page is not None and page.layout() is not None:
+            page.layout().invalidate()
+            page.layout().activate()
+        super().showEvent(event)
 
 
 class _WholeLabelComboBox(NoWheelComboBox):
@@ -1216,8 +1224,23 @@ class SettingsDialog(_SettingsDialogApplyMixin, _ElevStepRowsMixin, _GameTabMixi
                 (self._autosave_dir_status_ok, getattr(self, "autosave_dir_status_label", None)),
             ):
                 if ok is not None:
-                    label.setStyleSheet(f"color: {status_color(ok, on_tab_page=True)};")
+                    set_label_ink(label, status_color(ok, on_tab_page=True))
+            x2_label = getattr(self, "x2_art_label", None)
+            if x2_label is not None and label_ink(x2_label) is not None:
+                set_label_ink(x2_label, status_color(True, on_tab_page=True))
+            header = getattr(self, "trigger_header_settings", None)
+            if header is not None:
+                header.reink()
+        elif event.type() == QEvent.FontChange:
+            # Inside the app.setFont() broadcast: only post the refit, once the lists answer the new font.
+            QTimer.singleShot(0, self._refit_fixed_height_lists)
         super().changeEvent(event)
+
+    def _refit_fixed_height_lists(self) -> None:
+        for name in ("profile_roots_list", "mod_art_list"):
+            view = getattr(self, name, None)
+            if view is not None:
+                self._fit_list_height(view)
 
     def _on_theme_changed(self, index: int) -> None:
         preset_id = self.theme_combo.itemData(index)
@@ -1635,7 +1658,7 @@ class SettingsDialog(_SettingsDialogApplyMixin, _ElevStepRowsMixin, _GameTabMixi
                 name = game.display_name
                 text += f" {name} scenarios draw {name}'s own high-resolution art either way."
         # Green when detected; a missing DLC is a normal setup, not an error, so it stays plain.
-        self.x2_art_label.setStyleSheet(f"color: {status_color(True, on_tab_page=True)};" if detected else "")
+        set_label_ink(self.x2_art_label, status_color(True, on_tab_page=True) if detected else None)
         self.x2_art_label.setText(text)
 
     def _update_graphics_quality_label(self, quality: int) -> None:
@@ -1925,8 +1948,7 @@ class SettingsDialog(_SettingsDialogApplyMixin, _ElevStepRowsMixin, _GameTabMixi
 
     def _set_autosave_dir_status(self, message: str, ok: bool) -> None:
         self._autosave_dir_status_ok = ok
-        color = status_color(ok, on_tab_page=True)
-        self.autosave_dir_status_label.setStyleSheet(f"color: {color};")
+        set_label_ink(self.autosave_dir_status_label, status_color(ok, on_tab_page=True))
         self.autosave_dir_status_label.setText(message)
 
     def _on_autosave_dir_picked(self, path: str) -> None:

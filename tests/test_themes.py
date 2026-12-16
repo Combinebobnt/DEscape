@@ -665,7 +665,7 @@ def test_painted_tab_page_is_a_real_tab_widgets_page_colour(qt_app, preset_id: s
 def _find_error_color() -> str:
     from descape import find_dialog
 
-    return find_dialog._error_style().removeprefix("color: ").removesuffix(";")
+    return find_dialog._error_ink()
 
 
 @pytest.mark.parametrize("preset_id", list(themes.PRESETS))
@@ -877,25 +877,37 @@ def test_reset_all_to_preset_takes_a_custom_accent_off_the_push_buttons(qt_app, 
 
 
 @pytest.mark.gui
-def test_a_theme_change_restyles_a_set_status_label_and_skips_one_never_set(qt_app) -> None:
+def test_a_theme_change_restyles_a_set_status_label_and_skips_one_never_set(qt_app, monkeypatch, tmp_path) -> None:
     """Light to parchment on purpose. Dark and Solarized dark derive the same
     status colours, so a change between those two passes with no restyle."""
-    from descape.viewer_common import status_color
+    from functools import lru_cache
 
+    from descape import asset_source, unit_sprites
+    from descape.viewer_common import status_color
+    from descape.viewer_dialogs import label_ink
+
+    # The DLC as detected (test_x2_sprites' _dlc()), so the x2 art line is inked too.
+    monkeypatch.setattr(unit_sprites, "x2_art_installed", lru_cache(maxsize=1)(lambda: True))
+    monkeypatch.setattr(asset_source, "get_de_install_path", lambda: tmp_path)
     _use(qt_app, "light")
     dialog, window = conftest.dialog_and_window()
     try:
         ok = dialog._install_status_ok
         assert ok is not None and dialog._autosave_dir_status_ok is None
-        before = dialog.install_status_label.styleSheet()
-        assert before == f"color: {status_color(ok, on_tab_page=True)};"
-        assert dialog.autosave_dir_status_label.styleSheet() == ""
+        before = label_ink(dialog.install_status_label)
+        assert before == status_color(ok, on_tab_page=True)
+        assert label_ink(dialog.autosave_dir_status_label) is None
+        error_label = dialog.trigger_header_settings.error_label
+        assert label_ink(error_label) == status_color(False, on_tab_page=True)
+        assert label_ink(dialog.x2_art_label) == status_color(True, on_tab_page=True)
 
         _choose(dialog, "editor_parchment_red")
-        after = dialog.install_status_label.styleSheet()
+        after = label_ink(dialog.install_status_label)
         assert after != before
-        assert after == f"color: {status_color(ok, on_tab_page=True)};"
-        assert dialog.autosave_dir_status_label.styleSheet() == ""
+        assert after == status_color(ok, on_tab_page=True)
+        assert label_ink(dialog.autosave_dir_status_label) is None
+        assert label_ink(error_label) == status_color(False, on_tab_page=True)
+        assert label_ink(dialog.x2_art_label) == status_color(True, on_tab_page=True)
     finally:
         dialog.close()
         conftest.close_window(window)
@@ -906,6 +918,7 @@ def test_mirrors_blocked_summary_is_coloured_for_the_window_not_a_tab_page(qt_ap
     from descape.mirror_dialog import MirrorDialog
     from descape.mirror_tools import MirrorPlan
     from descape.viewer_common import status_color
+    from descape.viewer_dialogs import label_ink
 
     # Dim, where the window and the tab page derive different error shades.
     _use(qt_app, "dim")
@@ -917,7 +930,7 @@ def test_mirrors_blocked_summary_is_coloured_for_the_window_not_a_tab_page(qt_ap
         dialog = MirrorDialog(window)
         try:
             assert "BLOCKED" in dialog.summary_label.text()
-            assert dialog.summary_label.styleSheet() == f"color: {status_color(False, on_tab_page=False)};"
+            assert label_ink(dialog.summary_label) == status_color(False, on_tab_page=False)
         finally:
             dialog.close()
     finally:
@@ -927,18 +940,19 @@ def test_mirrors_blocked_summary_is_coloured_for_the_window_not_a_tab_page(qt_ap
 @pytest.mark.gui
 def test_a_theme_change_restyles_both_of_finds_pattern_error_labels(qt_app) -> None:
     from descape import find_dialog
+    from descape.viewer_dialogs import label_ink
 
     _use(qt_app, "light")
     dialog = find_dialog.FindDialog()
     try:
         labels = (dialog.objects_tab.pattern_error, dialog.triggers_tab.pattern_error)
-        before = find_dialog._error_style()
-        assert [label.styleSheet() for label in labels] == [before, before]
+        before = find_dialog._error_ink()
+        assert [label_ink(label) for label in labels] == [before, before]
 
         _use(qt_app, "editor_parchment_red")
-        after = find_dialog._error_style()
+        after = find_dialog._error_ink()
         assert after != before
-        assert [label.styleSheet() for label in labels] == [after, after]
+        assert [label_ink(label) for label in labels] == [after, after]
     finally:
         dialog.close()
 

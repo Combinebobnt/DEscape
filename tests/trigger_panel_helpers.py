@@ -568,7 +568,7 @@ def check_triggers_fit_their_drag_floor(window) -> int:
     panel = window.trigger_panel
     assert pane > settings.MIN_SPLIT_PANE, "Triggers has no drag floor"
     # TASK-750: a column too short for the panel (a big font) scrolls it, and the bar adds its width.
-    bar = window.panel_dock.widget().verticalScrollBar()
+    bar = window.panel_scroll.verticalScrollBar()
     floor = panel.minimumSizeHint().width() + (bar.sizeHint().width() if bar.isVisible() else 0)
     assert pane == floor, (pane, panel.minimumSizeHint().width(), bar.isVisible())
 

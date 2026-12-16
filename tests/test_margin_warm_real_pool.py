@@ -49,9 +49,9 @@ def test_a_real_windows_margin_warm_runs_on_the_worker_pool_and_reports_worker_c
     runs: list[tuple[object, int, str]] = []
     real_run_job = margin_warm._run_job
 
-    def run_job(deliver, token, job, bridge) -> None:
+    def run_job(deliver, token, job, bridge, *rest) -> None:
         runs.append((deliver.__self__, token, threading.current_thread().name))
-        real_run_job(deliver, token, job, bridge)
+        real_run_job(deliver, token, job, bridge, *rest)
 
     monkeypatch.setattr(margin_warm, "_run_job", run_job)
     window = _zoomed_window()

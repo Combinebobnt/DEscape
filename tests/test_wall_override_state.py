@@ -219,10 +219,28 @@ def test_a_hand_bump_a_data_switch_and_a_resize_each_rebuild(monkeypatch):
 
 def test_a_legacy_tree_document_keeps_the_memo_path(monkeypatch):
     loaded, _model, _named = _scene()
-    monkeypatch.setattr(legacy_import, "applies", lambda _s: True)
+    monkeypatch.setattr(legacy_import, "remaps_trees", lambda _s: True)
     render_units.wall_variant_rotation_overrides(loaded)
     assert loaded not in render_units._WALL_STATE_MEMO
     assert loaded in render_units._WALL_OVERRIDES_MEMO
+
+
+def test_a_legacy_document_whose_trees_draw_as_stored_takes_the_state_path(monkeypatch):
+    # A measured band under a game whose art holds the stored variants: walls only, spliced.
+    loaded, _model, _named = _scene()
+    monkeypatch.setattr(legacy_import, "applies", lambda _s: True)
+    monkeypatch.setattr(legacy_import, "remaps_trees", lambda _s: False)
+    overrides = render_units.wall_variant_rotation_overrides(loaded)
+    assert loaded in render_units._WALL_STATE_MEMO
+    assert overrides == render_units._wall_variant_rotation_overrides_uncached(loaded)
+
+
+def test_forced_tree_remap_reaches_the_drawn_overrides(monkeypatch):
+    # The HD review pack forces remaps_trees() alone; applies() stays False for its files.
+    loaded, _model, _named = _scene()
+    monkeypatch.setattr(legacy_import, "remaps_trees", lambda _s: True)
+    monkeypatch.setattr(legacy_import, "drawn_rotation_overrides", lambda _s: {(0, 99): 1.0})
+    assert render_units.wall_variant_rotation_overrides(loaded)[(0, 99)] == 1.0
 
 
 def test_an_id_mapped_document_keeps_the_memo_path(monkeypatch):

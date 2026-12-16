@@ -648,19 +648,21 @@ def test_no_overlap_policy_gets_past_an_elevation_seam(policy) -> None:
 
 
 def test_summary_under_skip_is_not_blocked_by_overlaps_alone() -> None:
+    from descape.viewer_dialogs import label_ink
+
     window = _mirror_window()
     try:
         _place_axis_castle(window)
         dialog = _units_dialog(window, 1)
         text = dialog.summary_label.text()
         assert "BLOCKED" in text and "straddle" in text  # refuse, the default
-        assert dialog.summary_label.styleSheet() != ""
+        assert label_ink(dialog.summary_label) is not None
 
         dialog.overlaps_combo.setCurrentIndex(dialog.overlaps_combo.findData("skip"))
         text = dialog.summary_label.text()
         assert "BLOCKED" not in text and "straddle" not in text
         assert "1 unit cop(ies) overlap the source and will be skipped" in text
-        assert dialog.summary_label.styleSheet() == ""
+        assert label_ink(dialog.summary_label) is None
 
         dialog.overlaps_combo.setCurrentIndex(dialog.overlaps_combo.findData("place"))
         assert "1 unit cop(ies) overlap the source and will be placed overlapping" in dialog.summary_label.text()
@@ -673,6 +675,8 @@ def test_summary_under_skip_is_not_blocked_by_overlaps_alone() -> None:
 def test_summary_under_skip_is_blocked_by_an_elevation_seam() -> None:
     """The reverse: a real seam (test_mirror_tools' ramp, under mode 5) keeps
     the summary BLOCKED and Apply refusing, whatever the overlap pick."""
+    from descape.viewer_dialogs import label_ink
+
     window = _mirror_window()
     try:
         mm = window.scenario.map_manager
@@ -694,7 +698,7 @@ def test_summary_under_skip_is_blocked_by_an_elevation_seam() -> None:
         text = dialog.summary_label.text()
         assert "BLOCKED" in text and "elevation seam" in text
         assert "straddle" not in text
-        assert dialog.summary_label.styleSheet() != ""
+        assert label_ink(dialog.summary_label) is not None
 
         dialog._on_apply()
         assert dialog.result() != dialog.Accepted

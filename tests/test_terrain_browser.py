@@ -430,19 +430,19 @@ def test_set_terrain_emits_once_and_never_for_a_no_change() -> None:
         _close(window)
 
 
-def test_the_hover_readout_reaches_the_panel_line() -> None:
+def test_the_hover_readout_is_the_shared_line_under_the_page() -> None:
     from descape.viewer_common import HOVER_IDLE_TEXT
 
     window = _terrain_window()
     try:
-        panel = window.terrain_panel
-        assert panel.hover_text() == HOVER_IDLE_TEXT
+        # TASK-824: no copy on the Terrain page; the one readout sits under the page stack.
+        assert not window.terrain_panel.isAncestorOf(window.hover_label)
+        assert window.hover_label.text() == HOVER_IDLE_TEXT
         window.on_hover((2, 3))
-        assert panel.hover_text().startswith("(2, 3)")
-        assert panel.hover_text() == window.hover_label.text()
-        assert not panel.hover_label.wordWrap()
+        assert window.hover_label.text().startswith("(2, 3)")
+        assert not window.hover_label.wordWrap()
         window.on_hover(None)
-        assert panel.hover_text() == HOVER_IDLE_TEXT
+        assert window.hover_label.text() == HOVER_IDLE_TEXT
     finally:
         _close(window)
 

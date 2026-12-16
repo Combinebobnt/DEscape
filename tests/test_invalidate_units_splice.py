@@ -163,10 +163,10 @@ def _call_counts(monkeypatch):
     call both at least once, so zero on either after invalidate_units()
     is the splice-fired signal."""
     counts = {"building_bboxes": 0, "sprites": 0}
-    # The sliced generator: every build reaches it, drained (_building_bboxes_iso,
-    # a paint's _level()) or stepped by a warm job (_assemble_level).
+    # The sliced generators: every build reaches them, drained (_building_bboxes_iso,
+    # a paint's _level()) or stepped by a warm job (_assemble_level, _sprite_walk()).
     real_bboxes = render_bbox._building_bboxes_iso_sliced
-    real_sprites = render_sprites.sprite_draws_by_anchor
+    real_sprites = render_sprites.sprite_draws_by_anchor_sliced
 
     def counted_bboxes(*args, **kwargs):
         counts["building_bboxes"] += 1
@@ -177,7 +177,7 @@ def _call_counts(monkeypatch):
         return real_sprites(*args, **kwargs)
 
     set_render_global(monkeypatch, "_building_bboxes_iso_sliced", counted_bboxes)
-    set_render_global(monkeypatch, "sprite_draws_by_anchor", counted_sprites)
+    set_render_global(monkeypatch, "sprite_draws_by_anchor_sliced", counted_sprites)
     return counts
 
 
@@ -2069,20 +2069,6 @@ def _two_level_cache(style: str, scenario, unit_filter: UnitFilter = UnitFilter(
     return cache
 
 
-def _walk_counts(monkeypatch) -> dict:
-    """_call_counts() plus the sliced sprite walk, which every level build runs with sprites on."""
-    counts = _call_counts(monkeypatch)
-    counts["sprite_walk"] = 0
-    real = render_sprites.sprite_draws_by_anchor_sliced
-
-    def counted(*args, **kwargs):
-        counts["sprite_walk"] += 1
-        return real(*args, **kwargs)
-
-    set_render_global(monkeypatch, "sprite_draws_by_anchor_sliced", counted)
-    return counts
-
-
 def _apply_visible(cache, batch: list[UnitSplice], cap_levels=(0,)) -> None:
     """The viewer's over-cap shape: invalidate_units() naming the visible level, then the canvas evicted."""
     cache.invalidate_units(batch, cap_levels=cap_levels)
@@ -2099,7 +2085,7 @@ def _assert_visible_like_a_fresh_cache(
     second = SECOND_LEVEL[style]
     canvas_w, canvas_h = cache.canvas_dims(0)
     stitched = cache.render_rect(0, 0, canvas_w, canvas_h, mip=0)
-    assert counts["sprite_walk"] == 0, "the visible level was rebuilt"
+    assert counts["sprites"] == 0, "the visible level was rebuilt"
     if not walk_exempt:
         assert counts["building_bboxes"] == 0, "the visible level was rebuilt"
     _assert_packs_like_a_fresh_cache(style, cache, scenario, True, unit_filter, levels=(0,))
@@ -2168,7 +2154,7 @@ def test_past_the_caps_the_visible_level_splices_alone(style, case, shared_art_i
     second = SECOND_LEVEL[style]
     _pin_caps_below(monkeypatch)
     gen = cache._source_gen
-    counts = _walk_counts(monkeypatch)
+    counts = _call_counts(monkeypatch)
     batch = make_batch()
     assert render_cache_splice._splice_plan_or_refusal(scenario, cache.units_by_tile, unit_filter, batch)[0] is None
 
@@ -2195,7 +2181,7 @@ def test_past_the_caps_a_group_move_holding_a_wall_splices_the_visible_level(sty
     leaves = _place(scenario, 1, MILL_CONST, 45.0, 45.0)
     cache = _two_level_cache(style, scenario)
     _pin_caps_below(monkeypatch)
-    counts = _walk_counts(monkeypatch)
+    counts = _call_counts(monkeypatch)
 
     batch = _group_move(scenario, 1, [*run, gate, lead, trail, leaves], 1.0, 0.0)
     _apply_visible(cache, batch)
@@ -2285,7 +2271,7 @@ def test_a_pending_target_equals_a_fresh_cache_after_its_flush(style, shared_art
     assert target.gen == cache._source_gen and target.pending_elev, "level 0 did not defer"
     assert (style == "sloped") != cache._level_synced(target), "the Sloped case is not testing a headroom change"
     _pin_caps_below(monkeypatch)
-    counts = _walk_counts(monkeypatch)
+    counts = _call_counts(monkeypatch)
 
     tree = _place(scenario, 0, SPRITE_CONST, *DECOR_TILE)
     _apply_visible(cache, [_add_splice(scenario, 0, tree)])
@@ -2357,7 +2343,7 @@ def test_the_visible_splice_oracle_names_each_skipped_step(style, broken, match,
         cache.invalidate_units(None)
         assert cache._levels[0].gen != cache._source_gen
         cache._levels[0].gen = cache._source_gen
-    counts = _walk_counts(monkeypatch)
+    counts = _call_counts(monkeypatch)
     tree = _place(scenario, 0, SPRITE_CONST, *DECOR_TILE)
 
     _apply_visible(cache, [_add_splice(scenario, 0, tree)])

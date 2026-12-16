@@ -9,7 +9,8 @@ the overlay is MapView scene items, not chunk pixels, so this drives a real
 offscreen ViewerWindow and rasterizes scene rects 1:1 with testkit.qt_capture.
 The named tiles are painted a third terrain by the scenario itself, so the
 reviewer compares the outline against ground the overlay code never touched.
-Needs a configured AoE2:DE install (terrain textures).
+The injects patch MapView._rect_ring_geometry, the per-rect ring geometry the
+overlay's RingPathItems draw. Needs a configured AoE2:DE install (terrain textures).
 
 Run:
     tools/gen_trigger_overlay_review_pack.py
@@ -92,16 +93,14 @@ def _shapes():
 def _inject_quad():
     """The plan's rejected design: one straight quad through the ring's four
     outer corners, ignoring the elevation along each edge."""
-    from PyQt5.QtCore import QPointF
-    from PyQt5.QtGui import QPainterPath
-
     from descape.map_view import MapView
+    from descape.ring_path_item import RingGeometry
 
-    real = MapView._rect_ring_path
+    real = MapView._rect_ring_geometry
 
     def quad(self, rect):
         ring = real(self, rect)
-        if ring.isEmpty():
+        if ring is None:
             return ring
         tx0, ty0, tx1, ty1 = rect
         corners = []
@@ -109,43 +108,38 @@ def _inject_quad():
             (tx0, ty0, "up_left", 0), (tx1 - 1, ty0, "up_right", 0),
             (tx1 - 1, ty1 - 1, "right", 0), (tx0, ty1 - 1, "left", 0),
         ):
-            points = self._tile_edge_points(tx, ty, side)
-            # A copy: an indexed QPolygonF point dies with its temporary polygon.
-            corners.append(QPointF(points[index]))
-        path = QPainterPath()
-        path.moveTo(corners[0])
-        for point in corners[1:]:
-            path.lineTo(point)
-        path.closeSubpath()
-        return path
+            point = self._tile_edge_points(tx, ty, side)[index]
+            corners.append((point.x(), point.y()))
+        pts = np.array(corners, dtype=np.float64)
+        return RingGeometry(pts, pts, 0.0)
 
-    return MapView, "_rect_ring_path", quad
+    return MapView, "_rect_ring_geometry", quad
 
 
 def _inject_offset():
     """Every area drawn two tiles further along both +x and +y."""
     from descape.map_view import MapView
 
-    real = MapView._rect_ring_path
+    real = MapView._rect_ring_geometry
 
     def shifted(self, rect):
         tx0, ty0, tx1, ty1 = rect
         return real(self, (tx0 + 2, ty0 + 2, tx1 + 2, ty1 + 2))
 
-    return MapView, "_rect_ring_path", shifted
+    return MapView, "_rect_ring_geometry", shifted
 
 
 def _inject_short():
     """The inclusive far x corner read as exclusive: one tile short on that one side."""
     from descape.map_view import MapView
 
-    real = MapView._rect_ring_path
+    real = MapView._rect_ring_geometry
 
     def short(self, rect):
         tx0, ty0, tx1, ty1 = rect
         return real(self, (tx0, ty0, max(tx0 + 1, tx1 - 1), ty1))
 
-    return MapView, "_rect_ring_path", short
+    return MapView, "_rect_ring_geometry", short
 
 
 INJECTS = {"quad": _inject_quad, "offset": _inject_offset, "short": _inject_short}
@@ -155,6 +149,16 @@ LOCALIZED_INJECT = "short"
 
 # Saved in place of a name the owner only inherits, so restore deletes it.
 _INHERITED = object()
+# Calls each inject's patched target saw, per inject name: 0 means the target is dead.
+_CALLS: dict[str, int] = {}
+
+
+def _counted(inject: str, fn):
+    def wrapper(*args, **kwargs):
+        _CALLS[inject] = _CALLS.get(inject, 0) + 1
+        return fn(*args, **kwargs)
+
+    return wrapper
 
 
 @contextmanager
@@ -162,7 +166,7 @@ def _patched(inject: str | None):
     patches = [] if inject is None else [INJECTS[inject]()]
     saved = [(obj, name, obj.__dict__.get(name, _INHERITED)) for obj, name, _new in patches]
     for obj, name, new in patches:
-        setattr(obj, name, new)
+        setattr(obj, name, _counted(inject, new))
     try:
         yield
     finally:
@@ -348,8 +352,12 @@ def check() -> None:
         except rp.PackError as exc:
             failures.append(str(exc))
     reach = {}
-    for name in INJECTS:
+    for name, build in INJECTS.items():
+        _CALLS[name] = 0
         injected = _frame_images(name)
+        if not _CALLS[name]:
+            _obj, attr, _new = build()
+            failures.append(f"inject {name}: patched MapView.{attr} was never called")
         touched = {}
         for frame in spec.frames:
             mask = rp.changed_pixels(clean[frame.id], injected[frame.id])

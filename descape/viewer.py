@@ -104,9 +104,9 @@ from PyQt5.QtWidgets import (
     QComboBox,
     QHBoxLayout,
     QHeaderView,
-    QLabel,
     QMainWindow,
     QPlainTextEdit,
+    QSizePolicy,
     QStackedWidget,
     QStyle,
     QStyleOptionComboBox,
@@ -174,6 +174,7 @@ from descape.diplomacy_panel import DiplomacyPanel
 from descape.edit_history import (
     EditHistory,
 )
+from descape.elided_label import ElidedLabel
 from descape.favorites_dialog import UnitFavoritesDialog
 from descape.find_dialog import FindDialog
 from descape.history_dialog import EditHistoryDialog
@@ -895,11 +896,13 @@ class ViewerWindow(
 
         left = QVBoxLayout()
 
-        self.hover_label = QLabel(HOVER_IDLE_TEXT)
-        self.hover_label.setWordWrap(True)
-        left.addWidget(self.hover_label)
+        # TASK-824: one readout under every page (_build_docks() places it), elided, full text in the tooltip.
+        self.hover_label = ElidedLabel(HOVER_IDLE_TEXT)
+        self.hover_label.setObjectName("hover_readout")
+        self.hover_label.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
+        self.hover_label.setToolTip(HOVER_IDLE_TEXT)
 
-        # GH #145: everything below the hover line is one table with its own scrollbar,
+        # GH #145: page 0 is one table with its own scrollbar,
         # top-level rows File, Player, Terrain (top 8), Technical. Section items persist;
         # only their children are rebuilt.
         self.info_tree = _InfoTree()
@@ -1079,7 +1082,6 @@ class ViewerWindow(
             display_mode=settings.get_terrain_picker_mode(), swatch_px=settings.get_terrain_grid_swatch_px()
         )
         self.terrain_panel.display_mode_changed.connect(settings.set_terrain_picker_mode)
-        self.terrain_panel.set_hover_text(HOVER_IDLE_TEXT)
         self.left_stack = QStackedWidget()
         self.left_stack.addWidget(info_widget)
         self.left_stack.addWidget(self.trigger_panel)

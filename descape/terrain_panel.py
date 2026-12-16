@@ -7,8 +7,8 @@ click belongs in the sidebar, not behind a dialog that covers the map and
 closes on every pick.
 
 Picker only, by decision: map statistics stay on page 0 and are not shown in
-Terrain mode. The hover readout is one elided line at the bottom, so it can
-never widen or heighten the page.
+Terrain mode. The hover readout is the editor panel's own footer line, under
+every page (TASK-824), not part of this one.
 
 Dumb like every other panel here: it holds the chosen terrain and reports a
 change through `terrain_changed`. Nothing in it touches EditHistory or the
@@ -20,7 +20,6 @@ from __future__ import annotations
 from PyQt5.QtCore import QSize, Qt, pyqtSignal
 from PyQt5.QtWidgets import (
     QLabel,
-    QSizePolicy,
     QStyle,
     QStyleOptionViewItem,
     QTreeWidget,
@@ -82,7 +81,6 @@ class TerrainPanel(QWidget):
         # True while set_terrain() drives the tree, so its current_changed is not taken for a user pick.
         self._syncing = False
         self._terrain_id: int = current_id
-        self._hover_text = ""
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -99,12 +97,6 @@ class TerrainPanel(QWidget):
         self.note_label = QLabel(SHARED_TEXTURE_NOTE)
         self.note_label.setWordWrap(True)
         layout.addWidget(self.note_label)
-
-        self.hover_label = QLabel("")
-        # Ignored width: a plain QLabel's minimum is its full text width, which would floor the left column.
-        self.hover_label.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
-        self.hover_label.setMinimumWidth(1)
-        layout.addWidget(self.hover_label)
 
     def drag_floor(self) -> int:
         """Terrain mode's left-pane drag floor (GH #142, TASK-551): the page's
@@ -183,24 +175,3 @@ class TerrainPanel(QWidget):
 
     def set_grid_swatch_px(self, px: int) -> None:
         self.view.set_grid_swatch_px(px)
-
-    # -- hover readout -------------------------------------------------------
-
-    def set_hover_text(self, text: str) -> None:
-        self._hover_text = text
-        self._apply_hover_text()
-
-    def hover_text(self) -> str:
-        """The full, unelided readout (the label itself shows it elided)."""
-        return self._hover_text
-
-    def _apply_hover_text(self) -> None:
-        # Elided, not wrapped: wrapping would grow the page by a row, and a QLabel clips mid-glyph.
-        width = max(self.hover_label.width(), 1)
-        metrics = self.hover_label.fontMetrics()
-        self.hover_label.setText(metrics.elidedText(self._hover_text, Qt.ElideRight, width))
-        self.hover_label.setToolTip(self._hover_text)
-
-    def resizeEvent(self, event) -> None:
-        super().resizeEvent(event)
-        self._apply_hover_text()

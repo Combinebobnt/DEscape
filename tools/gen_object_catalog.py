@@ -14,6 +14,11 @@ unit_kind.invisible_consts() is derived from it. The 2026-09-22 game patch
 moved 20 helper consts (Empty TC annex, sheep/mole annexes, ...) from -1 to
 `BLANK`, so the game treats the two alike; the user decided (2026-09-26) that
 this also covers the consts that already pointed at `BLANK` (flares, debris).
+A graphic the .dat itself names `(Invisible)`, with no art file and no
+deltas, counts as `BLANK` too: NESSIE 1973's `Nessie (Invisible)` is the one
+such graphic, and the game draws nothing for it. A bare "no art file" rule
+would be wrong, since the butterflies (particle art) and the docks (deltas)
+have none either and are drawn.
 Each object also carries `hero_mode`, the raw `unit.creatable.hero_mode` (0
 with no creatable block), which object_catalog.derived_category() reads to
 put a dat-only object under Heroes. The `terrains` section holds every
@@ -131,8 +136,15 @@ from pathlib import Path
 import _game_root
 
 
+def _is_blank_graphic(graphic) -> bool:
+    if graphic.name.strip().upper() == "BLANK":
+        return True
+    artless = (graphic.file_name or "").strip().lower() in ("", "none")
+    return artless and not graphic.deltas and "(invisible)" in graphic.name.lower()
+
+
 def _blank_graphic_ids(graphics: list) -> frozenset[int]:
-    return frozenset(i for i, g in enumerate(graphics) if g is not None and g.name.strip().upper() == "BLANK")
+    return frozenset(i for i, g in enumerate(graphics) if g is not None and _is_blank_graphic(g))
 
 
 def _civ_values(unit_const: int, base: int, civs, attr: str) -> dict[str, int]:
@@ -655,7 +667,7 @@ def main() -> None:
     # list is a copy with per-civ stat overrides, same source
     # gen_tree_unit_ids.py already reads.
     blank_ids = _blank_graphic_ids(data.graphics)
-    if not blank_ids:
+    if not any(g is not None and g.name.strip().upper() == "BLANK" for g in data.graphics):
         _game_root.refuse(
             "No BLANK graphic in the .dat; the no_graphic rule needs re-checking",
             "only objects with no standing graphic are marked no_graphic",

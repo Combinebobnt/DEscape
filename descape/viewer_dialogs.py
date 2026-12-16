@@ -8,7 +8,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from PyQt5.QtCore import QObject, QRect, QUrl, pyqtSignal
+from PyQt5.QtCore import QObject, QRect, Qt, QUrl, pyqtSignal
 from PyQt5.QtGui import (
     QColor,
     QDesktopServices,
@@ -32,6 +32,7 @@ from PyQt5.QtWidgets import (
     QStyle,
     QStyleOptionTabWidgetFrame,
     QVBoxLayout,
+    QWidget,
 )
 
 from descape import (
@@ -280,6 +281,24 @@ def status_text_color(hex_str: str, *, on_tab_page: bool) -> str:
     palette = QApplication.palette()
     background = painted_tab_page(palette) if on_tab_page else palette.color(QPalette.Active, QPalette.Window).name()
     return legible_status_color(hex_str, background)
+
+
+def set_label_ink(label: QWidget, hex_str: str | None) -> None:
+    """A `color:` style sheet freezes the label's font against a live QApplication.setFont(),
+    so status colours go through the palette's WindowText; None goes back to the inherited ink."""
+    if hex_str is None:
+        label.setPalette(QPalette())
+        return
+    palette = QPalette()
+    palette.setColor(QPalette.WindowText, QColor(hex_str))
+    label.setPalette(palette)
+
+
+def label_ink(label: QWidget) -> str | None:
+    """The ink set_label_ink() gave `label`, or None while it inherits its parent's."""
+    if not label.testAttribute(Qt.WA_SetPalette):
+        return None
+    return label.palette().color(QPalette.WindowText).name()
 
 
 def apply_ui_font(app: QApplication, family: str, size: int | None) -> None:

@@ -69,7 +69,10 @@ while no 1999 install is set, and with the 1999 game's own data (`aoc`; the
 test only reads). The rules (not the counts) are re-checked
 by `tests/test_aoc_corpus.py`, run as `AOC_INSTALL_PATH=<install> pytest -m
 corpus tests/test_aoc_corpus.py --scenario-dir <folder>` (it skips without
-the variable or such files):
+the variable or such files). Its wall ratio applies only to a folder of at
+least 10,000 walls, since a small sample (`examples/`, 677) can be one
+author's file, and the blank-frame cliff rule is proved by a sweep over every
+cliff frame rather than by the frames a corpus happens to place:
 
 - ANGLE: with AoE2 data, 2,226 integer-index counterexamples among The
   Conquerors' 60,169 ANGLE placements; with the 1999 `.dat`'s own type 70,

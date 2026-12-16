@@ -414,6 +414,8 @@ class WarmChunk:
     vcsw: int | None = None
     ivcsw: int | None = None
     spans: list = field(default_factory=list)
+    # A pooled chunk's (submit, kernel start, kernel end, install start, install end), perf_counter (TASK-674).
+    pool: tuple | None = None
 
     @property
     def identity(self) -> str:
@@ -1222,6 +1224,14 @@ class _Recorder:
         self.deadline_run_events: list[dict] = []
         # {t, mip, kind, chunks} per return-stash / return-start marker (TASK-031.104).
         self.return_events: list[dict] = []
+        # TASK-674 Step 1: every load-warmer tick {start, end, cpu0, cpu1, reason, in_flight}, GUI thread_time
+        # in seconds; and per level-warm tick start {t, can_start, centre} (the load warmer's can_start(), D3,
+        # and the pending centre entry's mip, D2a).
+        self.load_ticks: list[dict] = []
+        self.level_samples: list[dict] = []
+        self._stop: tuple[str, int] | None = None
+        self._pooled_jobs: dict[int, WarmChunk] = {}
+        self._result_job = None
         self._pending_reader = None
         self._margin_levels: set[int] = set()
         self._margin_tick: Activity | None = None
@@ -1314,16 +1324,47 @@ class _Recorder:
                 texture0 = len(perf_trace._texture_raw)
                 self._margin_tick = act
                 self._chunk_pending = None
+                self._stop = None
+                t0, cpu0 = time.perf_counter(), time.thread_time()
                 try:
                     return original()
                 finally:
                     act.textures = list(islice(perf_trace._texture_raw, texture0, None))
                     self._chunk_pending = None
                     self._margin_tick = previous
+                    if name == "_load_warmer":
+                        reason, in_flight = self._stop or (None, None)
+                        self.load_ticks.append({"start": t0, "end": time.perf_counter(), "cpu0": cpu0,
+                                                "cpu1": time.thread_time(), "reason": reason, "in_flight": in_flight,
+                                                "mip": getattr(window._load_warmer, "mip", None)})
+            return wrapper
+
+        def on_result(original):
+            def wrapper(token, job, *a, **k):
+                self._result_job = job
+                try:
+                    return original(token, job, *a, **k)
+                finally:
+                    self._result_job = None
             return wrapper
 
         for name in ("_margin_warmer", "_load_warmer"):
             self._wrap(getattr(window, name), "tick", lambda original, name=name: tick(original, name))
+            if hasattr(getattr(window, name), "_on_result"):
+                self._wrap(getattr(window, name), "_on_result", on_result)
+
+        def level_tick(original):
+            def wrapper(*a, **k):
+                load = window._load_warmer
+                can = getattr(load, "can_start", None)
+                centre = getattr(window, "_pending_centre_mip", None)
+                self.level_samples.append({"t": time.perf_counter(), "can_start": can() if can else None,
+                                           "centre": centre() if centre else None})
+                return original(*a, **k)
+            return wrapper
+
+        if hasattr(window, "_level_warmer"):
+            self._wrap(window._level_warmer, "tick", level_tick)
 
         def start(original):
             def wrapper(cache, mip, chunks, *a, defer_deadline=None, **k):
@@ -1364,6 +1405,8 @@ class _Recorder:
             "return_events": self.return_events,
             "starts": self.margin_starts,
             "ticks": [dict(asdict(a), ms=a.ms) for a in self.activities if a.kind == "margin-warm"],
+            "load_ticks": self.load_ticks,
+            "level_samples": self.level_samples,
             # Unit pack builds, for "a chunk with the pack inside" (TASK-031.102 H1).
             "packs": [{"start": a.start, "end": a.end, "ms": a.ms, "detail": a.detail} for a in self.activities
                       if a.kind == "level" and a.detail.split(" ")[1:2] == ["pack"]],
@@ -1392,6 +1435,8 @@ class _Recorder:
             "level_warm_ticks": [{"start": a.start, "end": a.end, "budget_ms": a.budget_ms, "split": a.split}
                                  for a in self.activities if a.kind == "level-warm"],
             "level_marks": marks,
+            # [start, end, canvas mip, placeholder] per top-level frame (TASK-674 Step 1).
+            "frames": [[f.start, f.end, f.mip, f.placeholder] for f in self.frames],
             "counts": {name: {"raw": len(rows), "eligible": sum(bool(a.thread and a.thread.get("eligible")) for a in rows)}
                        for name, rows in groups.items()},
         }
@@ -1452,6 +1497,7 @@ class _Recorder:
                         chunk.ivcsw = (chunk.ivcsw or 0) + sw1[1] - sw0[1]
                     if prepare and result is not None:
                         chunk.path = "pooled"
+                        rec._pooled_jobs[id(result)] = chunk
                     if prepare and result is None:
                         rec._chunk_pending = (cache, chunk, prof)
                     rec._chunk_active = None
@@ -1624,6 +1670,21 @@ class _Recorder:
                 return original(tick_ms, chunks, slowest_chunk_ms)
             return wrapper
 
+        def warm_stop(original):
+            def wrapper(reason, in_flight):
+                rec._stop = (reason, in_flight)
+                return original(reason, in_flight)
+            return wrapper
+
+        def warm_worker(original):
+            def wrapper(kernel_ms, timing=None):
+                job = rec._result_job
+                chunk = rec._pooled_jobs.pop(id(job), None) if job is not None else None
+                if chunk is not None and timing is not None:
+                    chunk.pool = tuple(timing)
+                return original(kernel_ms) if timing is None else original(kernel_ms, timing=timing)
+            return wrapper
+
         def warm_deferred(original):
             def wrapper(mip):
                 rec.margin_deferrals.append(
@@ -1678,6 +1739,9 @@ class _Recorder:
         self._wrap(perf_trace, "level_warm_tick", level_warm_tick)
         self._wrap(perf_trace, "warm_tick", warm_tick)
         self._wrap(perf_trace, "warm_deferred", warm_deferred)
+        self._wrap(perf_trace, "warm_worker", warm_worker)
+        if hasattr(perf_trace, "warm_stop"):  # --root can select a tree without it
+            self._wrap(perf_trace, "warm_stop", warm_stop)
         self._wrap(perf_trace, "stall", stall)
         self._wrap(perf_trace, "preframe_tick", preframe_tick)
         self._wrap(render_cache_base._ChunkCacheBase, "get_chunk", lambda original: chunk_call(original, False))

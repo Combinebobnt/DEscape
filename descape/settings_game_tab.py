@@ -27,6 +27,7 @@ from PyQt5.QtWidgets import (
 
 from descape import asset_source, content_roots, debug_log, game_dataset, terrain_catalog
 from descape.viewer_common import _sync_hi_res, status_color
+from descape.viewer_dialogs import set_label_ink
 
 if TYPE_CHECKING:
     from descape.viewer import ViewerWindow
@@ -162,8 +163,7 @@ class _GameTabMixin:
 
     def _set_install_status(self, message: str, ok: bool) -> None:
         self._install_status_ok = ok
-        color = status_color(ok, on_tab_page=True)
-        self.install_status_label.setStyleSheet(f"color: {color};")
+        set_label_ink(self.install_status_label, status_color(ok, on_tab_page=True))
         self.install_status_label.setText(message)
 
     def _add_profile_section(self, layout: QVBoxLayout) -> None:
@@ -306,5 +306,5 @@ class _GameTabMixin:
 
     def _set_profile_status(self, message: str, ok: bool) -> None:
         self._profile_status_ok = ok
-        self.profile_status_label.setStyleSheet(f"color: {status_color(ok, on_tab_page=True)};")
+        set_label_ink(self.profile_status_label, status_color(ok, on_tab_page=True))
         self.profile_status_label.setText(message)

@@ -22,6 +22,9 @@ class _Label:
     def setText(self, text: str) -> None:
         self.text = text
 
+    def setToolTip(self, text: str) -> None:
+        self.tooltip = text
+
 
 class _NonSquareMapManager:
     """Mirrors the real MapManager on a non-square map: get_tile_safe()
@@ -48,8 +51,6 @@ def _stub_window(mm: _NonSquareMapManager) -> SimpleNamespace:
         _hover_memory=HoverMemory(),
         scenario=SimpleNamespace(map_manager=mm),
         hover_label=_Label(),
-        # The Terrain-mode page's copy of the readout (GH #56); _set_hover_text() writes both.
-        terrain_panel=SimpleNamespace(set_hover_text=lambda text: None),
     )
     window._set_hover_text = lambda text: ViewerWindow._set_hover_text(window, text)
     window._refresh_hover_text = lambda: ViewerWindow._refresh_hover_text(window)
@@ -130,7 +131,8 @@ def _edit_window(tool: str):
 
 
 def _readouts(window) -> tuple[str, str]:
-    return window.hover_label.text(), window.terrain_panel.hover_text()
+    # The label elides, so the tooltip carries the whole line.
+    return window.hover_label.text(), window.hover_label.toolTip()
 
 
 def _one_tile_stroke(window, tile) -> None:
@@ -224,3 +226,42 @@ def test_the_readout_stays_idle_after_a_stroke_with_the_pointer_off_the_map() ->
     finally:
         window.edit_history.mark_saved()
         window.close()
+
+
+# -- one readout under every mode's page (TASK-824) --
+
+
+@pytest.mark.gui
+def test_the_readout_sits_under_every_mode_page_and_never_widens_the_pane() -> None:
+    from PyQt5.QtCore import QPoint
+    from PyQt5.QtWidgets import QApplication
+
+    from descape import settings
+
+    window = conftest.shown_terrain_window()
+    label, scroll = window.hover_label, window.panel_scroll
+    try:
+        window.on_hover((3, 4))
+        text = label.text()
+        assert text.startswith("(3, 4)") and label.toolTip() == text
+        for floating in (False, True):
+            window.panel_dock.setFloating(floating)
+            QApplication.processEvents()
+            for mode_label in settings.MODE_LABELS.values():
+                window.mode_combo.setCurrentText(mode_label)
+                QApplication.processEvents()
+                assert label.isVisible(), mode_label
+                assert not window.left_stack.isAncestorOf(label), mode_label
+                below = scroll.mapTo(window.panel_dock, QPoint(0, scroll.height()))
+                assert label.mapTo(window.panel_dock, QPoint(0, 0)).y() >= below.y(), mode_label
+                # A line far wider than the pane leaves its width and floor alone.
+                dock = window.panel_dock
+                before = (dock.width(), dock.height(), dock.minimumSizeHint().width(), dock.sizeHint().width())
+                label.setText(text + "  x" * 400)
+                QApplication.processEvents()
+                after = (dock.width(), dock.height(), dock.minimumSizeHint().width(), dock.sizeHint().width())
+                assert after == before, mode_label
+                assert label.height() <= 2 * label.fontMetrics().height(), mode_label
+                label.setText(text)
+    finally:
+        conftest.close_window(window)

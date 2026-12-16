@@ -123,7 +123,7 @@
   "tables": {
     "building_art_map.json": "dc50a806abb2da4b9f748cfa6e3d8b099b4eecd6b1a1c198769d6faa2052c115",
     "garrison_table.json": "5656574d39b676ec83cb64d532b15e0ae352c918a33f839a36296af31dfe1834",
-    "object_catalog.json": "6c98ab077e75ab599db431f427d7b730226cd39a1ce11b54d276d1d6063b4e9f",
+    "object_catalog.json": "20b267424c36233de4e314b11ae039a310d1efc6422a48e0eb195c7a8afbe8e0",
     "terrain_blend_map.json": "875762c76bcecbaa24a15314d1963fbc8f18cc1c7d398ed1405ebc66c7b6e3ff",
     "terrain_classes.json": "35f4564b5f395a4b7df03c6a5d482410c60f8605e6e5a6fe2516344c7377bcc6",
     "terrain_texture_map.json": "e10c3831211b693e4ac01efe3dbeff10e1c40a6d5c7ece42422c51a96caf639e",

@@ -82,6 +82,25 @@ FRAME_REWRITE_CONSTS = {1869}
 # Text the editor replaces with the string table's entry for the slot's id.
 MESSAGE_REWRITES = {"hints": "Tent A", "scouts": "Tent B"}
 
+# Generator moves since the resave, dropped by the next in-game save (TASK-831). TASK-828 made
+# NESSIE 1973 a no-graphic object: it left objects_units (resave ref 1066) for objects_no_graphic
+# (ref 1469) on a new water row, so refs 1066-1468 hold the resave's ref + 1 and the ships after it moved.
+SINCE_RESAVE_SHIFTED = range(1066, 1469)
+SINCE_RESAVE_REFS = {1469: 1066}
+SINCE_RESAVE_REPACKED = range(1066, 1089)  # each ship took the slot the resave's same ref holds
+SINCE_RESAVE_PLACED = {1469: (48.5, 207.5)}  # NESSIE in objects_no_graphic
+SINCE_RESAVE_TILES = {(x, 207): (23, 0) for x in range(48, 62)}  # (generated, resaved) terrain
+
+
+def _resave_ref(ref: int) -> int:
+    return SINCE_RESAVE_REFS.get(ref, ref + 1 if ref in SINCE_RESAVE_SHIFTED else ref)
+
+
+def _moved_to(ref: int, resaved) -> tuple[float, float] | None:
+    if ref in SINCE_RESAVE_REPACKED:
+        return resaved[ref][1].x, resaved[ref][1].y
+    return SINCE_RESAVE_PLACED.get(ref)
+
 
 @functools.cache
 def _loaded(path: Path):
@@ -118,23 +137,29 @@ def test_terrain_differs_only_by_the_editors_conversions() -> None:
             seen["conversion"] += 1
         elif b.terrain_id in FOUNDATION_TERRAINS and b.layer == -1:
             seen["foundation"] += 1
+        elif SINCE_RESAVE_TILES.get((index % 240, index // 240)) == (a.terrain_id, b.terrain_id) and a.layer == b.layer:
+            seen["since_resave"] += 1
         else:
             unexplained.append((index, a.terrain_id, a.layer, b.terrain_id, b.layer))
     assert not unexplained, unexplained[:10]
     assert seen["conversion"] and seen["foundation"], seen
+    assert seen["since_resave"] == len(SINCE_RESAVE_TILES), seen
 
 
 def test_units_differ_only_by_the_measured_rewrites() -> None:
     generated, resaved = _units(MAP_PATH), _units(RESAVE_PATH)
+    paired = {ref: _resave_ref(ref) for ref in generated}
     dropped: dict[int, set[int]] = {}
     for ref, (owner, unit) in generated.items():
-        if ref not in resaved:
+        if paired[ref] not in resaved:
             dropped.setdefault(owner, set()).add(unit.unit_const)
     assert dropped == DROPPED
-    assert {(owner, u.unit_const) for ref, (owner, u) in resaved.items() if ref not in generated} == ADDED
+    kept = set(paired.values())
+    assert len(kept) == len(paired)
+    assert {(owner, u.unit_const) for ref, (owner, u) in resaved.items() if ref not in kept} == ADDED
     unexplained = []
-    for ref in generated.keys() & resaved.keys():
-        (owner_a, a), (owner_b, b) = generated[ref], resaved[ref]
+    for ref in (r for r in generated if paired[r] in resaved):
+        (owner_a, a), (owner_b, b) = generated[ref], resaved[paired[ref]]
         if owner_a != owner_b:
             unexplained.append((ref, "owner", owner_a, owner_b))
         if a.unit_const != b.unit_const and (a.unit_const, b.unit_const) not in CONST_REWRITES:
@@ -142,17 +167,24 @@ def test_units_differ_only_by_the_measured_rewrites() -> None:
         game_facing = a.unit_const in GAME_ASSIGNED_FACING_CONSTS and _on_16_facing_grid(b.rotation)
         if a.rotation != b.rotation and not game_facing and (a.unit_const, a.rotation, b.rotation) not in ROTATION_REWRITES:
             unexplained.append((ref, "rotation", a.unit_const, a.rotation, b.rotation))
-        for axis in ("x", "y"):
+        moved = _moved_to(ref, resaved)
+        for i, axis in enumerate(("x", "y")):
             va, vb = getattr(a, axis), getattr(b, axis)
+            if moved is not None:
+                if va != moved[i]:
+                    unexplained.append((ref, axis, va, moved[i]))
             # A garrisoned unit is moved onto its host.
-            if va != vb and EDGE_CLAMP.get(va) != vb and a.garrisoned_in_id == -1:
+            elif va != vb and EDGE_CLAMP.get(va) != vb and a.garrisoned_in_id == -1:
                 unexplained.append((ref, axis, va, vb))
         frame_a, frame_b = a.initial_animation_frame, b.initial_animation_frame
         if frame_a != frame_b and frame_b != b.rotation and a.unit_const not in FRAME_REWRITE_CONSTS:
             unexplained.append((ref, "initial_animation_frame", a.unit_const, frame_a, frame_b))
+        host = _resave_ref(a.garrisoned_in_id) if a.garrisoned_in_id != -1 else -1
+        if host != b.garrisoned_in_id:
+            unexplained.append((ref, "garrisoned_in_id", a.garrisoned_in_id, b.garrisoned_in_id))
         unexplained.extend(
             (ref, name, getattr(a, name), getattr(b, name))
-            for name in ("status", "garrisoned_in_id", "caption_string_id")
+            for name in ("status", "caption_string_id")
             if getattr(a, name) != getattr(b, name)
         )
     assert not unexplained, unexplained[:10]
@@ -163,7 +195,8 @@ def test_each_recomputed_field_really_changes(field: str) -> None:
     """Keeps RECOMPUTED_FIELDS honest: drop a field once the generator writes
     what the editor would."""
     generated, resaved = _units(MAP_PATH), _units(RESAVE_PATH)
-    assert any(getattr(generated[ref][1], field) != getattr(resaved[ref][1], field) for ref in generated.keys() & resaved.keys())
+    pairs = ((generated[ref][1], resaved[_resave_ref(ref)][1]) for ref in generated if _resave_ref(ref) in resaved)
+    assert any(getattr(a, field) != getattr(b, field) for a, b in pairs)
 
 
 def test_triggers_and_variables_survive_unchanged() -> None:

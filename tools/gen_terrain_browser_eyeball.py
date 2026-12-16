@@ -86,14 +86,14 @@ def _set_left_width(window, width: int) -> None:
 
 
 def _layout_report(window, label: str) -> None:
-    panel = window.terrain_panel
+    panel, hover = window.terrain_panel, window.hover_label  # the readout sits under every page (TASK-824)
     tree = panel.view.tree
-    line = panel.hover_label.fontMetrics().lineSpacing()
+    line = hover.fontMetrics().lineSpacing()
     print(
         f"  [{label}] panel width={panel.width()} tree column={tree.header().sectionSize(0)} "
         f"viewport={tree.viewport().width()} hscroll={'shown' if tree.horizontalScrollBar().isVisible() else 'hidden'} "
-        f"note height={panel.note_label.height()} (line {line}) hover height={panel.hover_label.height()} "
-        f"hover text={panel.hover_label.text()!r}"
+        f"note height={panel.note_label.height()} (line {line}) hover height={hover.height()} "
+        f"hover text={hover.text()!r}"
     )
 
 

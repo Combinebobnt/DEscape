@@ -34,6 +34,16 @@ class _ViewerLoadWarmMixin:
     _pending_view_range: tuple[int, tuple[int, int, int, int]] | None = None
     # (mip, view chunks) the pending level's last load entry was queued for, or None (B1's busy-skip).
     _pending_entry_view: tuple[int, tuple[int, int, int, int]] | None = None
+    # The pending level's centre chunk list last queued, and its mip while _load_warmer runs it (TASK-674 D2a).
+    _pending_centre_chunks: list[tuple[int, int]] | None = None
+    _pending_centre_running: int | None = None
+
+    def _pending_centre_mip(self) -> int | None:
+        """The pending level whose on-screen centre entry _load_warmer is running, else None."""
+        mip = self._pending_centre_running
+        if mip is None or not self._load_warmer.is_active or self._load_warmer.mip != mip:
+            return None
+        return mip
 
     def _queue_load_warm(self, mip: int) -> None:
         """Queues the load-time chunk warm for one neighbour mip once its
@@ -202,6 +212,7 @@ class _ViewerLoadWarmMixin:
             return
         centre, ring = margin_warm.load_warm_parts(self._cache, mip, *view)
         self._pending_entry_view = (mip, view)
+        self._pending_centre_chunks = centre
         self._load_warm_queue = [entry for entry in self._load_warm_queue if entry[0] != mip]
         self._load_warm_queue[:0] = [(mip, chunks) for chunks in (centre, ring) if chunks]
         # A busy reach entry goes back to _reach_queue, not through _queue_load_warm() (TASK-031.11 D3).
@@ -268,6 +279,7 @@ class _ViewerLoadWarmMixin:
         re-arm forgets the last entry's view: the busy-skip then holds only
         for an entry queued since."""
         self._pending_entry_view = None
+        self._pending_centre_running = None
         record = self._pending_view_range
         if record is None or record[0] == anchor:
             return
@@ -295,8 +307,11 @@ class _ViewerLoadWarmMixin:
         self._maybe_refine()
         if self._load_warmer.is_active:
             return
+        self._pending_centre_running = None
         while self._load_warm_queue:
             mip, chunks = self._load_warm_queue.pop(0)
+            centre = chunks is self._pending_centre_chunks
+            self._pending_centre_running = mip if centre else None
             # The pending level's entry defers too while input is live (TASK-031.82 D3), capped (D7) while
             # it stays pending, or after it without a native prime: the warmer asks each deferring tick.
             self._load_warmer.start(

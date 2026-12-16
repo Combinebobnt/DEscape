@@ -336,11 +336,12 @@ EXPECTED_SHAPE = {
     "walk-pick": {"a": "NOTHING", "b": "NOTHING"},
     "sibling-file": {"a": "WHOLE", "b": "PART"},
 }
-STANDING_MIN_PX = 100  # solid art above the footprint: clean a 767, b 706, sibling-file b 239, walk-pick 0
-GREY_MIN_SHARE = 0.2  # of that art: clean a 0.41, b 0.82, sibling-file b 0.04
-# sibling-file's own drift bound: measured 8.2% of frame b, one 2332 px component.
-SIBLING_FRACTION = 0.10
-SIBLING_COMPONENT_PX = 3000
+STANDING_MIN_PX = 100  # solid art above the footprint: clean a 1180, b 810, sibling-file b 377, walk-pick 0
+GREY_MIN_SHARE = 0.2  # of that art: clean a 0.488, b 0.802, sibling-file b 0.0265
+# sibling-file's own drift bound: 2332 px changed, one component, since TASK-699. Pixels, not
+# a share of frame b, because the crop follows the ground blend (TASK-820).
+SIBLING_CHANGED_PX = 2800
+SIBLING_COMPONENT_PX = SIBLING_CHANGED_PX
 # Injects held under the coarse one's largest delta on every shared frame. sibling-file is
 # not: on b the lit column (2332 px) outgrows the bare footprint walk-pick leaves (1985 px).
 LOCALIZED_INJECTS: tuple[str, ...] = ()
@@ -483,9 +484,12 @@ def check() -> None:
             if got != want:
                 failures.append(f"{run or 'clean'} {fid}: measures read {got}, its check expects {want}")
 
-    bound = rp.LocalizedBound(max_changed_fraction=SIBLING_FRACTION, max_component_px=SIBLING_COMPONENT_PX)
     for fid in EXPECTED_REACH["sibling-file"]:
-        failures += bound.failures(masks["sibling-file", fid], f"inject sibling-file on {fid}")
+        mask = masks["sibling-file", fid]
+        bound = rp.LocalizedBound(
+            max_changed_fraction=SIBLING_CHANGED_PX / mask.size, max_component_px=SIBLING_COMPONENT_PX
+        )
+        failures += bound.failures(mask, f"inject sibling-file on {fid}")
     for name in (n for n in INJECTS if n != COARSE_INJECT):
         for fid in sorted(EXPECTED_REACH[name] & EXPECTED_REACH[COARSE_INJECT]):
             comp, coarse = reach[name].get(fid, (0, 0))[1], reach[COARSE_INJECT].get(fid, (0, 0))[1]

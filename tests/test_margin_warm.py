@@ -23,7 +23,7 @@ import math
 import pytest
 from test_level_warm import MAP_W, Unit, _flat_cache, _iso_cache, _scenario, _warm
 
-from descape import level_warm, margin_warm
+from descape import gc_hold, level_warm, margin_warm, perf_trace
 from descape.scenario_io import BLANK_TEMPLATE_PATH as FIXTURE_PATH
 
 import conftest
@@ -1818,3 +1818,92 @@ def test_an_off_lattice_view_whose_first_notch_out_leaves_the_level_reaches_only
         assert view.viewport_reach_target(level) == shown
     finally:
         conftest.close_window(window)
+
+
+# --- TASK-674 Step 1: stop reasons, can_start(), pool timing ---
+
+
+@pytest.fixture
+def stops(monkeypatch) -> list[tuple[str, int]]:
+    seen: list[tuple[str, int]] = []
+    monkeypatch.setattr(perf_trace, "warm_stop", lambda reason, in_flight: seen.append((reason, in_flight)))
+    return seen
+
+
+def test_every_tick_exit_reports_its_stop_reason(stops, clock, monkeypatch) -> None:
+    cache = _FakeCache({0: (20 * 512, 20 * 512)}, resident_mips={0}, clock=clock)
+    cache.cost_ms = {(cx, 0): margin_warm.BUDGET_MS for cx in range(3)}
+    warmer = margin_warm.MarginWarmer()
+    warmer.start(cache, 0, [(0, 0), (1, 0), (2, 0)])
+    warmer.tick()
+    assert stops[-1] == ("budget", 0)
+
+    monkeypatch.setattr(gc_hold, "overdue", lambda: True)
+    monkeypatch.setattr(gc_hold, "release", lambda *_a: None)
+    monkeypatch.setattr(gc_hold, "engage", lambda: None)
+    warmer.tick()
+    assert stops[-1] == ("overdue-collect", 0)
+    monkeypatch.setattr(gc_hold, "overdue", lambda: False)
+
+    from PyQt5.QtCore import Qt
+    from PyQt5.QtWidgets import QApplication
+
+    monkeypatch.setattr(QApplication, "mouseButtons", staticmethod(lambda: Qt.LeftButton))
+    warmer.tick()
+    assert stops[-1] == ("held", 0)
+    monkeypatch.setattr(QApplication, "mouseButtons", staticmethod(lambda: Qt.NoButton))
+
+    while warmer.tick():
+        pass
+    assert stops[-1] == ("drained", 0)
+
+
+def test_a_deferring_tick_reports_defer_and_can_start_reads_it_without_the_deadline(stops, input_clock) -> None:
+    cache = _cold_cache(input_clock)
+    warmer = margin_warm.MarginWarmer()
+    deadline = _Deadline(None)
+    warmer.start(cache, 0, [(0, 0)], defer_deadline=deadline)
+    assert warmer.can_start(), "a fresh entry starts a chunk on its first tick"
+    level_warm.note_input()
+    warmer.tick()
+    assert stops[-1] == ("defer", 0)
+    calls = deadline.calls
+    assert not warmer.can_start()
+    assert deadline.calls == calls, "can_start() asked the defer deadline (it stamps the pending clock)"
+    warmer.cancel()
+    assert not warmer.can_start()
+
+
+def test_a_pooled_tick_reports_pool_full_then_empty_queue_and_can_start_follows_the_slots(
+        stops, inline_pool, clock) -> None:
+    cache = _JobCache({0: (20 * 512, 20 * 512)}, resident_mips={0}, clock=clock)
+    warmer = margin_warm.MarginWarmer()
+    warmer.start(cache, 0, [(i, 0) for i in range(3)])
+    warmer.tick()
+    assert stops[-1] == ("pool-full", 2)
+    assert not warmer.can_start(), "no free pool slot"
+
+    from PyQt5.QtWidgets import QApplication
+
+    warmer._stop_timer()
+    QApplication.processEvents()  # both results deliver; the slots free
+    assert warmer._in_flight == [] and warmer.can_start()
+    warmer._stop_timer()
+    warmer.tick()
+    assert stops[-1] == ("empty-queue", 1), "queue empty with a job in flight"
+    assert not warmer.can_start()
+    _pump(warmer)
+
+
+def test_a_pooled_result_reports_submit_kernel_and_install_times_in_order(inline_pool, monkeypatch) -> None:
+    timings = []
+    monkeypatch.setattr(perf_trace, "warm_worker", lambda ms, timing=None: timings.append(timing))
+    cache = _JobCache({0: (20 * 512, 20 * 512)}, resident_mips={0})
+    warmer = margin_warm.MarginWarmer()
+    warmer.start(cache, 0, [(0, 0)])
+    warmer.tick()
+    _pump(warmer)
+
+    [timing] = timings
+    assert len(timing) == 5 and None not in timing
+    assert list(timing) == sorted(timing), "submit, kernel start/end, install start/end out of order"

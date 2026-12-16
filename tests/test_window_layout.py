@@ -87,7 +87,7 @@ def test_the_panel_column_runs_full_height_with_the_log_under_the_map_beside_it(
 
     window = _window()
     try:
-        column = window.left_stack
+        column = window.panel_dock.widget()  # the page stack plus the hover readout under it (TASK-824)
         log = window.status_log
         column_bottom = column.mapTo(window, QPoint(0, column.height())).y()
         log_bottom = log.mapTo(window, QPoint(0, log.height())).y()
@@ -148,7 +148,7 @@ def test_a_float_and_redock_round_trip_keeps_the_pages_in_the_panel() -> None:
         window.panel_dock.setFloating(False)
         _settle()
         assert window.dockWidgetArea(window.panel_dock) == Qt.LeftDockWidgetArea
-        assert window.panel_dock.widget().widget() is window.left_stack
+        assert window.panel_scroll.widget() is window.left_stack
         window.mode_combo.setCurrentText("Units")
         assert window.left_stack.currentWidget() is window.units_panel
         assert window.units_panel.isVisible()
@@ -419,7 +419,7 @@ def _entry_row_reachable(window) -> bool:
     """TASK-750: scrolled into view, the trigger panel's entry button row sits inside the editor panel's viewport."""
     from PyQt5.QtCore import QPoint, QRect
 
-    scroll, button = window.panel_dock.widget(), window.trigger_panel.entry_copy_button
+    scroll, button = window.panel_scroll, window.trigger_panel.entry_copy_button
     scroll.ensureWidgetVisible(button, 0, 0)
     _settle()
     viewport = scroll.viewport()
@@ -443,13 +443,13 @@ def test_a_short_window_scrolls_the_panel_instead_of_overlapping_trigger_details
         assert details.isVisible() and not details.isFloating()
         panel_bottom = panel.mapTo(window, QPoint(0, panel.height())).y()
         assert panel_bottom <= details.mapTo(window, QPoint(0, 0)).y(), "the two docks overlap"
-        assert panel.widget().verticalScrollBar().isVisible()
+        assert window.panel_scroll.verticalScrollBar().isVisible()
         assert _entry_row_reachable(window)
 
         window.resize(1500, 900)
         _settle()
-        assert not panel.widget().verticalScrollBar().isVisible(), "a column with room does not scroll"
-        assert window.left_stack.height() == panel.widget().viewport().height()
+        assert not window.panel_scroll.verticalScrollBar().isVisible(), "a column with room does not scroll"
+        assert window.left_stack.height() == window.panel_scroll.viewport().height()
     finally:
         conftest.close_window(window)
 
@@ -465,7 +465,7 @@ def test_a_short_floating_panel_scrolls_to_its_trigger_buttons() -> None:
         _settle()
         window.panel_dock.resize(window.panel_dock.width(), 250)
         _settle()
-        scroll = window.panel_dock.widget()
+        scroll = window.panel_scroll
         assert window.panel_dock.isFloating() and window.panel_dock.height() <= 250
         assert scroll.verticalScrollBar().isVisible()
         assert scroll.viewport().width() >= window.left_stack.minimumWidth(), "the bar takes no width from the page"

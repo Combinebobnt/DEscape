@@ -200,12 +200,14 @@ MAP_REVEALERS = {837, 1774, 1775}  # Map Revealer / Medium / Giant, class 30
 BLOCKERS = {1776, 2423, 2424}  # Blocker, Blocker 1x3, Blocker 3x1, class 14
 FARM = 50  # no unit_graphic_map.json entry, but real art in the game (WFALL was one until GH #330)
 FLARE4 = 697  # BLANK graphic, so invisible since 2026-09-26
+NESSIE = 1973  # art-less "Nessie (Invisible)" graphic: drew a grey placeholder before TASK-828
 
 
 def test_invisible_consts_holds_the_objects_revealers_and_blockers() -> None:
     invisible = unit_kind.invisible_consts()
-    assert invisible >= INVISIBLE_OBJECTS | MAP_REVEALERS | BLOCKERS
-    assert len(invisible) == 115
+    assert invisible >= INVISIBLE_OBJECTS | MAP_REVEALERS | BLOCKERS | {NESSIE}
+    assert unit_kind.invisible_category(NESSIE) == "other"
+    assert len(invisible) == 116
 
 
 def test_invisible_consts_is_no_dat_graphic_not_no_map_entry() -> None:
@@ -217,6 +219,22 @@ def test_invisible_consts_is_no_dat_graphic_not_no_map_entry() -> None:
     graphics = json.loads((Path(unit_kind.__file__).parent / "unit_graphic_map.json").read_text())["graphics"]
     assert str(FARM) not in graphics, f"{FARM} gained a map entry; pick another counterexample"
     assert FARM not in unit_kind.invisible_consts()
+
+
+def test_every_listed_object_draws_art_or_the_invisible_marker() -> None:
+    """TASK-828: a listed const with neither a map entry nor `no_graphic` draws
+    a grey placeholder (NESSIE did). Only the farms are left, drawn as farm terrain."""
+    import json
+    from pathlib import Path
+
+    graphics = json.loads((Path(unit_kind.__file__).parent / "unit_graphic_map.json").read_text())["graphics"]
+    invisible = unit_kind.invisible_consts()
+    gaps = {
+        const
+        for const, entry in unit_kind._objects().items()
+        if not entry.get("hidden") and const not in invisible and str(const) not in graphics
+    }
+    assert gaps == {FARM, 1187}  # FARM, RFARM
 
 
 def test_invisible_consts_is_disjoint_from_walls_and_eye_candy() -> None:

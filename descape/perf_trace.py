@@ -1093,9 +1093,17 @@ def _preframe_summary() -> str:
     )
 
 
-def warm_worker(kernel_ms: float) -> None:
+def warm_stop(reason: str, in_flight: int) -> None:
+    """Why a margin-warm tick returned (MarginWarmer.tick(): budget, pool-full, drained, defer,
+    held, overdue-collect, empty-queue) and its jobs in flight. Records nothing: a hook point
+    for tools/bench_gui_zoom.py, which wraps it (TASK-674)."""
+
+
+def warm_worker(kernel_ms: float, timing: tuple[float, float, float, float, float] | None = None) -> None:
     """Records one worker-thread chunk kernel, on the GUI thread once its
-    result arrives. Same idle-flush restart as warm_tick()."""
+    result arrives. Same idle-flush restart as warm_tick(). `timing` is
+    (submit, kernel start, kernel end, install start, install end) on the
+    perf_counter clock, for the bench's wrapper only."""
     if not _enabled:
         return
     _warm_worker.append(kernel_ms)

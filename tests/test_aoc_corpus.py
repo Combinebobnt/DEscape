@@ -10,7 +10,10 @@ without such files:
 
 Figures only: nothing writes. docs/WRITE_RULES.md quotes the counts measured
 on 538 files (156 AoK, 382 AoC) on 2026-11-27, beside the census of the same
-files under AoE2 (DE) data; these tests hold the rules, not the counts.
+files under AoE2 (DE) data; these tests hold the rules, not the counts. The
+wall ratio skips below WALL_CEILING_MIN walls, and the blank-frame cliff rule
+is proved over every frame of the art table, placed or not, so the run over
+examples/ alone passes.
 """
 
 from __future__ import annotations
@@ -49,6 +52,9 @@ _INSTALL = os.environ.get(legacy_content.INSTALL_ENV)
 ANGLE_COUNTEREXAMPLE_CEILING = 0.001
 # 1,707 of 90,544 walls store neither encoding.
 WALL_OTHER_CEILING = 0.05
+# The ratio needs a corpus: examples/ holds 677 walls (61 one file's real angles); TASK-429's three folders with
+# AoC files hold 12,409-62,820.
+WALL_CEILING_MIN = 10_000
 SNOW_TERRAINS = (33, 34)
 
 
@@ -78,15 +84,23 @@ def roots_dir(tmp_path_factory) -> Path:
 
 
 @pytest.fixture
-def census(aoc_files, roots_dir) -> dict:
+def aoc_root(roots_dir) -> None:
+    """The 1999 install configured for one test. Function-scoped: conftest unsets the variable in every test."""
+    if not _INSTALL:
+        pytest.skip(f"set {legacy_content.INSTALL_ENV} to an Age of Kings / The Conquerors install")
     with pytest.MonkeyPatch.context() as mp:
         mp.setenv(legacy_content.INSTALL_ENV, _INSTALL)
         mp.setattr(legacy_content, "CACHE_ROOT", roots_dir)
         asset_source.clear_install_caches(None)
         assert legacy_content.ensure_root() is not None, f"{_INSTALL} is not an install validate_install() accepts"
         asset_source.clear_install_caches(None)
-        yield _census(aoc_files)
+        yield
     asset_source.clear_install_caches(None)  # configured() was cached True under the variable just restored
+
+
+@pytest.fixture
+def census(aoc_files, aoc_root) -> dict:
+    return _census(aoc_files)
 
 
 def _is_int(value: float) -> bool:
@@ -132,9 +146,11 @@ def _census(files: tuple[Path, ...]) -> dict:
 
 
 def _art_frames(file_name: str) -> frozenset[int]:
-    """The frames of a cliff file whose ink is over 3x3 px: the 2x3 dot several 1999 files hold at frame 7 is blank."""
+    """The frames of a cliff file whose ink is over CLIFF_DOT_PX: the 2x3 dot several 1999 files hold at frame 7 is blank."""
     frames = (unit_sprites._native_frame(file_name, f) for f in range(unit_sprites.drawn_frame_count(file_name) or 0))
-    return frozenset(f for f, native in enumerate(frames) if native is not None and max(native[0].shape[:2]) > 3)
+    return frozenset(
+        f for f, native in enumerate(frames) if native is not None and max(native[0].shape[:2]) > unit_sprites.CLIFF_DOT_PX
+    )
 
 
 def _count_unit(out, unit, gates, cliffs, graphics, wall_tiles, name) -> None:
@@ -199,9 +215,27 @@ def test_the_cliff_art_table_matches_the_1999_art(census):
 
 def test_cliffs_on_a_blank_frame_draw_as_a_mark(census):
     """The 1999 game draws nothing for them (its editor, 2026-12-10), but an editor must show the object: no sprite
-    leaves the coloured mark. Every placement Convert reports as blank draws no sprite, and every other one does."""
-    assert census["cliffs"]["blank"], "no blank-frame cliff, so this proves nothing"
+    leaves the coloured mark. Every placement Convert reports as blank draws no sprite, and every other one does.
+    A corpus may place none on a blank frame; test_every_blank_cliff_frame_draws_as_a_mark proves every frame."""
     assert not census["blank_cliff_bad"], sorted(census["blank_cliff_bad"])[:10]
+
+
+def test_every_blank_cliff_frame_draws_as_a_mark(aoc_root):
+    """Every (const, frame) of the cliff art table, placed or not: Convert's blank verdict is the draw's (TASK-822)."""
+    blank = drawn = 0
+    bad = []
+    with game_dataset.activated(game_dataset.AOC):
+        for const, frames in sorted(legacy_convert._AOC_CLIFF_ART_FRAMES.items()):
+            for frame in range(frames[0]):
+                is_blank = legacy_convert.blank_frame_cliff(games.AOC, const, frame)
+                blank += is_blank
+                drawn += not is_blank
+                if is_blank != (unit_sprites.sprite_for(const, frame, 0, 32) is None):
+                    bad.append((const, frame, is_blank, "iso"))
+                if is_blank != (unit_sprites.icon_for(const, frame, 0, 64, 32) is None):
+                    bad.append((const, frame, is_blank, "flat"))
+    assert blank and drawn, (blank, drawn)
+    assert not bad, bad
 
 
 def test_trees_store_a_variant_inside_their_1999_graphic(census):
@@ -215,6 +249,8 @@ def test_walls_store_both_encodings(census):
     walls = census["walls"]
     total = walls["literal"] + walls["radians"] + walls["other"]
     assert walls["literal"] and walls["radians"], dict(walls)
+    if total < WALL_CEILING_MIN:
+        pytest.skip(f"ceiling measured on 90,544 walls; {total} walls is a sample ({dict(walls)})")
     assert walls["other"] / total < WALL_OTHER_CEILING, dict(walls)
 
 

@@ -19951,6 +19951,7 @@
       "hidden": false,
       "icon": -1,
       "interaction": 1,
+      "no_graphic": true,
       "obstruction": 5,
       "restriction": 52,
       "speed": 0.5,

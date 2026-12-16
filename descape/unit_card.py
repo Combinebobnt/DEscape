@@ -31,11 +31,11 @@ loader's sprite fallback faces the viewer, as the list's thumbnails do.
 
 from __future__ import annotations
 
-from PyQt5.QtCore import QSize, Qt
-from PyQt5.QtGui import QPainter
+from PyQt5.QtCore import Qt
 from PyQt5.QtWidgets import QGridLayout, QHBoxLayout, QLabel, QVBoxLayout, QWidget
 
 from descape import asset_source, catalog_thumbs, object_catalog, unit_fields
+from descape.elided_label import ElidedLabel
 from descape.terrain_palette import PORTRAIT_COLORS
 from descape.unit_stats_table import unit_stats
 from descape.viewer_common import pixmap_from_rgba
@@ -66,21 +66,6 @@ _STATS_NOTE_FULL = (
 _MIXED_TEXT = "(mixed)"
 # A group of several types: the Unit ID row counts them (GH #68).
 _MIXED_COUNT_TEXT = "(mixed: {count} types)"
-
-
-class _ElidedLabel(QLabel):
-    """One line, elided to whatever width the layout gives it. text() stays
-    the full string and the minimum width is zero, so a long name can no
-    longer raise the pane's minimum. Not mouse-selectable: custom painting
-    breaks the selection drawing."""
-
-    def minimumSizeHint(self) -> QSize:
-        return QSize(0, super().minimumSizeHint().height())
-
-    def paintEvent(self, _event) -> None:
-        painter = QPainter(self)
-        rect = self.contentsRect()
-        painter.drawText(rect, int(self.alignment()), self.fontMetrics().elidedText(self.text(), Qt.ElideRight, rect.width()))
 
 
 def _stat_text(field_id: str, stats: dict) -> str:
@@ -139,7 +124,7 @@ class UnitCard(QWidget):
         column = QVBoxLayout()
         column.setContentsMargins(0, 0, 0, 0)
         column.setSpacing(2)
-        name = _ElidedLabel("") if stable else QLabel("")
+        name = ElidedLabel("") if stable else QLabel("")
         font = name.font()
         font.setBold(True)
         name.setFont(font)

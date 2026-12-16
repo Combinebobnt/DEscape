@@ -15,6 +15,7 @@ from PyQt5.QtWidgets import QCheckBox, QLabel, QLineEdit, QVBoxLayout, QWidget
 
 from descape import settings, trigger_organize
 from descape.viewer_common import status_color
+from descape.viewer_dialogs import set_label_ink
 
 if TYPE_CHECKING:
     from descape.viewer import ViewerWindow
@@ -65,9 +66,13 @@ class TriggerHeaderSettings(QWidget):
         self.error_label = QLabel()
         self.error_label.setObjectName("trigger_header_error")
         self.error_label.setWordWrap(True)
-        self.error_label.setStyleSheet(f"color: {status_color(False, on_tab_page=True)};")
+        self.reink()
         self.error_label.hide()
         layout.addWidget(self.error_label)
+
+    def reink(self) -> None:
+        """Re-derive the error ink; the Settings dialog calls it on a theme change."""
+        set_label_ink(self.error_label, status_color(False, on_tab_page=True))
 
     def detach(self, apply: bool = False) -> None:
         """No further applies: the dialog is closing, or this page is being replaced.

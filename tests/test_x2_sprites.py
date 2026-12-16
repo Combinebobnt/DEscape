@@ -482,6 +482,7 @@ def test_a_window_opened_at_enhanced_turns_the_flag_on(qtbot, monkeypatch, dlc):
 @pytest.mark.parametrize("dlc", [True, False], ids=["dlc", "no-dlc"])
 def test_the_settings_say_whether_the_dlc_was_detected(qtbot, monkeypatch, tmp_path, dlc, ror):
     from descape import game_dataset, games
+    from descape.viewer_dialogs import label_ink
 
     _dlc(monkeypatch, dlc)
     monkeypatch.setattr(unit_sprites, "own_x2_art_installed", lambda game=None: ror and (game or game_dataset.game()) is games.ROR)
@@ -491,7 +492,7 @@ def test_the_settings_say_whether_the_dlc_was_detected(qtbot, monkeypatch, tmp_p
         text = dialog.x2_art_label.text()
         assert ("DLC: detected" in text) is dlc and ("not detected" in text) is not dlc
         assert ("Return of Rome's own high-resolution art" in text) is ror
-        assert bool(dialog.x2_art_label.styleSheet()) is dlc  # green only when detected
+        assert (label_ink(dialog.x2_art_label) is not None) is dlc  # green only when detected
     finally:
         dialog.close()
         conftest.close_window(window)

@@ -623,8 +623,10 @@ def clear_caches() -> None:
 def layered_texture_at(terrain_id: int, layer_id: int, size: int, angled: bool = False):
     """terrain_id's texture at `size` with layer_id lerped over it through its
     layer mask, _layered()'s integer formula over whole arrays: the colour a
-    layered neighbour bleeds, as one texture the native kernel crops
-    (TASK-605). The base texture when the layer texture or mask is missing;
+    layered neighbour bleeds, as one texture, for tools/gen_review_pack.py.
+    Never on the render path: at the finest levels one is 11 MB and 30 ms,
+    so the native kernel lerps per sampled texel instead (BLEND_NEIGHBOUR_LAYER,
+    TASK-031.113). The base texture when the layer texture or mask is missing;
     None with no base, or when the three disagree in shape. Read-only, cached
     under LAYERED_CACHE_BYTES."""
     global _layered_bytes
@@ -704,7 +706,7 @@ def blended_block(key, ox: int, oy: int, tile_px: int, angled: bool = False) -> 
     influence (dst*a + n*(128 - a) + 64) >> 7 with a the mask's
     own-weight alpha (asset_source.get_blend_mask()) and n the neighbour's
     texture, its own layer lerped over it the same way where n_layer is set
-    (layered_texture_at() is the whole of it, for native). Every texture and mask is cropped at THIS tile's
+    (the native kernel's BLEND_NEIGHBOUR_LAYER op, per texel). Every texture and mask is cropped at THIS tile's
     (ox, oy), so a bleed continues the neighbour's own tiles. Integer math
     only, so numpy and native can share the bytes. A missing layer,
     neighbour texture or mask is skipped; None when the own texture is

@@ -1488,3 +1488,41 @@ def test_the_gui_threads_switch_counts_read_where_rusage_thread_exists():
     sw = bz._thread_switches()
     if sys.platform.startswith("linux"):
         assert sw is not None and all(isinstance(v, int) for v in sw)
+
+
+def test_load_ticks_level_samples_pool_timing_and_frames_reach_the_json(margin_recorder):
+    """TASK-674 Step 1: each load-warmer tick's stop reason and GUI CPU, the level warmer's
+    can_start()/centre sample, a pooled chunk's pool timing, and the frame spans."""
+    import json
+    from types import SimpleNamespace
+
+    from descape import perf_trace
+
+    rec, cache, _clock = margin_recorder
+    cache.job = object()
+    results = []
+
+    def load_tick():
+        with perf_trace.where("margin-warm"):
+            results.append(cache.prepare_chunk_job(3, 1, 2))
+        perf_trace.warm_stop("pool-full", 4)
+        return True
+
+    load = SimpleNamespace(tick=load_tick, mip=3, can_start=lambda: False,
+                           _on_result=lambda token, job, *a, **k: perf_trace.warm_worker(9.0, timing=(1, 2, 3, 4, 5)))
+    level = SimpleNamespace(tick=lambda: True)
+    window = SimpleNamespace(_load_warmer=load, _margin_warmer=SimpleNamespace(tick=lambda: False),
+                             _level_warmer=level, _pending_level=lambda: 3, _pending_centre_mip=lambda: 3)
+    rec.watch_margin_warmers(window)
+    window._level_warmer.tick()
+    window._load_warmer.tick()
+    window._load_warmer._on_result(0, results[0], None, 9.0)
+    rec.frames.append(bz.Frame(0.5, 0.52, mip=3, placeholder=True))
+
+    data = json.loads(json.dumps(rec.margin_data([], {})))
+    [tick] = data["load_ticks"]
+    assert (tick["reason"], tick["in_flight"], tick["mip"]) == ("pool-full", 4, 3)
+    assert tick["cpu1"] >= tick["cpu0"] and tick["end"] >= tick["start"]
+    assert [(s["can_start"], s["centre"]) for s in data["level_samples"]] == [(False, 3)]
+    assert data["chunks"][0]["pool"] == [1, 2, 3, 4, 5]
+    assert json.loads(json.dumps(rec.diagnostics()))["frames"] == [[0.5, 0.52, 3, True]]

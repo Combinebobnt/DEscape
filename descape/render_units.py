@@ -565,10 +565,12 @@ def _wall_overrides_and_verdict(scenario) -> tuple[dict[tuple[int, int], float],
 
     Wall shapes alone come from the spliced WallOverrideState
     (descape/wall_override_state.py). A document with tree or id overrides, small
-    and rarely unit-edited, keeps the per-unit_gen memo of the whole walk."""
+    and rarely unit-edited, keeps the per-unit_gen memo of the whole walk; trees
+    count only where legacy_import.remaps_trees() holds, the gate
+    drawn_rotation_overrides() itself reads."""
     if (
         getattr(scenario, "unit_gen", None) is None
-        or legacy_import.applies(scenario)
+        or legacy_import.remaps_trees(scenario)
         or getattr(scenario, "id_map", None) is not None
         or not _walls_owner_free()
     ):

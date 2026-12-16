@@ -174,14 +174,16 @@ def post_to_gui(fn: Callable[[], None]) -> None:
     _result_bridge().done.emit((fn,))
 
 
-def _run_job(deliver, token: int, job, bridge) -> None:
-    """Worker-thread side: the kernel only, then post the result back."""
+def _run_job(deliver, token: int, job, bridge, submitted: float | None = None) -> None:
+    """Worker-thread side: the kernel only, then post the result back with
+    (submit, kernel start, kernel end) for perf_trace.warm_worker()."""
     start = time.perf_counter()
     try:
         outcome = job.run()
     except Exception as exc:  # noqa: BLE001
         outcome = exc
-    bridge.done.emit((deliver, token, job, outcome, (time.perf_counter() - start) * 1000))
+    end = time.perf_counter()
+    bridge.done.emit((deliver, token, job, outcome, (end - start) * 1000, (submitted, start, end)))
 
 
 def _grid_max_chunk_index(cache, mip: int) -> tuple[int, int]:
@@ -453,6 +455,8 @@ class MarginWarmer(_IdleTimerDriver):
         self._defer_deadline: Callable[[], float | None] | None = None
         # (chunk, mask key) waiting on an off-thread layer mask (TASK-031.94), in park order; owed, not drained.
         self._parked: list[tuple[tuple[int, int], tuple[str, int]]] = []
+        # Whether the last tick deferred, for can_start() (TASK-674 D3).
+        self._deferring = False
 
     @property
     def is_active(self) -> bool:
@@ -544,6 +548,7 @@ class MarginWarmer(_IdleTimerDriver):
         self._queue = []
         self._on_drained = None
         self._defer_deadline = None
+        self._deferring = False
         self._unpark()
         self._token += 1
         self._in_flight = []
@@ -587,25 +592,41 @@ class MarginWarmer(_IdleTimerDriver):
 
         A resident level whose unit pack is cold (cache.pack_cold()) gets the
         pack built as one unit of its own, at most once per tick, before the
-        next chunk, so that chunk's atom does not carry the pack build."""
+        next chunk, so that chunk's atom does not carry the pack build.
+
+        Each return reports its reason to perf_trace.warm_stop() (TASK-674)."""
+        result, reason = self._tick()
+        perf_trace.warm_stop(reason, len(self._in_flight))
+        return result
+
+    def can_start(self) -> bool:
+        """Whether a tick now could start a chunk: one queued, a free pool slot
+        (or not pooled), and the last tick did not defer. Read-only: it never
+        asks the defer deadline, which stamps the pending clock (TASK-674 D3)."""
+        if not self._queue or self._deferring:
+            return False
+        return not (self._pooled() and len(self._in_flight) >= WORKERS)
+
+    def _tick(self) -> tuple[bool, str]:
         if self._held_backoff():
-            return True
+            return True, "held"
         if self._overdue_collect():
-            return True
+            return True, "overdue-collect"
 
         if not self._queue:
             if self._in_flight or self._parked:
                 self._stop_timer()
-                return True
-            return self._drained()
+                return True, "empty-queue"
+            return self._drained(), "drained"
         defer, until = self._defers()
+        self._deferring = defer
         if defer:
             global deferrals
             deferrals += 1
             self._set_interval(self._deferral_interval_ms(until))
             with perf_trace.where("margin-warm"):
                 perf_trace.warm_deferred(self._mip)
-            return True
+            return True, "defer"
         if until is not None:
             global deadline_runs
             deadline_runs += 1
@@ -644,7 +665,8 @@ class MarginWarmer(_IdleTimerDriver):
                             self._cache.get_chunk(self._mip, cx, cy)
                         else:
                             self._in_flight.append((cx, cy))
-                            _pool().submit(_run_job, self._on_result, self._token, job, _result_bridge())
+                            _pool().submit(_run_job, self._on_result, self._token, job, _result_bridge(),
+                                           time.perf_counter())
                 except mask_queue.MaskPending as pending:
                     parked = self._park((cx, cy), pending.key)
                 except Exception as exc:  # noqa: BLE001
@@ -659,10 +681,11 @@ class MarginWarmer(_IdleTimerDriver):
         if chunks:
             perf_trace.warm_tick((_now() - start) * 1000, chunks, slowest * 1000)
         if self._queue or self._in_flight or self._parked:
-            if not self._queue or (pooled and len(self._in_flight) >= WORKERS):
+            full = pooled and len(self._in_flight) >= WORKERS
+            if not self._queue or full:
                 self._stop_timer()  # a result or a parked chunk's mask re-arms it
-            return True
-        return self._drained()
+            return True, "empty-queue" if not self._queue else "pool-full" if full else "budget"
+        return self._drained(), "drained"
 
     def _build_pack(self) -> None:
         try:
@@ -737,11 +760,12 @@ class MarginWarmer(_IdleTimerDriver):
 
         return QApplication.instance() is not None
 
-    def _on_result(self, token: int, job, outcome, worker_ms: float) -> None:
+    def _on_result(self, token: int, job, outcome, worker_ms: float, times: tuple = (None, None, None)) -> None:
         """GUI-thread side of a pooled chunk, via the bridge's queued signal."""
         if token != self._token:
             return
         self._in_flight.remove(job.key[1:])
+        install0 = time.perf_counter()
         try:
             if isinstance(outcome, Exception):
                 raise outcome
@@ -749,7 +773,7 @@ class MarginWarmer(_IdleTimerDriver):
                 self._cache.install_chunk(job, outcome)
         except Exception as exc:  # noqa: BLE001
             debug_log.log(f"margin warm: dropped a chunk ({exc!r})", level=debug_log.ERROR)
-        perf_trace.warm_worker(worker_ms)
+        perf_trace.warm_worker(worker_ms, timing=(*times, install0, time.perf_counter()))
         if self._queue:
             self._schedule()
         elif not self._in_flight and not self._parked:

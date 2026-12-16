@@ -8,6 +8,8 @@ default size every row still fits the viewport's width.
 
 from __future__ import annotations
 
+import itertools
+
 import pytest
 
 import conftest
@@ -174,15 +176,6 @@ def test_game_and_mods_never_scroll_sideways(monkeypatch, tmp_path) -> None:
         conftest.close_window(window)
 
 
-def _bump_ui_font_to_max(dialog) -> None:
-    from descape import settings
-
-    dialog.ui_font_size_spin.setValue(settings.UI_FONT_SIZE_MAX)
-    dialog._ui_font_apply_timer.stop()
-    dialog._apply_ui_font()
-    _pump()
-
-
 def test_a_live_ui_font_bump_widens_the_dialog_not_the_page(font_baseline) -> None:
     """The UI font spin lives on this very tab, and a bigger font widens the
     page; the dialog must grow with it rather than scroll sideways."""
@@ -190,7 +183,7 @@ def test_a_live_ui_font_bump_widens_the_dialog_not_the_page(font_baseline) -> No
     try:
         scroll = _shown_appearance(dialog)
         width_before = dialog.width()
-        _bump_ui_font_to_max(dialog)
+        conftest.bump_ui_font_to_max(dialog)
         assert dialog.width() > width_before
         _assert_no_sideways_scroll(scroll)
     finally:
@@ -235,15 +228,80 @@ def test_no_wrapped_label_clips_at_the_minimum_width() -> None:
         conftest.close_window(window)
 
 
-def test_no_wrapped_label_clips_at_the_largest_ui_font(font_baseline) -> None:
-    """GH #405: the largest UI font neither clips a wrapped label nor grows the dialog off a 768 px screen."""
-    from PyQt5.QtWidgets import QScrollArea
+def _overlapping_items(dialog, index: int) -> list[str]:
+    """Consecutive visible items of a scrolled tab's page layout that overlap: stale geometry (TASK-823)."""
+    from PyQt5.QtWidgets import QTabWidget, QVBoxLayout
 
+    from descape.settings_dialog import _VerticalScrollArea
+
+    tabs = dialog.findChild(QTabWidget)
+    tabs.setCurrentIndex(index)
+    _pump()
+    scroll = tabs.widget(index)
+    if not isinstance(scroll, _VerticalScrollArea) or not isinstance(scroll.widget().layout(), QVBoxLayout):
+        return []
+    layout = scroll.widget().layout()
+    items = [layout.itemAt(i) for i in range(layout.count())]
+    shown = [
+        item for item in items
+        if not item.isEmpty() and item.geometry().height() > 0
+        and (item.widget() is None or item.widget().isVisibleTo(scroll.widget()))
+    ]
+    return [
+        f"{tabs.tabText(index)}: item {a.geometry()} overlaps {b.geometry()}"
+        for a, b in itertools.pairwise(shown)
+        if a.geometry().bottom() >= b.geometry().top()
+    ]
+
+
+def _fullest_game_page(monkeypatch, tmp_path) -> None:
+    """The Game page as an install with a profile shows it: a profile, 3 scanned roots, 19 disabled mods."""
+    from descape import content_roots
+
+    roots = [
+        content_roots.ContentRoot(content_roots.KIND_PROFILE, f"Profile {i}", tmp_path / str(i), profile_id=str(i))
+        for i in range(3)
+    ]
+    monkeypatch.setattr(content_roots, "profile_path", lambda *a, **k: tmp_path)
+    monkeypatch.setattr(content_roots, "skipped_mods", lambda _p: [("subscribed", f"mod_{i}") for i in range(19)])
+    monkeypatch.setattr(content_roots, "content_roots", lambda *a, **k: roots)
+
+
+def test_a_live_ui_font_bump_refits_the_fixed_height_lists(font_baseline, monkeypatch, tmp_path) -> None:
+    """TASK-823: Game's scanned-folders list and Mods' art list keep showing their row count after a live bump."""
+    _fullest_game_page(monkeypatch, tmp_path)
     dialog, window = conftest.dialog_and_window()
     try:
         _shown_appearance(dialog)
-        _bump_ui_font_to_max(dialog)
+        before = dialog.profile_roots_list.height()
+        conftest.bump_ui_font_to_max(dialog)
+        for view in (dialog.profile_roots_list, getattr(dialog, "mod_art_list", None)):
+            if view is None:
+                continue
+            row = view.sizeHintForRow(0) if view.count() else view.fontMetrics().height()
+            bar = view.horizontalScrollBar().sizeHint().height()
+            assert view.height() == row * dialog._PROFILE_LIST_ROWS + bar + 2 * view.frameWidth()
+        assert dialog.profile_roots_list.height() > before
+    finally:
+        dialog.accept()  # shown and changed, so a close would ask about the unapplied font (GH #191)
+        conftest.close_window(window)
+
+
+def test_no_wrapped_label_clips_at_the_largest_ui_font(font_baseline, monkeypatch, tmp_path) -> None:
+    """GH #405: the largest UI font neither clips a wrapped label nor grows the dialog off a 768 px screen.
+    The font is bumped from Appearance, then Game opened: that order left Game's layout stale (TASK-823)."""
+    from PyQt5.QtWidgets import QScrollArea
+
+    _fullest_game_page(monkeypatch, tmp_path)
+    dialog, window = conftest.dialog_and_window()
+    try:
+        _shown_appearance(dialog)
+        conftest.bump_ui_font_to_max(dialog)
+        tabs, game = _tab(dialog, "Game")
+        assert _overlapping_items(dialog, game) == []
+        assert tabs.widget(game).verticalScrollBar().maximum() > 0, "Game must outgrow its viewport to test the clip"
         assert _all_clipped_wrapped_labels(dialog) == []
+        assert [line for i in range(tabs.count()) for line in _overlapping_items(dialog, i)] == []
         assert dialog.height() < MAX_MIN_HEIGHT
         tabs, index = _tab(dialog, "Advanced")
         scroll = tabs.widget(index)

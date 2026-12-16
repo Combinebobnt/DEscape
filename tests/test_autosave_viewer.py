@@ -464,6 +464,7 @@ def test_after_use_default_the_next_tick_writes_to_the_config_folder_and_recover
 def test_a_subscribed_pick_is_refused_and_leaves_the_setting(tmp_path, monkeypatch) -> None:
     from descape.settings_dialog import SettingsDialog
     from descape.viewer_common import status_color
+    from descape.viewer_dialogs import label_ink
 
     subscribed = tmp_path / "mods" / "subscribed" / "12345"
     subscribed.mkdir(parents=True)
@@ -475,7 +476,7 @@ def test_a_subscribed_pick_is_refused_and_leaves_the_setting(tmp_path, monkeypat
         assert settings.get_autosave_dir() == ""
         assert not (tmp_path / "config.yaml").exists() or "autosave_dir" not in (tmp_path / "config.yaml").read_text()
         assert "mods/subscribed/" in dialog.autosave_dir_status_label.text()
-        assert status_color(False, on_tab_page=True) in dialog.autosave_dir_status_label.styleSheet()
+        assert label_ink(dialog.autosave_dir_status_label) == status_color(False, on_tab_page=True)
         assert "Autosave folder refused" in window.status_log.toPlainText()
     finally:
         dialog.close()

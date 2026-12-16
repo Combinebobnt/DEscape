@@ -20,7 +20,7 @@ current page's minimum height.
 from __future__ import annotations
 
 from PyQt5.QtCore import QEvent, QSize, Qt
-from PyQt5.QtWidgets import QFrame, QScrollArea, QStackedWidget
+from PyQt5.QtWidgets import QFrame, QScrollArea, QStackedWidget, QStyle, QVBoxLayout, QWidget
 
 
 class PanelScrollArea(QScrollArea):
@@ -37,6 +37,12 @@ class PanelScrollArea(QScrollArea):
         stack.currentChanged.connect(lambda _index: self._fit_stack())
         # A shown bar takes width from the stack, so the minimum width is re-read as it shows and hides.
         self.verticalScrollBar().installEventFilter(self)
+
+    def refit(self) -> None:
+        """Drops the cached size hints here and in with_footer()'s box, so a resizeDocks() right after sees them."""
+        self.updateGeometry()
+        if self.parentWidget() is not None:
+            self.parentWidget().updateGeometry()
 
     def _extra_width(self) -> int:
         # From the geometry, not the bar's visibility: that lags on the first show and would widen
@@ -73,11 +79,25 @@ class PanelScrollArea(QScrollArea):
     def viewportEvent(self, event) -> bool:  # Qt override
         # The stack's own geometry changes (setMinimumWidth on a mode switch) stop at the viewport.
         if event.type() == QEvent.LayoutRequest:
-            self.updateGeometry()
+            self.refit()
             self._fit_stack()
         return super().viewportEvent(event)
 
     def eventFilter(self, watched, event) -> bool:  # Qt override
         if watched is self.verticalScrollBar() and event.type() in (QEvent.Show, QEvent.Hide):
-            self.updateGeometry()
+            self.refit()
         return super().eventFilter(watched, event)
+
+
+def with_footer(scroll: PanelScrollArea, footer: QWidget) -> QWidget:
+    """The dock's widget: `scroll` over a fixed `footer` row (TASK-824, the hover readout), which never scrolls."""
+    box = QWidget()
+    box.setObjectName("panel_box")
+    layout = QVBoxLayout(box)
+    margin = box.style().pixelMetric(QStyle.PM_LayoutLeftMargin)
+    layout.setContentsMargins(0, 0, 0, 0)
+    layout.setSpacing(0)
+    footer.setContentsMargins(margin, 2, margin, 2)
+    layout.addWidget(scroll, stretch=1)
+    layout.addWidget(footer)
+    return box

@@ -495,6 +495,7 @@ class _ViewerRenderMixin(_ViewerLoadWarmMixin):
         self._load_warm_queue = []
         # TASK-031.108 B5: a provisional state never outlives a mutation; its chunks go with it.
         self._pending_view_range = self._pending_entry_view = None
+        self._pending_centre_chunks = self._pending_centre_running = None
         if self._cache is not None:
             self._cache.drop_provisional()
         self._reach_queue = []

@@ -206,7 +206,7 @@ validate them. `testkit/review_pack.py` holds the framing primitives and the
 validation, with no Qt and no rendering; `tests/test_review_pack.py` checks
 it in the full suite (`slow`, like the other tool self-tests).
 
-Three rules the pilot learned the hard way:
+Rules the pilot and later packs learned the hard way:
 
 - **Nothing the reviewer can read may name the artifact or the run.** Not the
   question, not the check id, not the directory the frames sit in. The pilot's
@@ -243,6 +243,11 @@ Three rules the pilot learned the hard way:
   under every inject. A break question asked of the raw frames can be answered
   off that line alone. Ask it of the diff frames, and exclude by name any line
   that also appears in the switched-off frame.
+- **An inject that patches a Python painter records under
+  `composite_backend.use_backend("numpy")`.** The native kernel composites a
+  whole Stepped or Sloped chunk, grid included, without calling it, so a patch
+  made on the live backend records nothing and the inject degrades silently.
+  The grid pack's `--check` fails when its recorder saw no calls.
 - **Every pack brings at least two injects, and they must differ in size.** A
   coarse one proves the reviewer is looking at the right frame; a localized one
   proves it resolves defects at the size actually under review. `--check`

@@ -33,7 +33,7 @@ import gen_review_pack as grp
 import gen_seam_eyeball as seam_eyeball
 import numpy as np
 
-from descape import asset_source, grid_overlay, iso_geometry, render_cache, render_iso, render_paint, render_sloped
+from descape import asset_source, composite_backend, grid_overlay, iso_geometry, render_cache, render_iso, render_paint, render_sloped
 from descape.scenario_io import BLANK_TEMPLATE_PATH, load_map_and_units
 from testkit import review_pack as rp
 from testkit.render_family import set_render_global
@@ -178,7 +178,8 @@ def _recorded_grid():
 
     import pytest
 
-    with pytest.MonkeyPatch.context() as mp:
+    # The native kernel paints the iso grid itself, never calling the patched painters.
+    with composite_backend.use_backend("numpy"), pytest.MonkeyPatch.context() as mp:
         for name, fn in real.items():
             set_render_global(mp, name, recorder(fn))
         yield calls
@@ -364,9 +365,22 @@ def check() -> None:
         failures.append(f"spec: {exc}")
     clean = _frame_images(None)
     again = _frame_images(None)
+    if composite_backend.native is None:
+        print("parity: numpy backend live, kernel parity not checked")
+        reference = clean
+    else:
+        with composite_backend.use_backend("numpy"):
+            reference = _frame_images(None)
     for frame in spec.frames:
         if rp.changed_pixels(clean[frame.id], again[frame.id]).any():
             failures.append(f"frame {frame.id}: two clean captures differ")
+        if not np.array_equal(clean[frame.id], reference[frame.id]):
+            failures.append(f"{frame.id}: the kernel and the numpy path disagree")
+        if _FRAMES[frame.id][4] is not None:
+            with _recorded_grid() as calls:
+                _composite(frame.id, with_units=False, grid_on=True)
+            if not calls:
+                failures.append(f"grid recorder saw no painter calls on {frame.id}")
         try:
             scaled, _f = rp.frame_to_band(clean[frame.id])
             rp.validate_frame_size(scaled.shape[1], scaled.shape[0], frame.id)

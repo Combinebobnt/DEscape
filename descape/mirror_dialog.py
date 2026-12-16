@@ -40,6 +40,7 @@ from descape.mirror_tools import (
 from descape.viewer_common import (
     status_color,
 )
+from descape.viewer_dialogs import set_label_ink
 
 if TYPE_CHECKING:
     from descape.viewer import ViewerWindow
@@ -389,7 +390,7 @@ class MirrorDialog(QDialog):
                 + "".join(f" {part[0].upper()}{part[1:]}." for part in leftovers)
             )
             # On the window, not a tab page. Modal, so a set-time colour is enough.
-            self.summary_label.setStyleSheet(f"color: {status_color(False, on_tab_page=False)};")
+            set_label_ink(self.summary_label, status_color(False, on_tab_page=False))
         else:
             parts = [f"{len(plan.changes)} tile(s) will change"]
             if unit_plan is not None:
@@ -415,7 +416,7 @@ class MirrorDialog(QDialog):
                     parts.append(f"{len(unit_plan.overlapping)} unit cop(ies) overlap the source and {fate}")
             parts.extend(leftovers)
             self.summary_label.setText("; ".join(parts))
-            self.summary_label.setStyleSheet("")
+            set_label_ink(self.summary_label, None)
 
     def _axis_lines(self, mode, n: int):
         """Straight symmetry-axis lines, Flat style only -- Stepped/Sloped's

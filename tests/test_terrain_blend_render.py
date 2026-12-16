@@ -554,31 +554,114 @@ def test_blended_rects_backends_agree(native_kernel, blend_install, monkeypatch,
         assert calls.keys() == {"composite_sloped" if kind == "sloped" else "composite_iso"}, (mip, calls)
 
 
-@pytest.mark.parametrize("kind", ["stepped", "sloped"])
-def test_layered_neighbour_bleeds_compose_natively(native_kernel, blend_install, monkeypatch, kind):  # noqa: F811
-    """A layered neighbour's bleed (TASK-605) reaches the kernel as a virtual
-    texture slot, layered_texture_at(), and composes byte-identically to
-    numpy's per-crop lerp, with no per-tile fallback."""
-    seen = SimpleNamespace(pairs=set(), refused=0)
-    real = native_composite._textures
+def _layer_prefixes(ops: np.ndarray, arrays: list) -> list[tuple[bool, int, bool]]:
+    """(layer slot textured, layer mask id, neighbour base textured) per BLEND_NEIGHBOUR_LAYER op."""
+    triples = ops.reshape(-1, 3).tolist()
+    return [
+        (arrays[slot] is not None, mid, arrays[triples[i + 1][1]] is not None)
+        for i, (kind, slot, mid) in enumerate(triples) if kind == native_composite.BLEND_NEIGHBOUR_LAYER
+    ]
 
-    def spy(tids, tile_px, textures, extra=None, virtual=None):
-        out = real(tids, tile_px, textures, extra, virtual)
-        seen.pairs.update(virtual or ())
-        seen.refused += out is None and bool(virtual)
+
+_LAYERED_CASES = ["all", "no-layer-texture", "no-layer-mask", "alpha-128", "no-neighbour-base"]
+
+
+@pytest.mark.parametrize("case", _LAYERED_CASES)
+@pytest.mark.parametrize("kind", ["stepped", "sloped"])
+@pytest.mark.quick_keep(kind="stepped", case="all")
+@pytest.mark.quick_keep(kind="sloped", case="no-neighbour-base")
+def test_layered_neighbour_bleeds_compose_natively(native_kernel, blend_install, monkeypatch, kind, case):  # noqa: F811
+    """A layered neighbour's bleed (TASK-605) reaches the kernel as a
+    BLEND_NEIGHBOUR_LAYER prefix op, lerped per sampled texel
+    (TASK-031.113), and composes byte-identically to numpy's per-crop lerp
+    with no per-tile fallback, also when its layer texture, its layer mask
+    or its own base is missing, or every alpha keeps the own texel. No
+    whole layered texture is built on the native path (the regression's pin)."""
+    if case == "no-layer-texture":
+        _without_texture(monkeypatch, LAYER_ID)
+    elif case == "no-layer-mask":
+        monkeypatch.setattr(asset_source, "get_terrain_mask_array", _fake(lambda _name: None))
+        asset_source.clear_install_caches()
+    elif case == "alpha-128":
+        flat = np.full((9, 31, asset_source.BLENDOMATIC_TILE_SIZE), 128, dtype=np.uint8)
+        monkeypatch.setattr(asset_source, "get_blendomatic", _fake(lambda: flat))
+        asset_source.clear_install_caches()
+    elif case == "no-neighbour-base":
+        _without_texture(monkeypatch, TERRAIN_IDS[2])
+    prefixes: list = []
+    real = native_composite._blend_tables
+
+    def spy(blend, base_tids, overridden, tile_px, tex_tables, names):
+        out = real(blend, base_tids, overridden, tile_px, tex_tables, names)
+        if out is not None and out is not native_composite.UNCOMPOSABLE:
+            prefixes.extend(_layer_prefixes(out[2], tex_tables[0]))
         return out
 
-    monkeypatch.setattr(native_composite, "_textures", spy)
+    def whole_texture(*_args, **_kwargs):
+        raise AssertionError("layered_texture_at() called on the native path")
+
+    monkeypatch.setattr(native_composite, "_blend_tables", spy)
     scenario = _scenario(kind)
     cache = _blend_cache(kind, scenario)
     lvl = cache._level(0)
     anchors = _anchor_origins(lvl.proj, cache.elevations, [(EDIT_X, EDIT_Y), *_corner_tiles(scenario.map_manager)])
     rects = _rects(cache, 0, anchors)
-    _assert_backends_agree(lambda *r: cache._composite_rect(0, *r), rects)
-    assert any(layer == LAYER_ID for _tid, layer in seen.pairs), f"no layered neighbour bled -- vacuous: {seen.pairs}"
-    assert seen.refused == 0, "a virtual slot sent a rect to numpy"
+    with monkeypatch.context() as patch:
+        patch.setattr(terrain_blend, "layered_texture_at", whole_texture)
+        _assert_backends_agree(lambda *r: cache._composite_rect(0, *r), rects)
+    assert prefixes, "no layered neighbour op reached the kernel -- vacuous"
+    want = {
+        "all": lambda p: p[0] and p[1] >= 0 and p[2],
+        "no-layer-texture": lambda p: not p[0] and p[2],
+        "no-layer-mask": lambda p: p[0] and p[1] < 0 and p[2],
+        "alpha-128": lambda p: p[0] and p[1] >= 0 and p[2],
+        "no-neighbour-base": lambda p: p[0] and p[1] >= 0 and not p[2],
+    }[case]
+    assert any(want(p) for p in prefixes), f"{case}: the case never reached the kernel -- vacuous: {set(prefixes)}"
     calls = _count_native_calls(lambda *r: cache._composite_rect(0, *r), cache.canvas_dims())
     assert calls.keys() == {"composite_sloped" if kind == "sloped" else "composite_iso"}, calls
+
+
+@pytest.mark.parametrize("bad", ["prefix-last", "prefix-then-layer", "prefix-then-prefix"])
+def test_a_layer_prefix_without_its_neighbour_is_refused(native_kernel, blend_install, bad):  # noqa: F811
+    """The kernel's _blend_init refuses a BLEND_NEIGHBOUR_LAYER op that is
+    not immediately followed, in its own spec, by a BLEND_NEIGHBOUR op.
+    _blend_tables never emits one, so the call is hand-made from a real one."""
+    scenario = _scenario("stepped")
+    cache = _blend_cache("stepped", scenario)
+    captured = []
+    with composite_backend.use_backend("native"):
+        real = composite_backend.native
+
+        def recording(*args):
+            if args[13] is not None and not captured:
+                captured.append(args)
+            return real.composite_iso(*args)
+
+        class Recording:
+            def __getattr__(self, name):
+                return recording if name == "composite_iso" else getattr(real, name)
+
+        composite_backend.native = Recording()  # use_backend restores it
+        cache._composite_rect(0, *_rects(cache, 0, _anchor_origins(cache._level(0).proj, cache.elevations,
+                                                                    [(EDIT_X, EDIT_Y)]))[0])
+        assert captured, "no blended composite_iso call -- vacuous"
+        args = list(captured[0])
+        blend = list(args[13])
+        starts = blend[1].tolist()
+        spec = next(i for i in range(len(starts) - 1) if starts[i + 1] - starts[i] >= 2)
+        ops = blend[2].copy().reshape(-1, 3)
+        first, last = starts[spec], starts[spec + 1] - 1
+        if bad == "prefix-last":
+            ops[last] = (native_composite.BLEND_NEIGHBOUR_LAYER, ops[last][1], -1)
+        else:
+            ops[first] = (native_composite.BLEND_NEIGHBOUR_LAYER, ops[first][1], -1)
+            follow = native_composite.BLEND_LAYER if bad == "prefix-then-layer" else native_composite.BLEND_NEIGHBOUR_LAYER
+            ops[first + 1] = (follow, ops[first + 1][1], -1)
+        blend[2] = np.ascontiguousarray(ops.reshape(-1))
+        args[13] = tuple(blend)
+        with pytest.raises(ValueError, match="blend layer prefix without its neighbour"):
+            real.composite_iso(*args)
 
 
 @pytest.mark.parametrize("kind", ["stepped", "sloped"])
@@ -636,29 +719,32 @@ def test_blend_tables_build_one_spec_per_distinct_composing_key(blend_install):
     whose own tid is not the tid its crop reads, and two candidates sharing
     a key. Farm-overridden candidates drop out, and their tids still get
     texture slots."""
-    a, b, c = TERRAIN_IDS[:3]
+    a, b, c, d = TERRAIN_IDS[:4]
     shared = (a, LAYER_ID, ((b, -1, 2, 4),))
-    keys = [None, shared, (c, -1, ((b, -1, 2, 5),)), shared, (b, -1, ((c, -1, 2, 6),))]
+    # b's last key: a layered neighbour c whose layer d is in no other key, so only the entry gives it a slot.
+    keys = [None, shared, (c, -1, ((b, -1, 2, 5),)), shared, (b, -1, ((c, d, 2, 6),))]
     blend = _rect_keys(keys)
     assert blend.ids.tolist() == [terrain_blend.NO_KEY, 0, 1, 0, 2]
     base = np.array([a, a, a, a, b])  # candidate 2's key names c, its crop reads a
-    assert native_composite._blend_extra_tids(blend) == (sorted({LAYER_ID, b, c}), [])
-    assert native_composite._blend_extra_tids(None) == ([], [])
-    _slots, tex_tables, uniq = native_composite._textures(base, 32, True, *native_composite._blend_extra_tids(blend))
+    assert native_composite._blend_extra_tids(blend) == sorted({LAYER_ID, b, c, d})
+    assert native_composite._blend_extra_tids(None) == []
+    _slots, tex_tables, uniq = native_composite._textures(base, 32, True, native_composite._blend_extra_tids(blend))
     slot = {name: i for i, name in enumerate(uniq)}
     cand, starts, ops, masks = native_composite._blend_tables(blend, base, None, 32, tex_tables, uniq)
     assert cand.tolist() == [-1, 0, -1, 0, 1] and cand.dtype == np.int32
-    assert starts.tolist() == [0, 2, 3]
-    kinds_slots = ops.reshape(-1, 3)[:, :2].tolist()
-    assert kinds_slots == [
+    assert starts.tolist() == [0, 2, 4]
+    triples = ops.reshape(-1, 3).tolist()
+    assert [t[:2] for t in triples] == [
         [native_composite.BLEND_LAYER, slot[LAYER_ID]], [native_composite.BLEND_NEIGHBOUR, slot[b]],
-        [native_composite.BLEND_NEIGHBOUR, slot[c]],
+        [native_composite.BLEND_NEIGHBOUR_LAYER, slot[d]], [native_composite.BLEND_NEIGHBOUR, slot[c]],
     ]
-    assert len(masks) == 3
+    # One mask a name: the fixture gives LAYER_ID and d the same layer mask name, so the prefix shares its entry.
+    assert terrain_blend.layer_mask_name(d) == terrain_blend.layer_mask_name(LAYER_ID)
+    assert len(masks) == 3 and triples[2][2] == triples[0][2] >= 0
 
     farm = np.array([False, True, False, True, False])
     cand, starts, _ops, _masks = native_composite._blend_tables(blend, base, farm, 32, tex_tables, uniq)
-    assert cand.tolist() == [-1, -1, -1, -1, 0] and starts.tolist() == [0, 1]
+    assert cand.tolist() == [-1, -1, -1, -1, 0] and starts.tolist() == [0, 2]
     assert native_composite._blend_tables(blend, base, np.ones(5, dtype=bool), 32, tex_tables, uniq) is None
 
 

@@ -294,3 +294,119 @@ def test_chrome_grows_with_the_font_and_the_browse_button_does_not_clip() -> Non
     button.adjustSize()
     assert button.fontMetrics().horizontalAdvance("…") + 4 <= button.width()
     assert _ink_bbox_height(button) > 0
+
+
+def _pump() -> None:
+    from PyQt5.QtWidgets import QApplication
+
+    for _ in range(4):
+        QApplication.processEvents()
+
+
+def _shown_settings(tab_title: str):
+    from PyQt5.QtWidgets import QTabWidget
+
+    dialog, window = conftest.dialog_and_window()
+    tabs = dialog.findChild(QTabWidget)
+    dialog.show()
+    tabs.setCurrentIndex(next(i for i in range(tabs.count()) if tabs.tabText(i) == tab_title))
+    _pump()
+    return dialog, window
+
+
+_STATUS_LABELS = ("install_status_label", "profile_status_label", "autosave_dir_status_label", "x2_art_label")
+
+
+def _status_label_sizes(dialog) -> dict[str, int]:
+    sizes = {name: getattr(dialog, name).font().pointSize() for name in _STATUS_LABELS}
+    sizes["trigger_header_error"] = dialog.trigger_header_settings.error_label.font().pointSize()
+    return sizes
+
+
+def test_inked_status_labels_follow_a_live_font_bump_like_a_fresh_open(monkeypatch, tmp_path) -> None:
+    """TASK-826: a `color:` style sheet froze these at the old size; inked through the palette
+    they match a dialog opened after the bump."""
+    from functools import lru_cache
+
+    from descape import asset_source, unit_sprites
+    from descape.viewer_dialogs import label_ink
+
+    # The DLC as detected (test_x2_sprites' _dlc()), so the x2 art line is inked too.
+    monkeypatch.setattr(unit_sprites, "x2_art_installed", lru_cache(maxsize=1)(lambda: True))
+    monkeypatch.setattr(asset_source, "get_de_install_path", lambda: tmp_path)
+    live, live_window = _shown_settings("Game")
+    fresh = fresh_window = None
+    try:
+        live._set_autosave_dir_status("x", False)
+        assert all(label_ink(getattr(live, name)) is not None for name in _STATUS_LABELS)
+        before = _status_label_sizes(live)
+        conftest.bump_ui_font_to_max(live)
+        fresh, fresh_window = _shown_settings("Game")
+        fresh._set_autosave_dir_status("x", False)
+        after, expected = _status_label_sizes(live), _status_label_sizes(fresh)
+        assert after == expected
+        assert all(after[name] != before[name] for name in after), (before, after)
+    finally:
+        for dialog, window in ((fresh, fresh_window), (live, live_window)):
+            if dialog is not None:
+                dialog.accept()  # shown and changed, so a close would ask about the unapplied font (GH #191)
+                conftest.close_window(window)
+
+
+def test_finds_pattern_error_labels_follow_a_live_font_bump() -> None:
+    from PyQt5.QtWidgets import QApplication
+
+    from descape import find_dialog
+    from descape.viewer_dialogs import apply_ui_font
+
+    dialog = find_dialog.FindDialog()
+    try:
+        dialog.show()
+        _pump()
+        labels = (dialog.objects_tab.pattern_error, dialog.triggers_tab.pattern_error)
+        assert all(label.font().pointSize() != settings.UI_FONT_SIZE_MAX for label in labels)
+        apply_ui_font(QApplication.instance(), "", settings.UI_FONT_SIZE_MAX)
+        _pump()
+        assert [label.font().pointSize() for label in labels] == [settings.UI_FONT_SIZE_MAX] * 2
+    finally:
+        dialog.close()
+
+
+# The colour swatch chip: it has no text to draw, so its frozen font only fixes the chip's height.
+_STYLE_SHEET_ALLOWED = {("settings_dialog.py", "f'background-color: {hex_str};'")}
+
+
+def _style_sheet_args(tree):
+    """(line, argument) of every way a style sheet gets set: the setter, a styleSheet= keyword, setProperty()."""
+    import ast
+
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call):
+            continue
+        attr = getattr(node.func, "attr", None)
+        if attr == "setStyleSheet" and node.args:
+            yield node.lineno, node.args[0]
+        elif attr == "setProperty" and len(node.args) == 2:
+            name = node.args[0]
+            if isinstance(name, ast.Constant) and name.value == "styleSheet":
+                yield node.lineno, node.args[1]
+        for keyword in node.keywords:
+            if keyword.arg == "styleSheet":
+                yield node.lineno, keyword.value
+
+
+def test_no_widget_text_takes_a_style_sheet() -> None:
+    """Any style sheet freezes a widget's font against a live UI font change (TASK-826)."""
+    import ast
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parent.parent / "descape"
+    offenders = []
+    for path in sorted(root.rglob("*.py")):
+        name = path.relative_to(root).as_posix()
+        for line, arg in _style_sheet_args(ast.parse(path.read_text(encoding="utf-8"))):
+            if isinstance(arg, ast.Constant) and arg.value == "":
+                continue
+            if (name, ast.unparse(arg)) not in _STYLE_SHEET_ALLOWED:
+                offenders.append(f"{name}:{line}")
+    assert not offenders, f"colour text with viewer_dialogs.set_label_ink() instead: {offenders}"

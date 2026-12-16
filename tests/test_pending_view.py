@@ -606,3 +606,30 @@ def test_the_provisional_frame_equals_the_settled_frame(drawn_window, monkeypatc
     if revert is None:  # every provisional chunk, whole, is the full level's (here the view's: no ring chunk lands)
         stale = [key for key, data in chunks.items() if cache.get_chunk(*key).tobytes() != data]
         assert not stale, f"provisional chunks differ from the full level's: {stale}"
+
+
+@pytest.mark.gui
+def test_the_centre_entry_is_marked_while_it_runs_and_cleared_on_drain_re_anchor_and_cancel(window) -> None:
+    """TASK-674 D2a: _pending_centre_mip() names the pending level only while its centre entry runs."""
+    level = _cross(window)
+    _provisional(window, level)
+    assert window._load_warmer.mip == level and window._pending_centre_mip() == level
+    centre = window._load_warmer.owed_chunks()
+    view = P._view_chunks(window, level)
+    assert centre and all(_inside(view, (cx, cy, cx, cy)) for cx, cy in centre), "not the centre entry -- vacuous"
+    window._load_warmer.run_to_completion()  # its drain pumps the ring entry
+    assert window._pending_centre_mip() is None and window._pending_centre_running is None
+
+    window._cancel_warms()
+    assert window._pending_centre_running is None and window._pending_centre_chunks is None
+
+
+@pytest.mark.gui
+def test_a_re_anchor_away_clears_the_centre_mark(window) -> None:
+    level = _cross(window)
+    _provisional(window, level)
+    assert window._pending_centre_mip() == level
+    P._set_device_scale(window, SCALE / 4)
+    window.map_view.stop_viewport_poll()
+    window._on_viewport_changed()
+    assert window._pending_centre_running != level and window._pending_centre_mip() != level
