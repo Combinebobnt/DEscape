@@ -127,6 +127,21 @@ _ENUM_TYPES: Mapping[str, type[Enum]] = {
     "VisibilityState": trigger_lists.VisibilityState,
 }
 
+# The game's own labels for an enum whose dropdown differs from the parser's names, in the game's order (GH #402).
+# Measured in the in-game editor (Objects in Area; Remove Object shows the same list); GOING (8) is not offered.
+_GAME_CHOICES: Mapping[str, tuple[tuple[str, int], ...]] = {
+    "ObjectState": (
+        ("Foundation", 0),
+        ("Almost Alive", 1),
+        ("Alive", 2),
+        ("Resource", 3),
+        ("Dying", 4),
+        ("Dead", 5),
+        ("Undead", 6),
+        ("Remove", 7),
+    ),
+}
+
 # Every reference presentation: an id that needs a resolved name shown
 # beside (or in place of) it, rather than a plain int, combo, or unsupported
 # field. Split three ways for 4d's picker (TriggerPanel._build_widget()):
@@ -306,11 +321,14 @@ BUTTON_LOCATION = "ButtonLocation"
 
 
 def enum_choices(presentation: str) -> tuple[tuple[str, int], ...]:
-    """(label, value) pairs for a combo-box presentation, ordered by value.
+    """(label, value) pairs for a combo-box presentation, ordered by value,
+    or the game's own list in the game's order where it has one.
 
     Iterating the class yields canonical members only, so an alias cannot
     produce two rows with the same value.
     """
+    if presentation in _GAME_CHOICES:
+        return _GAME_CHOICES[presentation]
     if presentation == BUTTON_LOCATION:
         # GH #169: the library lists only page 1, under r1c1-style names.
         return tuple((command_buttons.slot_label(value), value) for value in (0, *command_buttons.button_values()))

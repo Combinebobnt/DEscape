@@ -89,6 +89,7 @@ sys.path.insert(0, str(ROOT))
 
 from AoE2ScenarioParser.datasets.object_support import Civilization
 from AoE2ScenarioParser.datasets.techs import TechInfo
+from AoE2ScenarioParser.datasets.trigger_lists import ObjectState
 
 from descape import (
     ai_scripts,
@@ -1094,6 +1095,10 @@ def _unit_refs(m: _Map) -> list[int]:
     return refs or [0]
 
 
+# GH #402: the parser's full ObjectState list, GOING included, keeps the map (and its in-game resave) as before the game's labels.
+_ENUM_VALUES = {"ObjectState": tuple(int(member) for member in ObjectState)}
+
+
 def _field_value(m: _Map, spec: trigger_fields.FieldSpec, default, k: int, trigger_ids: list[int]):
     """A value the spec allows that differs from the vocabulary default, real references where it names one."""
     name, kind, presentation = spec.name, spec.kind, spec.presentation
@@ -1106,7 +1111,8 @@ def _field_value(m: _Map, spec: trigger_fields.FieldSpec, default, k: int, trigg
     if kind == trigger_fields.BOOL:
         return 0 if default == 1 else 1
     if kind == trigger_fields.ENUM:
-        values = [value for _label, value in spec.choices if value != default and value != trigger_fields.UNSET]
+        choices = _ENUM_VALUES.get(presentation) or [value for _label, value in spec.choices]
+        values = [value for value in choices if value != default and value != trigger_fields.UNSET]
         return values[k % len(values)]
     if kind == trigger_fields.REFERENCE:
         if presentation == "Unit":

@@ -833,3 +833,20 @@ def test_unticking_a_differing_allow_in_fog_selection_writes_zero_to_every_entry
     finally:
         window.edit_history.mark_saved()
         window.close()
+
+
+# -- GH #402: Object State shows the game's labels ---------------------------------
+
+
+def test_object_state_shows_the_games_label_and_keeps_an_unlisted_value() -> None:
+    window, indices = _object_list_window("remove_object", {"object_state": 3}, {"object_state": 8})
+    try:
+        panel = window.trigger_panel
+        assert _row_widget(panel, "object_state").currentText() == "Resource (3)"
+        panel.refresh_entries(select=("effect", indices[1]))
+        assert _row_widget(panel, "object_state").currentText() == "unknown (8)"
+        assert not window.edit_history.is_dirty
+        assert _effects0(window)[indices[1]].object_state == 8
+    finally:
+        window.edit_history.mark_saved()
+        window.close()
