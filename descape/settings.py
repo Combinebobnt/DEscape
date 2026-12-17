@@ -2461,6 +2461,16 @@ def set_text_box_lines(key: str, lines: int | None) -> None:
     _save_config(config)
 
 
+def clear_text_box_lines(prefix: str) -> None:
+    """GH #188: delete every stored count whose key starts with `prefix`, in one save; no match writes nothing."""
+    stored = _load_text_box_lines()
+    matched = [key for key in stored if key.startswith(prefix)]
+    for key in matched[:-1]:
+        del stored[key]
+    if matched:
+        set_text_box_lines(matched[-1], None)  # deletes the last and saves the rest once
+
+
 # File > Open Recent. Most-recently-opened first; capped (Settings > General)
 # so the submenu and the config file can't grow forever.
 RECENT_FILES_MIN, RECENT_FILES_MAX, RECENT_FILES_DEFAULT = 1, 50, 10

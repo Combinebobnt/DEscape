@@ -319,6 +319,40 @@ def test_a_compact_grip_drag_re_splits_only_on_release() -> None:
         conftest.close_window(window)
 
 
+def test_reset_text_boxes_re_splits_compact() -> None:
+    """GH #188: a reset shrinks the boxes and Compact re-splits for the shorter form."""
+    settings.set_text_box_lines("trigger.description", 40)
+    window = _bottom_window("compact", 260)
+    try:
+        panel = window.trigger_panel
+        _select(panel, "Trigger", 0)
+        box = _row_widget(panel, "description")
+        assert box.visible_lines() == 40
+        flow = list(panel._compact_flow)
+        panel.reset_text_box_heights()
+        _settle()
+        assert box.visible_lines() == box.VISIBLE_LINES
+        assert panel._compact_flow == panel._compact_columns(panel._form_blocks) != flow, "no re-split"
+    finally:
+        conftest.close_window(window)
+
+
+def test_reset_text_boxes_shrinks_the_game_grid() -> None:
+    settings.set_text_box_lines("trigger.description", 40)
+    window = _bottom_window("game", 260)
+    try:
+        panel = window.trigger_panel
+        _select(panel, "Trigger", 0)
+        assert _row_widget(panel, "description").visible_lines() == 40
+        tall = panel.grid_host.height()
+        panel.reset_text_box_heights()
+        _settle()
+        assert _row_widget(panel, "description").visible_lines() == 6
+        assert panel.grid_host.height() < tall
+    finally:
+        conftest.close_window(window)
+
+
 def test_a_compact_reflow_keeps_the_focused_field() -> None:
     """Moving a widget into a new column takes its focus: the value commits first, and focus comes back."""
     from PyQt5.QtCore import Qt

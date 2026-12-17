@@ -1439,6 +1439,7 @@ class _ViewerToolbarMixin:
         # GH #108: the remove gesture used to live only in the toolbar tooltip.
         self.ruler_hint_label = QLabel(" Right-click a ruler's end to remove it ")
         self.ruler_hint_param_action = param_toolbar.addWidget(self.ruler_hint_label)
+        self._build_text_box_reset(param_toolbar)
 
     def _build_status_bar(self) -> None:
         # TASK-778: left of the permanent widgets, while no install path is set.

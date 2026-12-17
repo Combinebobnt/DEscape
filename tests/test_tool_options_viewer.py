@@ -27,8 +27,8 @@ pytestmark = [
 ]
 
 # Row widgets that are inputs but not tool options, by decision: Target starts on
-# Terrain every launch, and Clear rulers is an action, not a setting.
-EXCLUDED = ("terrain_target_combo", "clear_rulers_button")
+# Terrain every launch, and Clear rulers and Reset text boxes are actions, not settings.
+EXCLUDED = ("terrain_target_combo", "clear_rulers_button", "text_box_reset_button")
 
 
 def _stored(tmp_path: Path):
