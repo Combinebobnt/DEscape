@@ -32,7 +32,7 @@ class plus 30 mixins, one module per area:
 - viewer_options.py: Map Options, Players, AI, Point of View, Disabled
   Objects, Swap Players, Diplomacy and Messages.
 - viewer_tool_state.py: _update_tool_enabled, brush sync, tool options, tool
-  and style selection.
+  and style selection, Reset text boxes.
 - viewer_strokes.py: terrain strokes, shape commit, Convert, the Unit Brush
   and the Eraser.
 - viewer_clone_stamp.py: the Clone Stamp's source, marker query and stroke.

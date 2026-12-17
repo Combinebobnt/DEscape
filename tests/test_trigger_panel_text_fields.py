@@ -471,6 +471,34 @@ def test_a_stored_height_is_applied_kept_across_reselection_and_a_drag_reports_o
         window.close()
 
 
+def test_reset_returns_every_form_box_to_its_default_and_reports_nothing() -> None:
+    """GH #188, docked at a side: the boxes and the form both shrink back. Under the map:
+    test_trigger_detail_bottom_layout.py."""
+    from PyQt5.QtWidgets import QApplication
+
+    window = _triggers_window()
+    try:
+        panel = window.trigger_panel
+        reported = []
+        panel.text_box_lines = {"trigger.description": 20, "trigger.short_description": 12}.get
+        panel.on_text_box_lines = lambda key, lines: reported.append((key, lines))
+        panel.tree.setCurrentItem(panel.tree.topLevelItem(1))
+        panel.tree.setCurrentItem(panel.tree.topLevelItem(0))
+        QApplication.processEvents()
+        assert _row_widget(panel, "description").visible_lines() == 20
+        tall = panel.property_host.minimumHeight()
+
+        panel.reset_text_box_heights()
+        QApplication.processEvents()
+        assert _row_widget(panel, "description").visible_lines() == 6
+        assert _row_widget(panel, "short_description").visible_lines() == 6
+        assert reported == []
+        assert panel.property_host.minimumHeight() < tall
+    finally:
+        window.edit_history.mark_saved()
+        window.close()
+
+
 def test_the_window_wires_text_box_heights_to_settings() -> None:
     """End to end through viewer.py's injection: a saved height builds the
     box, a drag saves the new one, and a double-click reset removes the key

@@ -70,7 +70,7 @@ These apply while a trigger field's Set, Pick or eyedropper button, or the Garri
 - X, Y and Z with several units selected: the arrows, the arrow keys or the wheel move every selected unit by one step.
 - Rotation with several units selected: the arrows or the wheel turn every selected unit by one step.
 - In the Units Inspector, the wheel over an Owner, Unit State or Capture Flag dropdown scrolls the Inspector until you click the dropdown. The mouse wheel dropdowns in **Settings > Keybinds** ignore the wheel.
-- Text boxes in the trigger form and Messages mode: drag the grip on the bottom edge to change the height in whole lines; double-click the grip to reset it.
+- Text boxes in the trigger form and Messages mode: drag the grip on the bottom edge to change the height in whole lines; double-click the grip to reset it, or use **Reset text boxes** on the Tool Options row to reset them all.
 - Filters menu: a click or Space toggles an entry, and the menu stays open.
 - Find and Replace results: Space ticks or unticks the highlighted rows, and right-click offers Tick selected and Untick selected. Double-click a row to centre the map on that object (Objects tab) or open the trigger (Triggers tab). Click a type chip to remove it.
 - Map Analysis, History and Clipboard History: double-click a row to go to that finding, jump to that point in the history, or make that copy (or, on the Prefabs tab, that prefab) the one Paste uses.

@@ -1,9 +1,10 @@
 """ViewerWindow's tool state: enabled state, brush sync, the terrain target, tool options and defaults,
-tool and view selection, terrain style."""
+tool and view selection, terrain style, and Reset text boxes on the Tool Options row."""
 
 from __future__ import annotations
 
 from PyQt5.QtCore import QSignalBlocker
+from PyQt5.QtWidgets import QToolButton
 
 from descape import (
     asset_source,
@@ -683,13 +684,20 @@ class _ViewerToolStateMixin:
         self.ruler_hint_param_action.setVisible(ruler_param_ok)
         self._on_pinned_rulers_changed(self.map_view.pinned_ruler_count())
 
-        self.tool_param_separator_action.setVisible(
+        # GH #188: in Messages and Triggers under any tool; its own separator only after another param.
+        text_box_reset_ok = self.mode in ("messages", "triggers")
+        self.text_box_reset_param_action.setVisible(text_box_reset_ok)
+        self.text_box_reset_button.setEnabled(text_box_reset_ok and has_map)
+
+        other_param_ok = (
             terrain_param_ok or level_param_ok or convert_param_ok or unit_brush_param_ok or eraser_param_ok
             or unit_shape_param_ok or cliff_param_ok or brush_ok or select_param_ok or rect_param_ok
             or beach_param_ok or unrestricted_ok or off_grid_ok or ruler_param_ok or skip_occupied_ok
             or wall_pick_ok or gate_walls_ok or area_param_ok or eyedropper_return_ok or place_random_ok
             or spray_param_ok or replace_flood_ok or clone_param_ok or text_param_ok
         )
+        self.tool_param_separator_action.setVisible(other_param_ok or text_box_reset_ok)
+        self.text_box_reset_separator_action.setVisible(other_param_ok and text_box_reset_ok)
 
         # Stage 3: mode may have just changed which tools are applicable,
         # and the active tool may have just changed which one the More
@@ -698,6 +706,31 @@ class _ViewerToolStateMixin:
         self._apply_toolbar_overflow()
         self._push_area_edit_target()
         self._push_region_movable()  # TASK-448: a mode switch decides whether Ctrl+drag moves a region
+
+    def _build_text_box_reset(self, param_toolbar) -> None:
+        """GH #188's Reset text boxes, last on the Tool Options row (gated in _update_tool_enabled())."""
+        self.text_box_reset_separator_action = param_toolbar.addSeparator()
+        self.text_box_reset_button = QToolButton()
+        self.text_box_reset_button.setText("Reset text boxes")
+        self.text_box_reset_button.setToolTip(
+            "Reset every text box in this mode (Messages, or Trigger Details) to its default height. "
+            "Double-click a box's bottom edge to reset only that one"
+        )
+        self.text_box_reset_button.setEnabled(False)  # re-gated by _update_tool_enabled()
+        self.text_box_reset_button.clicked.connect(self._reset_text_box_heights)
+        self.text_box_reset_param_action = param_toolbar.addWidget(self.text_box_reset_button)
+
+    def _reset_text_box_heights(self) -> None:
+        """Clears the current mode's stored heights in one save, then resets its live boxes."""
+        if self.mode == "messages":
+            settings.clear_text_box_lines("messages.")
+            self.messages_panel.reset_text_box_heights()
+        elif self.mode == "triggers":
+            settings.clear_text_box_lines("trigger.")
+            self.trigger_panel.reset_text_box_heights()
+        else:
+            return
+        self._log_status("Text box heights reset to default")
 
     def _sync_map_view_brush(self) -> None:
         """Pushes the toolbar's current brush size/shape into MapView's

@@ -778,6 +778,14 @@ class _TriggerPanelFormMixin:
         widget.linesCommitted.connect(lambda lines, k=key: self.on_text_box_lines(k, lines))
         widget.linesReset.connect(lambda k=key: self.on_text_box_lines(k, None))
 
+    def reset_text_box_heights(self) -> None:
+        """GH #188: every box in the form back to its default height, in any layout, then one re-fit.
+        Reports nothing; the window clears the stored heights."""
+        for host in (self.property_host, self.grid_host):
+            for box in host.findChildren(_MultiLineEdit):
+                box.set_visible_lines(box.VISIBLE_LINES)
+        self._fit_property_height()
+
     def _connect_spinbox(self, spin, spec, refs) -> None:
         """Report a spinbox's edits. A blank (indeterminate) one leaves that
         state on its first real change, and also commits from editingFinished

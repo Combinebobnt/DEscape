@@ -243,6 +243,12 @@ class MessagesPanel(QWidget):
         self._values[id_field] = STRING_ID_UNSET
         self._on_message_field(id_field, STRING_ID_UNSET)
 
+    def reset_text_box_heights(self) -> None:
+        """GH #188: every box back to its default height. Reports nothing; the window clears the stored heights."""
+        for widget in self._widgets.values():
+            if isinstance(widget, MessageTextEdit):
+                widget.set_visible_lines(widget.VISIBLE_LINES)
+
     # -- read access, for the window and for tests ---------------------------
 
     def current_values(self) -> dict[str, str | int]:
