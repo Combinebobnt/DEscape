@@ -296,7 +296,7 @@ def test_a_default_hiding_field_shows_only_off_its_default() -> None:
     fields = {"object_list_unit_id": _ARCHER, "source_player": 1}
     default_state = _definition("effect", "remove_object").default_attributes["object_state"]
     assert _text("effect", "remove_object", object_state=default_state, **fields) == "P1 Archer"
-    assert _text("effect", "remove_object", object_state=3, **fields) == "P1 Archer, dead"
+    assert _text("effect", "remove_object", object_state=3, **fields) == "P1 Archer, resource"
     attribute = {**fields, "object_attributes": _HIT_POINTS, "operation": 1, "quantity": 5}
     assert _text("effect", "modify_object_attribute", object_filter=0, **attribute) == 'P1 Archer "Hit points" set to 5'
     assert _text("effect", "modify_object_attribute", object_filter=1, **attribute) == 'P1 Archer "Hit points" set to 5, modified'
@@ -462,6 +462,13 @@ def test_selected_objects_with_an_area_read_as_the_objects_by_default() -> None:
     fields = {"source_player": 1, "object_list_unit_id": _ARCHER, "selected_object_ids": [500, 501, 502], **_AREA}
     assert _text("effect", "kill_object", **fields) == "3 selected objects + source player: P1"
     assert settings.TRIGGER_DETAILS_DEFAULTS["selected_with_area"] == Options().selected_with_area
+
+
+def test_object_state_reads_the_games_label() -> None:
+    """GH #402: Objects in Area's 3 is the game's Resource, not the parser's DEAD."""
+    fields = {"quantity": 5, "object_list": _ARCHER, "source_player": 1, **_AREA}
+    assert "resource" in _text("condition", "objects_in_area", object_state=3, **fields)
+    assert "almost alive" in _text("condition", "objects_in_area", object_state=1, **fields)
 
 
 def test_objects_in_area_and_object_attacked_lead_with_the_player() -> None:

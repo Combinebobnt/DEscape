@@ -24,6 +24,7 @@ from descape.scenario_io import BLANK_TEMPLATE_PATH, load_map_and_units, parse_t
 from descape.scenario_write import WriteBlockedError, _compress_bytes, write_scenario
 from descape.trigger_model import TriggerEditModel
 from descape.unit_model import UnitEditModel
+from testkit.zlib_runtime import BYTES_DIFFER, NOT_STOCK_REASON, STOCK_ZLIB, scenario_parts
 
 import conftest
 
@@ -118,10 +119,15 @@ def test_the_target_is_the_newest_version_descape_reads() -> None:
 # -- conversions ----------------------------------------------------------------
 
 
-def test_the_158_blank_converts_to_the_shipped_159_template_byte_for_byte() -> None:
+def test_the_158_blank_converts_to_the_shipped_159_template() -> None:
     result = convert_scenario(load_map_and_units(V158_BLANK))
-    assert result.data == BLANK_TEMPLATE_PATH.read_bytes()
+    assert scenario_parts(result.data) == scenario_parts(BLANK_TEMPLATE_PATH.read_bytes())
     assert (result.units, result.conditions) == (0, 0)
+
+
+@pytest.mark.skipif(not STOCK_ZLIB, reason=NOT_STOCK_REASON)
+def test_the_158_blank_converts_to_the_shipped_159_template_byte_identical() -> None:
+    assert convert_scenario(load_map_and_units(V158_BLANK)).data == BLANK_TEMPLATE_PATH.read_bytes(), BYTES_DIFFER
 
 
 @pytest.mark.parametrize("path", [UNITS, TRIGGERS, FIND_TRIGGERS], ids=lambda p: p.stem)
