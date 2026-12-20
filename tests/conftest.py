@@ -616,6 +616,15 @@ def pytest_addoption(parser):
         "and test_classic_game_root.py (its .dat files), which skip without it.",
     )
     parser.addoption(
+        "--aoede-dir",
+        action="store",
+        default=None,
+        help="An Age of Empires: Definitive Edition install root for the corpus items of "
+        "tests/test_dat45.py (its Data/empires.dat), tests/test_slp_de.py and tests/test_aoede_art.py "
+        "(its Assets/SLP and Assets/Palettes) and tests/test_aoede_tables.py (every generator's "
+        "aoede tables), which skip without it.",
+    )
+    parser.addoption(
         "--corpus-full",
         action="store_true",
         default=False,
@@ -1069,11 +1078,14 @@ def _isolated_settings(tmp_path, monkeypatch):
     monkeypatch.setattr(xs_check, "CACHE_ROOT", tmp_path / "xs_check_cache")
     monkeypatch.delenv(xs_check.ENV_PATH, raising=False)
     xs_check._copied.clear()
-    # TASK-430, TASK-431, TASK-515: nor the 1999 game's, HD Edition's and Age of Empires' derived roots, and a
+    # TASK-430, TASK-431, TASK-515, TASK-688: nor the 1999 game's, HD Edition's, Age of Empires' and AoE:DE's derived roots, and a
     # developer's AOC_INSTALL_PATH, HD_INSTALL_PATH or AOE1_INSTALL_PATH configures nothing here (regen_game_data reads them).
-    from descape import aoe1_content, hd_content, legacy_content
+    from descape import aoe1_content, aoede_content, hd_content, legacy_content
 
-    for recipe, folder in ((legacy_content, "game_roots_cache"), (hd_content, "hd_roots_cache"), (aoe1_content, "aoe1_roots_cache")):
+    for recipe, folder in (
+        (legacy_content, "game_roots_cache"), (hd_content, "hd_roots_cache"), (aoe1_content, "aoe1_roots_cache"),
+        (aoede_content, "aoede_roots_cache"),
+    ):
         monkeypatch.setattr(recipe, "CACHE_ROOT", tmp_path / folder)
         monkeypatch.delenv(recipe.INSTALL_ENV, raising=False)
         recipe.forget_failures()

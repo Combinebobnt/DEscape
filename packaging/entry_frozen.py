@@ -129,6 +129,22 @@ def _self_check() -> int:
             print(f"OK  import {name} (data mod derive)")
         except ImportError as exc:
             failures.append(f"import {name}: {exc!r} (File > Data Mod cannot parse a mod)")
+    # Age of Empires: Definitive Edition's art is LZ4 blocks: round-trip one through the unpacker the draw uses.
+    try:
+        import struct
+
+        import lz4.block
+
+        from descape import slp_de
+
+        payload = b"3.0\x00" + bytes(60)
+        packed = slp_de.PACKED_TAG + struct.pack("<I", len(payload)) + lz4.block.compress(payload, store_size=False)
+        if slp_de.unpack(packed) != payload:
+            failures.append("slp_de.unpack(): round trip changed the bytes")
+        else:
+            print("OK  lz4.block (slp_de.unpack round trip)")
+    except Exception as exc:  # noqa: BLE001 -- report, don't stop the rest of the checks
+        failures.append(f"lz4 / slp_de.unpack(): {exc!r} (Age of Empires: Definitive Edition art cannot load)")
 
     # The structures this repo ships itself (library_compat.REPO_VERSIONS_DIR).
     from descape import scenario_io

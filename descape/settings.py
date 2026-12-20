@@ -2453,12 +2453,26 @@ def set_text_box_lines(key: str, lines: int | None) -> None:
         del stored[key]
     else:
         stored[key] = _clamp_text_box_lines(lines)
+    _save_text_box_lines(stored)
+
+
+def _save_text_box_lines(stored: dict[str, int]) -> None:
     config = _load_config()
     if stored:
         config["text_box_lines"] = dict(stored)
     else:
         config.pop("text_box_lines", None)
     _save_config(config)
+
+
+def clear_text_box_lines(prefix: str) -> None:
+    """GH #188: delete every stored count whose key starts with `prefix`, in one save; no match writes nothing."""
+    stored = _load_text_box_lines()
+    matched = [key for key in stored if key.startswith(prefix)]
+    for key in matched:
+        del stored[key]
+    if matched:
+        _save_text_box_lines(stored)
 
 
 # File > Open Recent. Most-recently-opened first; capped (Settings > General)
@@ -3208,6 +3222,7 @@ REBINDABLE_ACTIONS: list[tuple[str, str, str]] = [
     # GH #160's guide items and web links, in menu order, kept inside the contiguous help_*
     # run so _build_keybinds_tab emits no second "Help" header. F1 is the guide's alone;
     # a config that already binds F1 elsewhere keeps it (_reconcile_load_time_collisions).
+    ("help_find_command", "Find Command…", "Ctrl+Shift+P"),
     ("help_guide", "DEscape Guide", "F1"),
     ("help_keys", "Keyboard and Mouse", ""),
     ("help_web_guide", "AoE2 Scenario Editor Guide", ""),

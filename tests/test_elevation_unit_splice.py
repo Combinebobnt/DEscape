@@ -1369,7 +1369,7 @@ def test_a_brush_9_elevate_stroke_leaves_no_level_stale_after_a_zoom_out_and_bac
     - the notch out shows mip -1 and its paint clears that pending set; the notch back shows mip 0
     - the window keeps its cache and _source_gen never moves
     - no unit walk runs through the notch out; after the notch back the only walks are first builds
-      of levels the zoom's level warm added (mip -2), never a rebuild of mip 0 or -1
+      of levels the zoom's level warm added, never a rebuild of mip 0 or -1
     - after the round trip, both levels' whole canvases equal a fresh numpy cache's"""
     from PyQt5.QtGui import QTransform
     from PyQt5.QtWidgets import QApplication
@@ -1395,6 +1395,7 @@ def test_a_brush_9_elevate_stroke_leaves_no_level_stale_after_a_zoom_out_and_bac
             assert resident == (cx1 - cx0 + 1) * (cy1 - cy0 + 1), f"mip {mip}: {resident} chunks resident"
         before = cache.render_rect(0, 0, *cache.canvas_dims(-1), mip=-1).copy()
         gen = cache._source_gen
+        initial = {mip for mip in cache.mip_levels() if cache.is_level_resident(mip)}
         counts = _call_counts(monkeypatch)
 
         _brush_9_drag(window)
@@ -1410,8 +1411,17 @@ def test_a_brush_9_elevate_stroke_leaves_no_level_stale_after_a_zoom_out_and_bac
         assert cache._source_gen == gen, "a step bumped the gen (wholesale level rebuild)"
         live = {mip: cache.render_rect(0, 0, *cache.canvas_dims(mip), mip=mip) for mip in levels}
         assert not np.array_equal(live[-1], before), "the drag changed nothing at mip -1 -- vacuous"
-        # Before the fresh cache, which walks.
-        built = [mip for mip in cache.mip_levels() if mip not in levels and cache.is_level_resident(mip)]
+        # A warm tick can yield after starting sprites but before installing the neighbour.
+        # A tick never starts a second job, so finish only that walk, not the queue.
+        warmer = window._level_warmer
+        job, mip = warmer._job, warmer._job_mip
+        if job is not None and job.kind == "walk" and mip not in initial:
+            for _ in range(1000):
+                warmer.tick()
+                if warmer._job is not job:
+                    break
+            assert cache.is_level_resident(mip), f"warm did not install mip {mip}"
+        built = [mip for mip in cache.mip_levels() if mip not in initial and cache.is_level_resident(mip)]
         assert counts["building_bboxes"] == len(built) and counts["sprites"] <= len(built), (
             f"unit walks {counts} beyond the first builds of {built}"
         )

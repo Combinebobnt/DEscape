@@ -17,31 +17,17 @@ from collections.abc import Callable
 from typing import TYPE_CHECKING
 
 from PyQt5.QtCore import QEvent, Qt
-from PyQt5.QtWidgets import QAction, QCheckBox, QSpinBox, QToolButton, QWidget
+from PyQt5.QtWidgets import QAction, QCheckBox, QToolButton, QWidget
 
 from descape import cliff_catalog, tool_option_bindings, tool_options
 from descape.spin_boxes import keep_cursor_before_suffix
-from descape.viewer_common import FocusWheelComboBox, KeepOpenMenu
+from descape.viewer_common import FocusWheelComboBox, FocusWheelSpinBox, KeepOpenMenu
 
 if TYPE_CHECKING:
     from descape.viewer import ViewerWindow
 
 # Combos are this many characters wide and the set buttons' text is elided to it, so the labels take the slack (TASK-498).
 CONTROL_CHARS = 14
-
-
-class FocusWheelSpinBox(QSpinBox):
-    """FocusWheelComboBox's rule for a spin box: the wheel scrolls the page until the box has focus."""
-
-    def __init__(self, *args) -> None:
-        super().__init__(*args)
-        self.setFocusPolicy(Qt.StrongFocus)
-
-    def wheelEvent(self, event) -> None:  # Qt override
-        if self.hasFocus():
-            super().wheelEvent(event)
-        else:
-            event.ignore()
 
 
 def unavailable(value: object) -> str:

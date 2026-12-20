@@ -27,6 +27,13 @@ derived root holds for it. A terrain whose `name_2` is unset ("None": the
 forests, Water Bridge, Ice 2, Snow Foundation, Ice Beach) takes its
 `terrain_to_draw` terrain's, one step.
 
+Under --dataset aoede (Age of Empires: Definitive Edition) a terrain's
+texture is its `name_2` template's x1 file under `Assets/SLP`
+(`t_grass_aoe1_<x#>` is `t_grass_aoe1_x1.slp`), named `<x1 stem>.png`, the
+file DEscape's derived root builds from it. A terrain whose `name_2` is
+`None` (the hidden edges, Dirt 11, the impassables) takes its
+`terrain_to_draw` terrain's, one step; one drawing nothing is left out.
+
 Normally run through tools/regen_game_data.py, which also restamps
 tools/game_data_stamp.json.
 """
@@ -123,6 +130,22 @@ def _hd_texture_mapping(terrains, available: set[str]) -> tuple[dict[str, str], 
     return mapping, missing
 
 
+def _aoede_texture_mapping(terrains, art) -> tuple[dict[str, str], list[tuple[int, str, str]]]:
+    """_texture_mapping() for AoE:DE: "<x1 stem>.png" for each enabled terrain whose drawn stem the
+    install's Assets/SLP holds (`art`, a NamedSlpFolder; _aoede_art.texture_stems(), which the
+    compatibility record also lists): the PNG DEscape's derived root builds from it."""
+    import _aoede_art
+
+    held = _aoede_art.texture_stems(terrains, art)
+    mapping = {str(i): f"{stem}.png" for i, stem in held.items()}
+    missing: list[tuple[int, str, str]] = []
+    for i, t in enumerate(terrains):
+        stem = _aoede_art.terrain_stem(terrains, t) if t.enabled else None
+        if stem is not None and i not in held:
+            missing.append((i, t.name.strip(), stem))
+    return mapping, missing
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
@@ -147,6 +170,12 @@ def main() -> None:
         except FileNotFoundError as exc:
             raise SystemExit(f"Not found: {exc}") from None
         found = True
+    elif args.dataset in _game_root.NAMED_SLP_ART:
+        try:
+            tex_dir = _game_root.named_slp_art(args.aoe2de_root, args.dataset)
+        except FileNotFoundError as exc:
+            raise SystemExit(f"Not found: {exc}") from None
+        found = True
     elif args.dataset == _game_root.HD:
         tex_dir = args.aoe2de_root / "resources/_common/terrain/textures"
         found = tex_dir.is_dir()
@@ -164,6 +193,8 @@ def main() -> None:
         mapping, missing = _classic_texture_mapping(
             terrains, set(tex_dir.ids("slp")), through=args.dataset in _DRAWS_THROUGH
         )
+    elif args.dataset in _game_root.NAMED_SLP_ART:
+        mapping, missing = _aoede_texture_mapping(terrains, tex_dir)
     elif args.dataset == _game_root.HD:
         names = (f.name.casefold() for f in tex_dir.iterdir())
         available = {name[: -len(_HD_TEXTURE_SUFFIX)] for name in names if name.endswith(_HD_TEXTURE_SUFFIX)}

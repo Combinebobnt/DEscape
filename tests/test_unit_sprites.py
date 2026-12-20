@@ -505,6 +505,20 @@ def test_variant_index_ignores_rotation_for_a_single_frame_graphic(rotation):
     assert unit_sprites.variant_index(rotation, 1) == 0
 
 
+@pytest.mark.parametrize(("offset", "variants", "file_frames", "stored", "frame"), [
+    (6, 12, 27, 11.0, 17),  # Spruce Green, frames 6..17 of the shared AoE:DE spruce file
+    (6, 12, 27, 13.0, 7),  # past its run: wraps inside it, never Fir Red's 18..23
+    (8, 8, 16, 11.0, 11),  # Tree Oak 56's stored 11 (one corpus placement), not frame 19 past the file
+    (0, 8, 16, 11.0, 3),  # Tree Oak 144, the run starting the same file: never Oak 56's 8..15
+])
+def test_a_variant_run_inside_a_shared_file_wraps_within_its_own_variants(offset, variants, file_frames, stored, frame):
+    entry = {
+        "file_name": "n_all_x1", "angle_count": variants, "frame_count": 1,
+        "variant_count": variants, "frame_offset": offset, "rotation_is_variant": True,
+    }
+    assert unit_sprites._dispatch(entry, stored, None, None, 0, True, lambda: file_frames) == frame
+
+
 def test_the_zero_offset_never_reaches_the_variant_path():
     """By construction, not because it is skipped at angle_count 5.
 

@@ -1855,23 +1855,38 @@ def test_the_refresh_runs_once_per_view_change_and_its_repaint_does_not_loop() -
 
 _LABEL_DPR_SCRIPT = """
 import sys, tempfile
+print("startup", file=sys.stderr)
 from pathlib import Path
 sys.path[:0] = ["tests", "."]
 from testkit import qt_window, settings_isolation
 qt_window.ensure_qapp()
 settings_isolation.isolate_settings(Path(tempfile.mkdtemp(prefix="labels_dpr_")))
 import test_trigger_overlay_viewer as t
-window = t._window()
-try:
+from PyQt5 import sip
+from descape import app_shutdown, composite_backend
+
+def compare_labels(window):
     view = window.map_view
     labels = t._label_cluster(window)
     print("DPR", view.viewport().devicePixelRatioF())
     print("MODES", sorted({int(label.cacheMode()) for label in labels}))
     mode = labels[0].cacheMode()
     for step in (*t._notch_steps(), (37, 11)):
+        print("comparing", step, file=sys.stderr)
         print("RESULT", t._cached_vs_direct(view, step, mode, labels))
+
+print("creating window", composite_backend.describe(), file=sys.stderr)
+window = t._window()
+try:
+    print("window created", file=sys.stderr)
+    compare_labels(window)
 finally:
+    print("closing window", file=sys.stderr)
     t.conftest.close_window(window)
+    print("window closed", file=sys.stderr)
+    # Delete the window graph before PyQt walks its wrappers at interpreter exit.
+    app_shutdown.shutdown(window)
+    assert sip.isdeleted(window), "window still alive at interpreter exit"
 """
 
 
@@ -1891,9 +1906,16 @@ def test_labels_cache_at_dpr_2_and_paint_direct_at_1_5(scale) -> None:
     child_env = dict(os.environ, QT_QPA_PLATFORM="offscreen", QT_SCALE_FACTOR=scale)
     child_env.pop("QT_AUTO_SCREEN_SCALE_FACTOR", None)
     proc = subprocess.run(
-        [sys.executable, "-c", _LABEL_DPR_SCRIPT], cwd=root, env=child_env, capture_output=True, text=True, timeout=300, check=False
+        [sys.executable, "-u", "-X", "faulthandler", "-c", _LABEL_DPR_SCRIPT],
+        cwd=root,
+        env=child_env,
+        capture_output=True,
+        text=True,
+        timeout=300,
+        check=False,
     )
-    assert proc.returncode == 0, proc.stderr[-2000:]
+    if proc.returncode:
+        pytest.fail(f"DPR {scale} child returned {proc.returncode}\nstdout:\n{proc.stdout}\nstderr:\n{proc.stderr}")
     lines = proc.stdout.splitlines()
     assert f"DPR {float(scale)}" in lines, proc.stdout
     cached = scale == "2"

@@ -42,6 +42,8 @@ PLACEHOLDER_STUCK_MS = 1500
 
 # The pending level's warm chain keeps its pack derive (TASK-031.91 A1's control arm, bench --pending-pack).
 PENDING_CHAIN_PACK = False
+# One repaint when a non-resident pending level's view is ready (TASK-674, bench --no-pending-ready-repaint).
+PENDING_READY_REPAINT = True
 
 
 # Above this many dirty tiles, Stepped mode's own _apply_dirty() path (per-
@@ -70,6 +72,8 @@ _FLAT_EVICT_RATIO = 1.0
 
 class _ViewerRenderMixin(_ViewerLoadWarmMixin):
     """ViewerWindow's render pipeline (viewer.py's docstring has the split's rules)."""
+
+    _provisional_repaint_mip: int | None = None
 
     def _apply_dirty(self, dirty_indices, deferred: list | None = None, patched: list | None = None) -> bool:
         """Repaints exactly the given tile indices -- the incremental path
@@ -495,6 +499,7 @@ class _ViewerRenderMixin(_ViewerLoadWarmMixin):
         self._load_warm_queue = []
         # TASK-031.108 B5: a provisional state never outlives a mutation; its chunks go with it.
         self._pending_view_range = self._pending_entry_view = None
+        self._provisional_repaint_mip = None
         self._pending_centre_chunks = self._pending_centre_running = None
         if self._cache is not None:
             self._cache.drop_provisional()
@@ -624,7 +629,10 @@ class _ViewerRenderMixin(_ViewerLoadWarmMixin):
         level is always resident."""
         item = self.map_view._canvas_item
         mip = None if item is None else item.pending_mip()
-        if mip is None or not self._cache.is_level_resident(mip):
+        if mip is None:
+            return
+        resident = self._cache.is_level_resident(mip)
+        if not resident and (not PENDING_READY_REPAINT or self._provisional_repaint_mip == mip):
             return
         target = self.map_view.viewport_chunk_target()
         rect = self.map_view._current_scene_rect()
@@ -632,6 +640,13 @@ class _ViewerRenderMixin(_ViewerLoadWarmMixin):
             return
         if not item.view_ready(mip, rect, self.map_view.view_device_scale()):
             return
+        if not resident:
+            # Show the cached centre without waiting for the offscreen ring or settling the level.
+            self._provisional_repaint_mip = mip
+            item.update()
+            perf_trace.level_event("provisional-paint", mip, 0.0)
+            return
+        self._provisional_repaint_mip = None
         item.refine(mip)
         perf_trace.level_event("refine", mip, 0.0)
         # A lapsed level's entry held while this one was pending runs now, not after its backoff.
@@ -733,6 +748,7 @@ class _ViewerRenderMixin(_ViewerLoadWarmMixin):
         pack_skip = ()
         view_job, view_ready = None, False
         # TASK-031.108 B5: leaving the level the last view job was for drops its provisional state.
+        self._provisional_repaint_mip = None
         self._leave_pending_view(anchor if self._pending_level() == anchor else None)
         if self._pending_level() == anchor:
             # D6: the level a placeholder waits on warms first and alone; refine re-arms the rest.

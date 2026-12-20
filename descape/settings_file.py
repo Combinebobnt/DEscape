@@ -169,6 +169,7 @@ LOCAL_KEYS: dict[str, str] = {
     "aoc_install": "the Age of Kings / The Conquerors install path",
     "hd_install": "the Age of Empires II: HD Edition install path",
     "aoe1_install": "the Age of Empires install path",
+    "aoede_install": "the Age of Empires: Definitive Edition install path",
     "autosave_dir": "a folder path",
     "recent_files": "this machine's recently opened files",
     "new_map": "the New Map dialog's last choices",

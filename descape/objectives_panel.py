@@ -22,7 +22,6 @@ from PyQt5.QtWidgets import (
     QAbstractItemView,
     QApplication,
     QButtonGroup,
-    QComboBox,
     QDialog,
     QDialogButtonBox,
     QFrame,
@@ -66,6 +65,7 @@ from descape.objectives_model import (
     orders_after_move,
     renumbered,
 )
+from descape.viewer_common import FocusWheelComboBox
 
 COL_ORDER, COL_HEADER, COL_OBJECTIVE, COL_SCREEN, COL_MUTE, COL_PREVIEW, COL_SHORT, COL_TRIGGER = range(8)
 # The eye column's header icon, from icon_art's artwork.
@@ -407,7 +407,7 @@ class ObjectivesPanel(QWidget):
         buttons.addWidget(_kept_together(self.up_button, self.down_button))
         buttons.addWidget(self.renumber_button)
 
-        self.place_combo = QComboBox()
+        self.place_combo = FocusWheelComboBox()
         for place, label in PLACES:
             self.place_combo.addItem(label, place)
         self.place_combo.setToolTip(
@@ -428,7 +428,7 @@ class ObjectivesPanel(QWidget):
         preview_row.addWidget(_kept_together(QLabel("Preview:"), self.place_combo))
         preview_row.addWidget(self.all_radio)
         preview_row.addWidget(self.start_radio)
-        self.variable_combo = QComboBox()
+        self.variable_combo = FocusWheelComboBox()
         for mode, label in VARIABLE_MODES:
             self.variable_combo.addItem(label, mode)
         self.variable_combo.setToolTip(

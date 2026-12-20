@@ -30,7 +30,17 @@ from __future__ import annotations
 from PyQt5.QtGui import QKeySequence
 from PyQt5.QtWidgets import QAction, QActionGroup, QLabel, QMenu
 
-from descape import debug_log, dynamic_key_actions, macro, macro_dialogs, macro_keybinds, macro_store, macro_transform, settings
+from descape import (
+    command_refusal,
+    debug_log,
+    dynamic_key_actions,
+    macro,
+    macro_dialogs,
+    macro_keybinds,
+    macro_store,
+    macro_transform,
+    settings,
+)
 
 _RECORD_TIP = "Start recording your terrain edits as a macro; choose it again to stop and save"
 _RUN_TIP = "Run the current macro at the hovered tile, as one undo step"
@@ -191,20 +201,22 @@ def refresh_rows(window) -> None:
             tip += f"; key {QKeySequence(key).toString(QKeySequence.NativeText)}"
         row.setToolTip(f"{tip} (unavailable: {reason})" if reason else tip)
         row.setEnabled(not reason)
+        row.setData(macro_keybinds.action_id(mac.name))  # Find Command's id for the row
+        command_refusal.tip_explains(row)
         row.triggered.connect(lambda _checked=False, m=mac: _run_row(window, m))
         menu.addAction(row)
     if not macros:
         empty = QAction(_NO_MACROS_TEXT, window)
         empty.setToolTip(_NO_MACROS_TIP)
         empty.setEnabled(False)
-        menu.addAction(empty)
+        menu.addAction(command_refusal.not_a_command(empty))
     if failures:
         menu.addSeparator()
         noun = "file" if len(failures) == 1 else "files"
         summary = QAction(f"{len(failures)} macro {noun} could not be read", window)
         summary.setToolTip("Manage Macros… lists each one and why")
         summary.setEnabled(False)
-        menu.addAction(summary)
+        menu.addAction(command_refusal.not_a_command(summary))
 
 
 def _run_by_stem(window, stem: str) -> None:

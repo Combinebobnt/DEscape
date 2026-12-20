@@ -31,6 +31,8 @@ from descape.constant_picker import CatalogLineEdit
 from descape.value_picker import PickerItem, ValueLineEdit
 from descape.viewer_common import (
     TOOL_EYEDROPPER,
+    FocusWheelComboBox,
+    FocusWheelDoubleSpinBox,
     IndeterminateDoubleSpinBox,
     _fit_combo_width,
     _IndeterminateMixin,
@@ -494,7 +496,7 @@ class _TriggerPanelFieldsMixin:
         known = widget.group_of(value) if isinstance(value, int) and not isinstance(value, bool) else ""
         # The value's own kind, else this selection's last choice, else the picker's default category.
         current = known or self._list_types.get(spec.name) or trigger_fields.CATALOG_PRESENTATIONS[spec.presentation].default_category
-        combo = QComboBox()
+        combo = FocusWheelComboBox()
         _fit_combo_width(combo)
         combo.addItems(object_catalog.OBJECT_CATEGORIES)
         combo.setCurrentText(current)
@@ -557,7 +559,7 @@ class _TriggerPanelFieldsMixin:
         instead of forcing the form into horizontal overflow.
         """
         indeterminate = value is trigger_fields.MIXED
-        widget = QComboBox()
+        widget = FocusWheelComboBox()
         self._add_differs_item(widget, indeterminate)
         widget.addItem("(unset)", trigger_fields.UNSET)
         manager = self._manager()
@@ -603,7 +605,7 @@ class _TriggerPanelFieldsMixin:
         """_trigger_spinbox()'s float counterpart, for quantity_float: same
         unset sentinel, same keyboard tracking off."""
         indeterminate = value is trigger_fields.MIXED
-        spin = IndeterminateDoubleSpinBox() if indeterminate else QDoubleSpinBox()
+        spin = IndeterminateDoubleSpinBox() if indeterminate else FocusWheelDoubleSpinBox()
         spin.setDecimals(3)
         spin.setRange(trigger_fields.UNSET, 2**31 - 1)
         spin.setSpecialValueText("(unset)")

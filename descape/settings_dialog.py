@@ -48,7 +48,6 @@ from PyQt5.QtWidgets import (
     QRadioButton,
     QScrollArea,
     QSlider,
-    QSpinBox,
     QStyle,
     QTabWidget,
     QVBoxLayout,
@@ -80,6 +79,10 @@ from descape.tool_defaults_page import ToolDefaultsPage
 from descape.trigger_details_page import TriggerDetailsPage
 from descape.trigger_header_settings import TriggerHeaderSettings
 from descape.viewer_common import (
+    FocusWheelComboBox,
+    FocusWheelMixin,
+    FocusWheelSlider,
+    FocusWheelSpinBox,
     LabelFitButton,
     NoWheelComboBox,
     _sync_hi_res,
@@ -150,7 +153,7 @@ class _TextWidthButton(LabelFitButton):
         return self.minimumSizeHint()
 
 
-class _FontPicker(QFontComboBox):
+class _FontPicker(FocusWheelMixin, QFontComboBox):
     """Its minimum is about 12 characters, not the longest installed family, so a long
     name is cut off in the closed box; the open list still shows each name whole (TASK-498)."""
 
@@ -317,7 +320,7 @@ class SettingsDialog(_SettingsDialogApplyMixin, _ElevStepRowsMixin, _GameTabMixi
         layout.addWidget(self.trigger_rename_double_click_check)
         recent_row = QHBoxLayout()
         recent_row.addWidget(QLabel("Recent files kept:"))
-        self.max_recent_files_spin = QSpinBox()
+        self.max_recent_files_spin = FocusWheelSpinBox()
         self.max_recent_files_spin.setRange(settings.RECENT_FILES_MIN, settings.RECENT_FILES_MAX)
         self.max_recent_files_spin.setValue(settings.get_max_recent_files())
         self.max_recent_files_spin.setToolTip("How many scenarios File > Open Recent lists")
@@ -569,7 +572,7 @@ class SettingsDialog(_SettingsDialogApplyMixin, _ElevStepRowsMixin, _GameTabMixi
         theme_grid = QGridLayout()
         theme_grid.setColumnStretch(2, 1)
         theme_grid.addWidget(QLabel("Theme:"), 0, 0)
-        self.theme_combo = QComboBox()
+        self.theme_combo = FocusWheelComboBox()
         for theme_id in themes.THEME_CHOICES:
             self.theme_combo.addItem(themes.theme_label(theme_id), theme_id)
         self.theme_combo.setToolTip(
@@ -616,7 +619,7 @@ class SettingsDialog(_SettingsDialogApplyMixin, _ElevStepRowsMixin, _GameTabMixi
         ui_font_grid.addWidget(QLabel("UI font:"), 0, 0)
         app_font = QApplication.instance().font()
         self.ui_font_combo = _FontPicker()
-        self.ui_font_size_spin = QSpinBox()
+        self.ui_font_size_spin = FocusWheelSpinBox()
         self.ui_font_size_spin.setRange(settings.UI_FONT_SIZE_MIN, settings.UI_FONT_SIZE_MAX)
         self.ui_font_size_spin.setSuffix(" pt")
         keep_cursor_before_suffix(self.ui_font_size_spin)
@@ -647,7 +650,7 @@ class SettingsDialog(_SettingsDialogApplyMixin, _ElevStepRowsMixin, _GameTabMixi
 
         toolbar_style_row = QHBoxLayout()
         toolbar_style_row.addWidget(QLabel("Toolbar buttons:"))
-        self.toolbar_style_combo = QComboBox()
+        self.toolbar_style_combo = FocusWheelComboBox()
         for style_id, style_label in settings.TOOLBAR_STYLES:
             self.toolbar_style_combo.addItem(style_label, style_id)
         self.toolbar_style_combo.setCurrentIndex(self.toolbar_style_combo.findData(settings.get_toolbar_style()))
@@ -678,7 +681,7 @@ class SettingsDialog(_SettingsDialogApplyMixin, _ElevStepRowsMixin, _GameTabMixi
 
         quality_row = QHBoxLayout()
         quality_row.addWidget(QLabel("Graphics quality:"))
-        self.graphics_quality_slider = QSlider(Qt.Horizontal)
+        self.graphics_quality_slider = FocusWheelSlider(Qt.Horizontal)
         self.graphics_quality_slider.setRange(settings.GRAPHICS_QUALITY_MIN, settings.GRAPHICS_QUALITY_MAX)
         self.graphics_quality_slider.setTickInterval(1)
         self.graphics_quality_slider.setTickPosition(QSlider.TicksBelow)
@@ -715,7 +718,7 @@ class SettingsDialog(_SettingsDialogApplyMixin, _ElevStepRowsMixin, _GameTabMixi
 
         pan_row = QHBoxLayout()
         pan_row.addWidget(QLabel("Pan speed:"))
-        self.pan_speed_slider = QSlider(Qt.Horizontal)
+        self.pan_speed_slider = FocusWheelSlider(Qt.Horizontal)
         self.pan_speed_slider.setRange(settings.PAN_SPEED_MIN, settings.PAN_SPEED_MAX)
         self.pan_speed_slider.setTickInterval(200)
         self.pan_speed_slider.setTickPosition(QSlider.TicksBelow)
@@ -742,7 +745,7 @@ class SettingsDialog(_SettingsDialogApplyMixin, _ElevStepRowsMixin, _GameTabMixi
 
         wall_row = QHBoxLayout()
         wall_row.addWidget(QLabel("Wall opacity:"))
-        self.wall_opacity_slider = QSlider(Qt.Horizontal)
+        self.wall_opacity_slider = FocusWheelSlider(Qt.Horizontal)
         self.wall_opacity_slider.setRange(view_layers.WALL_OPACITY_MIN_PCT, view_layers.WALL_OPACITY_MAX_PCT)
         self.wall_opacity_slider.setTickInterval(10)
         self.wall_opacity_slider.setTickPosition(QSlider.TicksBelow)
@@ -775,7 +778,7 @@ class SettingsDialog(_SettingsDialogApplyMixin, _ElevStepRowsMixin, _GameTabMixi
 
         font_row = QHBoxLayout()
         font_row.addWidget(QLabel("Ruler label size:"))
-        self.ruler_label_font_spin = QSpinBox()
+        self.ruler_label_font_spin = FocusWheelSpinBox()
         self.ruler_label_font_spin.setRange(settings.RULER_LABEL_FONT_PX_MIN, settings.RULER_LABEL_FONT_PX_MAX)
         self.ruler_label_font_spin.setSuffix(" px")
         keep_cursor_before_suffix(self.ruler_label_font_spin)
@@ -787,7 +790,7 @@ class SettingsDialog(_SettingsDialogApplyMixin, _ElevStepRowsMixin, _GameTabMixi
 
         distance_tick_font_row = QHBoxLayout()
         distance_tick_font_row.addWidget(QLabel("Distance ticks label size:"))
-        self.distance_tick_font_spin = QSpinBox()
+        self.distance_tick_font_spin = FocusWheelSpinBox()
         self.distance_tick_font_spin.setRange(
             settings.DISTANCE_TICK_FONT_PX_MIN, settings.DISTANCE_TICK_FONT_PX_MAX
         )
@@ -809,7 +812,7 @@ class SettingsDialog(_SettingsDialogApplyMixin, _ElevStepRowsMixin, _GameTabMixi
         # GH #100: where each stacked-unit count badge sits on its tile.
         stack_badge_row = QHBoxLayout()
         stack_badge_row.addWidget(QLabel("Stacked-unit badge position:"))
-        self.stack_badge_position_combo = QComboBox()
+        self.stack_badge_position_combo = FocusWheelComboBox()
         for position_id, position_label in settings.STACK_BADGE_POSITIONS:
             self.stack_badge_position_combo.addItem(position_label, position_id)
         self.stack_badge_position_combo.setCurrentIndex(
@@ -823,7 +826,7 @@ class SettingsDialog(_SettingsDialogApplyMixin, _ElevStepRowsMixin, _GameTabMixi
         # GH #195: the favorites star in the Units catalog and the Favorite Objects window.
         favorite_star_row = QHBoxLayout()
         favorite_star_row.addWidget(QLabel("Favorite star:"))
-        self.favorite_star_combo = QComboBox()
+        self.favorite_star_combo = FocusWheelComboBox()
         for style_id, style_label in settings.FAVORITE_STAR_STYLES:
             self.favorite_star_combo.addItem(style_label, style_id)
         self.favorite_star_combo.setToolTip("How the Units catalog and the Favorite Objects window mark a favorite")
@@ -836,7 +839,7 @@ class SettingsDialog(_SettingsDialogApplyMixin, _ElevStepRowsMixin, _GameTabMixi
         # GH #161: the Terrain-mode grid's swatch size. Not in a theme file, so not in _refresh_appearance_widgets.
         terrain_grid_row = QHBoxLayout()
         terrain_grid_row.addWidget(QLabel("Terrain grid swatch size:"))
-        self.terrain_grid_swatch_combo = QComboBox()
+        self.terrain_grid_swatch_combo = FocusWheelComboBox()
         for px in settings.TERRAIN_GRID_SWATCH_SIZES:
             self.terrain_grid_swatch_combo.addItem(f"{px} px", px)
         self.terrain_grid_swatch_combo.setCurrentIndex(
@@ -851,7 +854,7 @@ class SettingsDialog(_SettingsDialogApplyMixin, _ElevStepRowsMixin, _GameTabMixi
         # GH #387: Trigger Details docked above or below the map. Not in a theme file either.
         trigger_details_row = QHBoxLayout()
         trigger_details_row.addWidget(QLabel("Trigger Details under the map:"))
-        self.trigger_details_layout_combo = QComboBox()
+        self.trigger_details_layout_combo = FocusWheelComboBox()
         for layout_id, layout_label in settings.TRIGGER_DETAILS_BOTTOM_LAYOUTS:
             self.trigger_details_layout_combo.addItem(layout_label, layout_id)
         self.trigger_details_layout_combo.setCurrentIndex(
@@ -910,7 +913,7 @@ class SettingsDialog(_SettingsDialogApplyMixin, _ElevStepRowsMixin, _GameTabMixi
 
     @staticmethod
     def _stop_slider(stop_count: int, index: int) -> QSlider:
-        slider = QSlider(Qt.Horizontal)
+        slider = FocusWheelSlider(Qt.Horizontal)
         slider.setRange(1, stop_count)
         slider.setTickInterval(1)
         slider.setTickPosition(QSlider.TicksBelow)
@@ -923,7 +926,7 @@ class SettingsDialog(_SettingsDialogApplyMixin, _ElevStepRowsMixin, _GameTabMixi
     def _blend_slider(value: int) -> QSlider:
         """Every value in the range, not a stop ladder. The ticks are only a
         landmark for the invisible centre; dragging still lands anywhere."""
-        slider = QSlider(Qt.Horizontal)
+        slider = FocusWheelSlider(Qt.Horizontal)
         slider.setRange(grid_overlay.BLEND_MIN, grid_overlay.BLEND_MAX)
         slider.setTickInterval(grid_overlay.BLEND_MAX // 2)
         slider.setTickPosition(QSlider.TicksBelow)
@@ -1008,7 +1011,7 @@ class SettingsDialog(_SettingsDialogApplyMixin, _ElevStepRowsMixin, _GameTabMixi
         label = next(text for gid, text, _default in settings.OVERLAY_OPACITIES if gid == group_id)
         grid.addWidget(QLabel(label), row, 0)
 
-        slider = QSlider(Qt.Horizontal)
+        slider = FocusWheelSlider(Qt.Horizontal)
         slider.setObjectName(f"overlay_opacity_{group_id}")
         slider.setRange(settings.OVERLAY_OPACITY_MIN, settings.OVERLAY_OPACITY_MAX)
         slider.setSingleStep(1)
@@ -1460,7 +1463,7 @@ class SettingsDialog(_SettingsDialogApplyMixin, _ElevStepRowsMixin, _GameTabMixi
         heading = QLabel("Trigger status:")
         heading.setToolTip(self._TRIGGER_STATUS_TIP)
         marker_row.addWidget(heading)
-        self.trigger_status_marker_combo = QComboBox()
+        self.trigger_status_marker_combo = FocusWheelComboBox()
         for marker_id, marker_label in settings.TRIGGER_STATUS_MARKERS:
             self.trigger_status_marker_combo.addItem(marker_label, marker_id)
         self.trigger_status_marker_combo.setCurrentIndex(
@@ -1720,7 +1723,7 @@ class SettingsDialog(_SettingsDialogApplyMixin, _ElevStepRowsMixin, _GameTabMixi
         layout = QVBoxLayout(tab)
         row = QHBoxLayout()
         row.addWidget(QLabel("Game data:"))
-        self.game_data_combo = QComboBox()
+        self.game_data_combo = FocusWheelComboBox()
         for choice_id, label in settings.game_data_choices():
             self.game_data_combo.addItem(label, choice_id)
         self.game_data_combo.setCurrentIndex(self.game_data_combo.findData(settings.get_game_data()))
@@ -1837,7 +1840,7 @@ class SettingsDialog(_SettingsDialogApplyMixin, _ElevStepRowsMixin, _GameTabMixi
 
         interval_row = QHBoxLayout()
         interval_row.addWidget(QLabel("Autosave every:"))
-        self.autosave_interval_combo = QComboBox()
+        self.autosave_interval_combo = FocusWheelComboBox()
         for minutes in settings.AUTOSAVE_INTERVAL_CHOICES:
             self.autosave_interval_combo.addItem(f"{minutes} min", minutes)
         self.autosave_interval_combo.setCurrentIndex(
@@ -1850,7 +1853,7 @@ class SettingsDialog(_SettingsDialogApplyMixin, _ElevStepRowsMixin, _GameTabMixi
 
         retention_row = QHBoxLayout()
         retention_row.addWidget(QLabel("Keep per document:"))
-        self.autosave_retention_combo = QComboBox()
+        self.autosave_retention_combo = FocusWheelComboBox()
         for count in settings.AUTOSAVE_RETENTION_CHOICES:
             self.autosave_retention_combo.addItem(f"{count} autosave{'s' if count != 1 else ''}", count)
         self.autosave_retention_combo.setCurrentIndex(
@@ -1863,7 +1866,7 @@ class SettingsDialog(_SettingsDialogApplyMixin, _ElevStepRowsMixin, _GameTabMixi
 
         location_row = QHBoxLayout()
         location_row.addWidget(QLabel("Autosaves go:"))
-        self.autosave_location_combo = QComboBox()
+        self.autosave_location_combo = FocusWheelComboBox()
         self.autosave_location_combo.addItem("In the autosave folder", "central")
         self.autosave_location_combo.addItem("Beside the scenario file", "sidecar")
         self.autosave_location_combo.setToolTip(

@@ -8,7 +8,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from PyQt5.QtCore import QObject, QRect, Qt, QUrl, pyqtSignal
+from PyQt5.QtCore import QEvent, QObject, QRect, Qt, QTimer, QUrl, pyqtSignal
 from PyQt5.QtGui import (
     QColor,
     QDesktopServices,
@@ -334,7 +334,10 @@ LOG_BAND_AMOUNT = 0.35
 class DebugLogDialog(QDialog):
     """Read-only viewer over debug_log's in-memory buffer. A snapshot at open
     time (and after Refresh), not a live tail -- simplest thing that's useful
-    for "what did the app just do," not meant as a full log console."""
+    for "what did the app just do," not meant as a full log console. Modeless
+    and reused by the viewer, so the map stays editable with it open."""
+
+    _restyle_pending = False
 
     def __init__(self, parent: ViewerWindow):
         super().__init__(parent)
@@ -350,10 +353,10 @@ class DebugLogDialog(QDialog):
         self.color_by_level = QCheckBox("Colour by level")
         self.color_by_level.setChecked(settings.get_debug_log_colors())
         self.color_by_level.toggled.connect(self._set_colors)
-        self._refresh()
+        self.refresh()
 
         refresh_btn = QPushButton("Refresh")
-        refresh_btn.clicked.connect(self._refresh)
+        refresh_btn.clicked.connect(self.refresh)
         clear_btn = QPushButton("Clear")
         clear_btn.clicked.connect(self._clear)
 
@@ -372,7 +375,7 @@ class DebugLogDialog(QDialog):
         layout.addLayout(btn_row)
         layout.addWidget(buttons)
 
-    def _refresh(self) -> None:
+    def refresh(self) -> None:
         styles = {level: (QTextBlockFormat(), QTextCharFormat()) for level in debug_log.LEVELS}
         if self.color_by_level.isChecked():
             base = self.text.palette().color(QPalette.Base).name()
@@ -396,13 +399,24 @@ class DebugLogDialog(QDialog):
         cursor.movePosition(cursor.End)
         self.text.setTextCursor(cursor)
 
+    def changeEvent(self, event) -> None:
+        # Modeless, so a theme change can land while open: the bands are re-shaded, coalesced as apply_theme() sends several.
+        if event.type() == QEvent.PaletteChange and not self._restyle_pending:
+            self._restyle_pending = True
+            QTimer.singleShot(0, self._restyle_for_palette)
+        super().changeEvent(event)
+
+    def _restyle_for_palette(self) -> None:
+        self._restyle_pending = False
+        self.refresh()
+
     def _set_colors(self, enabled: bool) -> None:
         settings.set_debug_log_colors(enabled)
-        self._refresh()
+        self.refresh()
 
     def _clear(self) -> None:
         debug_log.clear()
-        self._refresh()
+        self.refresh()
 
 
 class CrashReportDialog(QDialog):

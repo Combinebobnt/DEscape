@@ -153,6 +153,11 @@ def derive(
     from genieutils.datfile import DatFile
 
     tools = tools_dir() if tools is None else tools
+    # _game_root.parse_dat() hands a 1997, 1999 or AoE:DE .dat to its own reader, never _parse(): refuse it here.
+    tag = dat_version(dat)
+    number = _version_number(tag) if tag else None
+    if number is not None and number < (7, 2):
+        raise DeriveError(f"this .dat is {tag}; DEscape reads {OLDEST_READABLE} and later")
     memo = {} if parsed is None else parsed
     real_parse = DatFile.__dict__["parse"]
 

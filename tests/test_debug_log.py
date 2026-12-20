@@ -195,6 +195,29 @@ def test_refresh_clear_and_empty_keep_snapshot_behavior():
 
 
 @pytest.mark.gui
+def test_an_open_dialog_reshades_its_bands_on_a_theme_change():
+    # Modeless, so a theme change can land while it is open: stale bands would sit on the new Base.
+    with conftest.restoring_app_theme() as app:
+        settings.set_debug_log_colors(True)
+        viewer_dialogs.apply_theme(app, "light")
+        debug_log.warning("warned")
+        dialog = viewer_dialogs.DebugLogDialog(None)
+        try:
+            dialog.show()
+            light_band = _block_backgrounds(dialog)[0]
+            viewer_dialogs.apply_theme(app, "dark")
+            for _ in range(5):
+                QApplication.processEvents()
+            base = dialog.text.palette().color(QPalette.Base).name()
+            dark_band = _block_backgrounds(dialog)[0]
+            assert dark_band != light_band
+            assert dark_band == themes.blend(base, viewer_dialogs.LOG_WARNING_COLOR, viewer_dialogs.LOG_BAND_AMOUNT)
+            assert dialog.text.toPlainText() == debug_log.get_log_text()
+        finally:
+            dialog.close()
+
+
+@pytest.mark.gui
 def test_status_pane_forwards_level_without_changing_pane_text():
     from descape.viewer import ViewerWindow
 

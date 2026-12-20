@@ -10,7 +10,6 @@ from PyQt5.QtCore import Qt
 from PyQt5.QtWidgets import (
     QCheckBox,
     QComboBox,
-    QDoubleSpinBox,
     QFormLayout,
     QGroupBox,
     QLabel,
@@ -28,7 +27,7 @@ from descape import (
 from descape.scenario_io import (
     LoadedScenario,
 )
-from descape.viewer_common import FontScaledWidth, _fit_combo_width, _make_spinbox
+from descape.viewer_common import FocusWheelComboBox, FocusWheelDoubleSpinBox, FontScaledWidth, _fit_combo_width, _make_spinbox
 
 
 class FitHost(QWidget):
@@ -467,7 +466,7 @@ class MapOptionsPanel(QWidget):
                 lambda checked, s=spec: self._changed(s, int(checked))
             )
         elif spec.kind == option_fields.COMBO:
-            widget = QComboBox()
+            widget = FocusWheelComboBox()
             _fit_combo_width(widget)
             for choice, label in spec.choices:
                 widget.addItem(label, choice)
@@ -492,7 +491,7 @@ class MapOptionsPanel(QWidget):
             # division and the floor() below were both settled by
             # measurement against the corpus and the library before this
             # branch had a real spec to serve.
-            widget = QDoubleSpinBox()
+            widget = FocusWheelDoubleSpinBox()
             widget.setDecimals(1)
             widget.setRange(spec.minimum / spec.scale, spec.maximum / spec.scale)
             widget.setValue(value / spec.scale)
@@ -614,7 +613,7 @@ class MapOptionsPanel(QWidget):
         file's own value as a row of its own when the list lacks it, so a
         legacy or empty name is shown and kept rather than snapped to an entry.
         That row stays after an edit, so the user can go back without Undo."""
-        widget = QComboBox()
+        widget = FocusWheelComboBox()
         _fit_combo_width(widget)
         for choice, label in spec.choices:
             widget.addItem(label, choice)

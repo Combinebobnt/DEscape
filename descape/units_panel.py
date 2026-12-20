@@ -28,7 +28,6 @@ from PyQt5.QtGui import QBrush, QFont, QPalette
 from PyQt5.QtWidgets import (
     QAbstractItemView,
     QAbstractSpinBox,
-    QComboBox,
     QDoubleSpinBox,
     QGridLayout,
     QHBoxLayout,
@@ -65,6 +64,7 @@ from descape.unit_filter import GAIA_PLAYER_ID, MAX_PLAYER_ID
 from descape.units_panel_caption import _UnitsPanelFieldRowsMixin
 from descape.viewer_common import (
     FocusWheelComboBox,
+    FocusWheelMixin,
     FontScaledWidth,
     _add_player_item,
     _fit_combo_width,
@@ -139,7 +139,7 @@ _GROUP_STEP_TOOLTIP = "Arrows move every selected unit by one step. A typed valu
 _GROUP_TURN_TOOLTIP = "Arrows and the wheel turn every selected unit by one step. A typed value sets them all."
 
 
-class _FacingSpinBox(QSpinBox):
+class _FacingSpinBox(FocusWheelMixin, QSpinBox):
     """Rotation's editor. Over a group's "(mixed)" (TASK-548) a step is reported
     as a relative `stepped` count instead of moving the value, so every member
     turns and keeps its offset. Set by _set_spin_mixed in all three field modes."""
@@ -162,7 +162,7 @@ class _FacingSpinBox(QSpinBox):
             super().stepBy(steps)
 
 
-class _CoordSpinBox(QDoubleSpinBox):
+class _CoordSpinBox(FocusWheelMixin, QDoubleSpinBox):
     """X/Y/Z's editor. In a group (GH #154) every step, from the arrows, the
     keys or the wheel, is reported as a relative `stepped` delta instead of
     moving the value, so the selection keeps its formation."""
@@ -411,7 +411,7 @@ class UnitsPanel(
         owner_row = QHBoxLayout()
         owner_row.setContentsMargins(0, 0, 0, 0)
         owner_row.addWidget(QLabel("Owner:"))
-        self.owner_combo = QComboBox()
+        self.owner_combo = FocusWheelComboBox()
         for player_id in range(GAIA_PLAYER_ID, MAX_PLAYER_ID + 1):
             _add_player_item(self.owner_combo, player_id, self._player_labels, self._player_colors, player_id)
         self.owner_combo.setCurrentIndex(1)  # Player 1, preserved default
@@ -797,6 +797,7 @@ class UnitsPanel(
                 dial = facing_dial.FacingDial()
                 dial.on_commit = self._dial_commit
                 dial.on_step = spin.stepBy
+                dial.wheel_allowed = spin.hasFocus
                 # Unguarded by _populating: a selection change hides the dial under it, and that close must land.
                 dial.on_drag = self._on_rotation_drag
                 # Before _field_changed, and read live: an edit's re-populate may set a newer value.

@@ -56,6 +56,7 @@ from descape.render_cache import FlatChunkCache, IsoChunkCache, SlopedChunkCache
 from descape.render_cache_splice import UnitSplice
 from descape.terrain_blend import BlendEntry
 from descape.view_layers import LayerState
+from testkit import blend_models
 from testkit.render_family import set_render_global
 
 pytestmark = pytest.mark.half_tile_px
@@ -618,6 +619,28 @@ def test_layered_neighbour_bleeds_compose_natively(native_kernel, blend_install,
         "no-neighbour-base": lambda p: p[0] and p[1] >= 0 and not p[2],
     }[case]
     assert any(want(p) for p in prefixes), f"{case}: the case never reached the kernel -- vacuous: {set(prefixes)}"
+    calls = _count_native_calls(lambda *r: cache._composite_rect(0, *r), cache.canvas_dims())
+    assert calls.keys() == {"composite_sloped" if kind == "sloped" else "composite_iso"}, calls
+
+
+@pytest.mark.parametrize("kind", ["stepped", "sloped"])
+@pytest.mark.quick_keep(kind="stepped")
+def test_tie_bleeds_compose_natively(native_kernel, blend_install, monkeypatch, kind):  # noqa: F811
+    """TASK-746.01: rects round the tiles a tie bleeds into (a layered tile
+    beside a plain one of its layer terrain, which the fixture's layers hold)
+    compose byte-identically natively, with no per-tile fallback."""
+    scenario = _scenario(kind)
+    tiles = [(t.x, t.y) for t in scenario.map_manager.terrain]
+    with_ties = _keys(scenario, tiles)
+    with monkeypatch.context() as patch:
+        patch.setattr(terrain_blend, "tie_bleeds", blend_models.no_tie_bleeds)
+        without = _keys(scenario, tiles)
+    tied = [xy for xy, a, b in zip(tiles, with_ties, without, strict=True) if a != b]
+    assert tied, "the fixture holds no tie bleed -- vacuous"
+    cache = _blend_cache(kind, scenario)
+    lvl = cache._level(0)
+    rects = _rects(cache, 0, _anchor_origins(lvl.proj, cache.elevations, tied[:: max(1, len(tied) // 4)][:4]))
+    _assert_backends_agree(lambda *r: cache._composite_rect(0, *r), rects)
     calls = _count_native_calls(lambda *r: cache._composite_rect(0, *r), cache.canvas_dims())
     assert calls.keys() == {"composite_sloped" if kind == "sloped" else "composite_iso"}, calls
 

@@ -35,7 +35,7 @@ from PyQt5.QtCore import Qt, QUrl
 from PyQt5.QtGui import QDesktopServices
 from PyQt5.QtWidgets import QAction, QApplication, QMenu, QMessageBox, QProgressDialog
 
-from descape import debug_log, dynamic_key_actions, dynamic_keybinds, legacy_write, scripting, settings
+from descape import command_refusal, debug_log, dynamic_key_actions, dynamic_keybinds, legacy_write, scripting, settings
 
 # How much of a run's printed output Help > Debug Log keeps: the last this many characters.
 OUTPUT_LOG_LIMIT = 8000
@@ -114,13 +114,15 @@ def refresh_rows(window) -> None:
         row = QAction(entry.title, window)
         row.setToolTip(off or str(entry.path))
         row.setEnabled(not off)
+        row.setData(dynamic_keybinds.SCRIPT_PREFIX + entry.name)  # Find Command's id for the row
+        command_refusal.tip_explains(row)
         row.triggered.connect(lambda _checked=False, e=entry: run_entry(window, e))
         rows.append(row)
     if not rows:
         row = QAction(_NO_SCRIPTS_TEXT, window)
         row.setToolTip(_NO_SCRIPTS_TIP)
         row.setEnabled(False)
-        rows.append(row)
+        rows.append(command_refusal.not_a_command(row))
     first = window.open_scripts_folder_action
     for row in rows:
         menu.insertAction(first, row)

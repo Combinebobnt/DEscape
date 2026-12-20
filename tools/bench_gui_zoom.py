@@ -505,6 +505,8 @@ class Click:
     window_end: float = 0.0
     lines: list[str] = field(default_factory=list)
     warm_before: bool = False  # a level, load or margin warm was active when the handler ran
+    built_before: bool = False  # mip_after's walk had installed when the handler ran, cached chunks or not
+    level_job: str | None = None  # the level warmer's job then, "<kind> <mip>"
 
 
 @dataclass
@@ -533,7 +535,8 @@ def is_marker(act: Activity) -> bool:
     """A zero-cost level marker, not a build and never G1-excluding."""
     words = act.detail.split()
     return (act.kind == "level" and len(words) > 1
-            and (words[1].startswith((PLACEHOLDER_KIND, "drop-", "return-")) or words[1] in ("refine", "deadline-run")))
+            and (words[1].startswith((PLACEHOLDER_KIND, "drop-", "return-"))
+                 or words[1] in ("refine", "provisional-paint", "deadline-run")))
 
 
 def _overlap(a0: float, a1: float, b0: float, b1: float) -> float:
@@ -1229,6 +1232,8 @@ class _Recorder:
         # and the pending centre entry's mip, D2a).
         self.load_ticks: list[dict] = []
         self.level_samples: list[dict] = []
+        # TASK-838: {t, mip, chunks, job} per view_warm_job() call; job False when it returned None.
+        self.view_jobs: list[dict] = []
         self._stop: tuple[str, int] | None = None
         self._pooled_jobs: dict[int, WarmChunk] = {}
         self._result_job = None
@@ -1426,7 +1431,7 @@ class _Recorder:
         for a in self.activities:
             mip, _, rest = a.detail.partition(" ")
             kind = rest.partition(" ")[0]
-            if a.kind == "level" and (kind.startswith("install-") or kind == "refine"):
+            if a.kind == "level" and (kind.startswith("install-") or kind in ("refine", "provisional-paint")):
                 marks.append({"t": a.end, "mip": int(mip), "kind": kind})
         return {
             **{name: [dict(asdict(a), ms=a.ms) for a in rows] for name, rows in groups.items()},
@@ -1435,6 +1440,7 @@ class _Recorder:
             "level_warm_ticks": [{"start": a.start, "end": a.end, "budget_ms": a.budget_ms, "split": a.split}
                                  for a in self.activities if a.kind == "level-warm"],
             "level_marks": marks,
+            "view_jobs": self.view_jobs,
             # [start, end, canvas mip, placeholder] per top-level frame (TASK-674 Step 1).
             "frames": [[f.start, f.end, f.mip, f.placeholder] for f in self.frames],
             "counts": {name: {"raw": len(rows), "eligible": sum(bool(a.thread and a.thread.get("eligible")) for a in rows)}
@@ -1452,6 +1458,21 @@ class _Recorder:
         self.level_drop_trace_version = getattr(level_warm, "DROP_TRACE_VERSION", None)
         rec = self
         now = time.perf_counter
+
+        def view_job(original):
+            def wrapper(cache, mip, chunks, *a, **k):
+                job = original(cache, mip, chunks, *a, **k)
+                rec.view_jobs.append({"t": now(), "mip": mip, "chunks": list(chunks), "job": job is not None})
+                return job
+            return wrapper
+
+        import importlib.util
+
+        # A --root checkout older than the view layer has no such module.
+        if importlib.util.find_spec("descape.render_cache_provisional") is not None:
+            from descape.render_cache_provisional import _ProvisionalMixin
+
+            self._wrap(_ProvisionalMixin, "view_warm_job", view_job)
 
         def chunk_call(original, prepare):
             def wrapper(cache, mip, cx, cy, *a, **k):
@@ -1514,9 +1535,16 @@ class _Recorder:
                 cache = view._canvas_item._cache if view._canvas_item is not None else None
                 # Built (is_level_resident) and warm (chunks cached at that level): G1's population.
                 resident = set()
+                built = set()
                 if cache is not None:
                     resident = {m for m in cache.resident_levels() if cache.is_level_resident(m)}
+                    # Walk installed at the crossing, chunks cached or not (TASK-674 D5 snapshot).
+                    built = {m for m in cache.mip_levels() if cache.is_level_resident(m)}
                 win = view.window()
+                lw = getattr(win, "_level_warmer", None)
+                level_job = None
+                if lw is not None and lw.is_active and lw._job is not None:
+                    level_job = f"{lw._job_kind} {lw._job_mip}"
                 warming = any(
                     getattr(win, name).is_active for name in ("_level_warmer", "_load_warmer", "_margin_warmer")
                     if hasattr(win, name)
@@ -1529,7 +1557,7 @@ class _Recorder:
                         "ts": event.timestamp(), "entry": t_entry, "exit": t_exit, "delta": event.angleDelta().y(),
                         "pct0": pct0, "pct1": view.zoom_percent_of_fit(), "mip0": mip0,
                         "mip1": view._mip_for_zoom_factor(1.0), "resident": resident, "residual": rec.residual(view),
-                        "warm": warming,
+                        "warm": warming, "built": built, "level_job": level_job,
                     })
             return wrapper
 
@@ -1880,7 +1908,8 @@ class _Bench:
             out.append(Click(
                 sweep, 0, 1 if ev["delta"] > 0 else -1, accepted, ev["pct0"], ev["pct1"], ev["mip0"], ev["mip1"],
                 ev["mip1"] in ev["resident"], ev["residual"], self.rec.x_to_clock(ev["ts"]), ev["entry"], ev["exit"],
-                warm_before=ev.get("warm", False),
+                warm_before=ev.get("warm", False), built_before=ev["mip1"] in ev.get("built", ()),
+                level_job=ev.get("level_job"),
             ))
         for i, c in enumerate(out):
             c.window_end = out[i + 1].t_entry if i + 1 < len(out) else until
@@ -1995,6 +2024,8 @@ def apply_module_arms(args, monkeypatch=None) -> None:
     # The pending level's chain without its pack (TASK-031.91 A1); --pending-pack is the A arm.
     if args.pending_pack:
         set_viewer_global(mp, "PENDING_CHAIN_PACK", True)
+    if args.pending_ready_repaint or args.no_pending_ready_repaint:
+        set_viewer_global(mp, "PENDING_READY_REPAINT", args.pending_ready_repaint)
     # The pending level's provisional view layer (TASK-031.108 B10); --no-provisional is the A arm.
     if args.no_provisional and render_cache_global_bound("PROVISIONAL_VIEW_LAYER"):
         set_render_cache_global(mp, "PROVISIONAL_VIEW_LAYER", False)
@@ -2148,6 +2179,7 @@ def _run_combo(args, style: str, sprites: bool, passes: list[str]):
             f" mode {window.mode}, passes {','.join(passes)}, placeholders {'off' if args.no_placeholders else 'on'},"
             f" preframes {'off' if args.no_preframes else 'on'}, reach {'off' if args.no_reach else 'on'},"
             f" input budget {'off' if args.no_input_budget else 'on'},"
+            f" pending ready repaint {_lapsed_gate('PENDING_READY_REPAINT')},"
             f" input pack slice {_input_pack_slice()},"
             f" native prime {'off' if args.no_margin_fix else 'on'}, margin defer {'off' if args.no_margin_fix else 'on'},"
             f" pending cap {margin_warm.PENDING_DEFER_MAX_MS}{' read at start' if args.freeze_pending_deadline else ''},"
@@ -2280,6 +2312,7 @@ def _run_combo(args, style: str, sprites: bool, passes: list[str]):
             "return_warm": _lapsed_gate("RETURN_WARM"),
             "return_landing": _lapsed_gate("RETURN_LANDING"),
             "pending_chain_pack": _lapsed_gate("PENDING_CHAIN_PACK"), "level_warm_passes": warm_json,
+            "pending_ready_repaint": _lapsed_gate("PENDING_READY_REPAINT"),
             "provisional_view": _provisional_view(),
             "marker_prime": marker_prime, "live_masks": live_masks,
             "runtime": runtime,
@@ -2404,6 +2437,11 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--pending-pack", action="store_true",
                         help="the pending level's warm chain keeps its pack derive (TASK-031.91 A1's A arm;"
                         " the app drops it, viewer_render.PENDING_CHAIN_PACK)")
+    repaint = parser.add_mutually_exclusive_group()
+    repaint.add_argument("--pending-ready-repaint", action="store_true",
+                         help="request a repaint when the pending provisional view becomes ready")
+    repaint.add_argument("--no-pending-ready-repaint", action="store_true",
+                         help="wait for the usual repaint (app default)")
     parser.add_argument("--no-provisional", action="store_true",
                         help="the pending level's chain gets no view job, so its load entry waits for the walk"
                         " (TASK-031.108's A arm; render_cache_provisional.PROVISIONAL_VIEW_LAYER)")
@@ -2432,6 +2470,7 @@ def child_command(args, style: str, sprites: str, passes: list[str]) -> list[str
         cmd += ["--core-dir", str(args.core_dir)]
     for flag in ("allow_numpy", "no_placeholders", "no_preframes", "no_reach", "no_input_budget", "no_margin_fix",
                  "no_pending_cap", "freeze_pending_deadline", "fill_attribution", "pending_pack", "no_marker_prime",
+                 "pending_ready_repaint", "no_pending_ready_repaint",
                  "no_input_pack_slice", "no_live_masks", "cold_layer_mask", "no_lapsed_cap", "hold_lapse_while_pending",
                  "no_return_warm", "no_return_landing", "no_provisional"):
         if getattr(args, flag):

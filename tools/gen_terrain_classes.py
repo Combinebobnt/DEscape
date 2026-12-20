@@ -26,6 +26,9 @@ silently mis-shore every map.
 The 1999, 1997 and HD Edition .dats (--dataset aoc, aoe1, hd) have no such
 byte: their values are the hand tables _AOC_IS_WATER, _AOE1_IS_WATER and
 _HD_IS_WATER, each checked against that .dat's own ship restriction.
+AoE:DE's (--dataset aoede) is a 0/1 water flag, not this bitmask: its
+hand table _AOEDE_IS_WATER is checked against both that flag and the ship
+restriction.
 
 Needs genieutils-py (`pip install -r requirements-dev.txt`) and a real AoE2DE
 install -- neither of which this repo depends on for normal use, only for
@@ -110,7 +113,22 @@ _HD_SLOT_NAMES = (
     "Reserved", "Reserved", *["Grass"] * 20, *["Shallows"] * 5, "Shallow Water", "Shallow Water",
     "Normal Water", "Normal Water", "Deep Water",
 )
-_HAND_IS_WATER = {_game_root.AOC: _AOC_IS_WATER, _game_root.AOE1: _AOE1_IS_WATER, _game_root.HD: _HD_IS_WATER}
+# AoE:DE's VER 4.5 .dat stores is_water as a 0/1 flag (1, 4 and 22 set), not DE's bitmask. Its
+# ids 0..22 are the 1997 terrains (four renamed, checked on the run) and 23..37 are new land, so
+# 0..22 take _AOE1_IS_WATER's bytes; the run checks the flag and the ship restriction against it.
+_AOEDE_IS_WATER = {**dict.fromkeys(range(38), 0x20), **_AOE1_IS_WATER}
+# Measured on build 12673858 (2026-12-18). Hidden slots' names are padded with leading spaces in the .dat.
+_AOEDE_TERRAIN_NAMES = (
+    "Grass", "Water", "Beach", "Thin River", "Shallows", "Jungle Edge", "Desert", "Crop", "Rows", "Wheat",
+    "Forest Broadleaf", "Dirt", "Grass 2", "Forest Palm Desert", "Desert Impas", "Water Impass", "Grass Impass",
+    "Fog", "Forest Edge", "Forest Pine", "Forest Palm Jungle", "Pine Edge", "Water Dark", "Grass Dry",
+    "Grass Sand 1", "Grass Sand 2", "Sand Rocky", "Sand Plain", "Grass Gravel", "Gravel", "Grass Dirt", "Dirt",
+    "Road Stone", "Road Sand", "Sand Dunes", "Forest Mediterranean", "Forest Mesopotamian", "Forest Oasis",
+)
+_HAND_IS_WATER = {
+    _game_root.AOC: _AOC_IS_WATER, _game_root.AOE1: _AOE1_IS_WATER, _game_root.HD: _HD_IS_WATER,
+    _game_root.AOEDE: _AOEDE_IS_WATER,
+}
 # A hand-classed .dat's ship restriction (the one its boats carry) and the families it must pass
 # exactly, less the terrains no ship enters. The 1999 one passes beaches, the 1997 one does not.
 _SHIP_FAMILIES = frozenset({"medium_water", "deep_water", "shallow_water", "shallows", "beach"})
@@ -118,6 +136,7 @@ _SHIP_CHECKS = {
     _game_root.AOC: (3, _SHIP_FAMILIES, frozenset()),
     _game_root.AOE1: (3, _SHIP_FAMILIES - {"beach"}, frozenset({15})),  # 15 Water Impass
     _game_root.HD: (3, _SHIP_FAMILIES, frozenset()),
+    _game_root.AOEDE: (3, _SHIP_FAMILIES - {"beach"}, frozenset({15})),  # as the 1997 game's
 }
 
 
@@ -147,6 +166,18 @@ def _aoe1_name_check(terrains) -> None:
         raise SystemExit(f"the 1997 terrains are {names}, not those _AOE1_IS_WATER was measured on")
 
 
+def _aoede_check(terrains) -> None:
+    """Refuses an AoE:DE .dat whose enabled terrains are not _AOEDE_TERRAIN_NAMES (names stripped),
+    or whose own is_water flag marks other terrains than _AOEDE_IS_WATER's water families."""
+    names = {terrain_id: t.name.strip() for terrain_id, t in enumerate(terrains) if t.enabled}
+    if names != dict(enumerate(_AOEDE_TERRAIN_NAMES)):
+        raise SystemExit(f"the AoE:DE terrains are {names}, not those _AOEDE_IS_WATER was measured on")
+    flagged = {terrain_id for terrain_id, t in enumerate(terrains) if t.enabled and t.is_water}
+    water = {terrain_id for terrain_id, raw in _AOEDE_IS_WATER.items() if raw & 0x0F}  # the four water families
+    if flagged != water - {15}:  # 15 Water Impass is hidden and unflagged
+        raise SystemExit(f"the AoE:DE .dat flags {sorted(flagged)} as water, _AOEDE_IS_WATER {sorted(water)}")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
@@ -172,6 +203,8 @@ def main() -> None:
     terrains = data.terrain_block.terrains
     if args.dataset == _game_root.AOE1:
         _aoe1_name_check(terrains)
+    if args.dataset == _game_root.AOEDE:
+        _aoede_check(terrains)
     if args.dataset == _game_root.HD and tuple(t.name for t in terrains[68:100]) != _HD_SLOT_NAMES:
         raise SystemExit(f"HD terrains 68..99 are {[t.name for t in terrains[68:100]]}, not those _HD_IS_WATER was classed by")
 

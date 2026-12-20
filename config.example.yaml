@@ -662,6 +662,7 @@ keybinds:
   macro_manage: ''
   script_open_folder: ''
   addon_open_folder: ''
+  help_find_command: Ctrl+Shift+P
   help_guide: F1
   help_keys: ''
   help_web_guide: ''

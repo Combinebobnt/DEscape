@@ -569,7 +569,7 @@ def test_no_descape_module_branches_on_which_game():
 # None is the module's own (the default game), else the name of its dict of replacements.
 _GENERATOR_VALUES = {
     _game_root.AOE2: None, _game_root.ROR: "_ROR_VALUES", _game_root.AOC: "_AOC_VALUES", _game_root.AOE1: "_AOE1_VALUES",
-    _game_root.HD: "_HD_VALUES",
+    _game_root.HD: "_HD_VALUES", _game_root.AOEDE: "_AOEDE_VALUES",
 }
 _SELECTING_GENERATORS = ("gen_unit_graphic_map.py", "gen_unit_render_data.py")
 

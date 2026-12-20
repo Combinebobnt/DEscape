@@ -1,7 +1,9 @@
 """The art formats unit_sprites walks, and what differs between them.
 
 Game.art names a game's unit art format: .sld for AoE2:DE and Return of Rome,
-.slp for the 1999 game and HD Edition (from their derived roots).
+.slp for the 1999 game and HD Edition (from their derived roots), and
+"slp-de" for Age of Empires: Definitive Edition's own .slp (slp_de: every
+facing stored, per-frame palettes, a palette per player).
 unit_sprites reads the file suffix, the walker and the decode through here,
 so no draw path names a format or a game.
 
@@ -35,8 +37,9 @@ from pathlib import Path
 
 import numpy as np
 
-from descape import asset_source, debug_log, game_dataset, games, legacy_content, mod_graphics, slp_decoder, smx_decoder
+from descape import asset_source, debug_log, game_dataset, games, legacy_content, mod_graphics, slp_de, slp_decoder, smx_decoder
 from descape.sld_decoder import LayerKind, load_sld
+from descape.slp_de import SLPDEArt, load_slp_de
 from descape.slp_decoder import SLPArt, SLPError, load_slp
 
 KINDS = (LayerKind.MAIN, LayerKind.PLAYERCOLOR)
@@ -44,15 +47,22 @@ KINDS = (LayerKind.MAIN, LayerKind.PLAYERCOLOR)
 
 @dataclass(frozen=True)
 class ArtFormat:
-    """One walked format: its file suffix, its never-raising loader (load_sld()'s contract) and whether it stores half the facings."""
+    """One walked format: its file suffix, its never-raising loader (load_sld()'s contract), whether it stores
+    half the facings and whether an `_x1` stem has an `_x2` copy in this format the draw may use."""
 
     suffix: str
     load: Callable
     mirrored: bool
+    hi_res: bool
 
 
-# Keyed by Game.art. unit_sprites.WALKED_ART is this table's keys: any other art draws marks.
-FORMATS = {"sld": ArtFormat(".sld", load_sld, False), "slp": ArtFormat(".slp", load_slp, True)}
+# Keyed by Game.art. unit_sprites.WALKED_ART is this table's keys: any other art draws marks. "slp-de" is
+# Age of Empires: Definitive Edition's (slp_de): named `_x1` stems whose x2 copies are not drawn.
+FORMATS = {
+    "sld": ArtFormat(".sld", load_sld, False, True),
+    "slp": ArtFormat(".slp", load_slp, True, False),
+    "slp-de": ArtFormat(".slp", load_slp_de, False, False),
+}
 
 
 def fmt() -> ArtFormat:
@@ -219,11 +229,32 @@ def _indexed_palette() -> tuple[np.ndarray, np.ndarray] | None:
     return None if bases is None or root is None else _palette_and_rows(root, bases)
 
 
+@lru_cache(maxsize=2)
+def _de_palettes_and_rows(root: Path) -> tuple[dict[int, np.ndarray], np.ndarray] | None:
+    """(palettes.conf's palettes by id, each team slot's player palette) from a root's palette folder, for
+    "slp-de" art; None when either will not read."""
+    folder = root / legacy_content.PALETTE_SUBPATH
+    try:
+        return slp_de.read_palettes(folder), slp_de.read_player_rows(folder)
+    except (OSError, ValueError, IndexError) as exc:
+        debug_log.log(f"sprite: palettes in {folder} unreadable ({exc!r})", level=debug_log.WARNING)
+        return None
+
+
+def _de_assets() -> tuple[dict[int, np.ndarray], np.ndarray] | None:
+    root = asset_source.get_install_path()
+    return None if root is None else _de_palettes_and_rows(root)
+
+
 def player_rows() -> np.ndarray | None:
     """(9, 256, 3) uint8, each team slot's colours by stored index, for
     unit_sprites' tint of palette-marked pixels: the game palette's runs for
-    a game whose art stores the index, else the install's playercolor
-    palettes a mod .smx reads (mod_graphics.player_rows()). None when missing."""
+    a game whose art stores the index, each slot's own player palette for
+    "slp-de" art, else the install's playercolor palettes a mod .smx reads
+    (mod_graphics.player_rows()). None when missing."""
+    if game_dataset.game().art == "slp-de":
+        found = _de_assets()
+        return None if found is None else found[1]
     if _ROW_BASES_BY_GAME.active() is None:
         return mod_graphics.player_rows()
     found = _indexed_palette()
@@ -233,6 +264,11 @@ def player_rows() -> np.ndarray | None:
 def decode(walked, index: int, data: bytes):
     """MAIN and PLAYERCOLOR of an install file's frame, whichever walker
     `walked` is. Raises SLDError like the walkers' own decode_frame()."""
+    if isinstance(walked, SLPDEArt):
+        found = _de_assets()
+        if found is None:
+            raise SLPError("the game's palettes are missing from its content root")
+        return walked.decode_frame(index, data, found[0], kinds=KINDS, rows=found[1])
     if not isinstance(walked, SLPArt):
         return walked.decode_frame(index, data, kinds=KINDS, window_to_main=True)
     found = _indexed_palette()
@@ -242,5 +278,6 @@ def decode(walked, index: int, data: bytes):
 
 
 def clear_caches() -> None:
-    """For unit_sprites.clear_caches(): the palette is read from the install."""
+    """For unit_sprites.clear_caches(): the palettes are read from the install."""
     _palette_and_rows.cache_clear()
+    _de_palettes_and_rows.cache_clear()

@@ -29,7 +29,9 @@ pytest>=7.3,<9.2
 # dependency in requirements.txt, so it is always present), but it is a
 # deliberate trade rather than a free addition -- same shape as ruff above.
 # pytest.ini pins `qt_api = pyqt5` so binding detection can't drift.
-pytest-qt
+# Pinned: the suite leans on qtbot's behaviour, so a bump is deliberate,
+# checked first with `bash tools/ci_parity.sh --fresh-venv`.
+pytest-qt==4.5.0
 
 # pytest-xdist runs the test suites across CPUs. run_quick_tests and
 # run_full_tests (.sh/.bat) pass `-n auto --maxprocesses 8 --dist loadgroup`,
@@ -38,7 +40,10 @@ pytest-qt
 # child pytests would inherit it and fan out again. Without it installed the
 # wrappers fail on the unknown `-n`; a bare `.venv/bin/python3 -m pytest`
 # still runs serially.
-pytest-xdist
+# Pinned: the suite leans on its internals (testkit/xdist_crash.py, and
+# test_font_dpi_sweep.py's loadgroup guard, which 3.9 changed), so a bump is
+# deliberate, checked first with `bash tools/ci_parity.sh --fresh-venv`.
+pytest-xdist==3.9.0
 
 # ruff backs tests/test_lint.py, part of the default (fast) pytest tier --
 # that test fails outright (not skips) if ruff isn't installed, so this is

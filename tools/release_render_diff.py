@@ -140,6 +140,24 @@ def _require(module, *names: str) -> None:
             raise SystemExit(f"{module.__name__}.{name} is gone: update its patch in {Path(__file__).name} to match the refactor")
 
 
+def _no_tie_bleeds() -> None:
+    """Put the pre-TASK-746.01 tie back: two tiles of one effective terrain keep a hard edge."""
+    from descape import terrain_blend
+    from testkit import blend_models
+
+    _require(terrain_blend, "tie_bleeds")
+    terrain_blend.tie_bleeds = blend_models.no_tie_bleeds
+
+
+def _raw_draw_order() -> None:
+    """Put the pre-TASK-746.07 draw order back: layered sources of one effective terrain by raw base id."""
+    from descape import terrain_blend
+    from testkit import blend_models
+
+    _require(terrain_blend, "_draw_order")
+    terrain_blend._draw_order = blend_models.raw_draw_order
+
+
 # ---------------------------------------------------------------------------
 # The registry.
 
@@ -173,7 +191,22 @@ class Neutralization:
         return "mask"
 
 
-NEUTRALIZATIONS: tuple[Neutralization, ...] = ()
+NEUTRALIZATIONS: tuple[Neutralization, ...] = (
+    Neutralization(
+        "layer-tie",
+        "GH #13 (TASK-746.01): a layered tile bleeds into a tile that blends as the same terrain, no hard edge",
+        since="v0.12", control_file=ELCID,
+        must_fail=ALL_CONFIGS,
+        patch=_no_tie_bleeds,
+    ),
+    Neutralization(
+        "layer-order",
+        "GH #13 (TASK-746.07): layered neighbours of one terrain draw by base priority, no sand points at shore corners",
+        since="v0.12", control_file=ELCID,
+        must_fail=ALL_CONFIGS,
+        patch=_raw_draw_order,
+    ),
+)
 
 # A mask entry's measured Stepped canvas fraction against BASE_REF, by file and elev_step_pct (empty while none exists).
 # A run over measured + MASK_MARGIN fails: a mask grown to cover the canvas would pass every Stepped cell and its control.

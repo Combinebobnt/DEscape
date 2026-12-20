@@ -45,7 +45,8 @@ Python 3.11. The native renderer is optional (README, "Faster renderer").
   passes. It runs the quick test suite, which includes ruff through
   `tests/test_lint.py`.
 - `bash tools/ci_parity.sh` reproduces CI's environment on Linux/macOS, if you
-  want to rule out something your machine has and CI won't.
+  want to rule out something your machine has and CI won't. Add `--fresh-venv`
+  to run it on what CI would install today rather than your `.venv`.
 - New behavior comes with a test, tiered by `tests/TEST_STRATEGY.md`.
   `tests/README.md`, "Adding a test", says which marker a test needs.
 - A change to something the user guide describes updates its topic in

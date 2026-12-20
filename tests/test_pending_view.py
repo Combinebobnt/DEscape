@@ -24,6 +24,7 @@ from descape.render_cache_provisional import _inside
 from descape.viewer_canvas import MapCanvasItem
 from descape.viewer_load_warm import _ViewerLoadWarmMixin
 from testkit.render_family import set_render_cache_global
+from testkit.viewer_family import set_viewer_global
 
 import conftest
 
@@ -282,14 +283,23 @@ def test_the_pooled_entry_prepares_from_the_provisional_state(window, monkeypatc
 
 
 @pytest.mark.gui
-def test_the_pending_entry_composites_before_residency_and_refine_waits_for_it(window, monkeypatch) -> None:
+@pytest.mark.parametrize("repaint", [True, False])
+def test_the_pending_entry_composites_before_residency_and_refine_waits_for_it(window, monkeypatch, repaint) -> None:
+    set_viewer_global(monkeypatch, "PENDING_READY_REPAINT", repaint)
     cache, item = window._cache, window.map_view._canvas_item
     level = _cross(window)
     assert _chain(window, level) == ["view", "walk"]
     _no_build(cache, level, monkeypatch)
     _provisional(window, level)
     assert window._load_warmer.mip == level, "the view job's notify did not start the entry"
+    updates = []
+    monkeypatch.setattr(item, "update", lambda: updates.append(item.pending_mip()))
+    window._maybe_refine()
+    assert not updates
     window._load_warmer.run_to_completion()
+    assert updates == ([level] if repaint else [])
+    window._maybe_refine()
+    assert len(updates) == int(repaint)
     view = P._view_chunks(window, level)
     size = cache.chunk_px
     assert cache.missing_chunks(level, view[0] * size, view[1] * size, (view[2] + 1) * size, (view[3] + 1) * size) == 0
@@ -300,6 +310,7 @@ def test_the_pending_entry_composites_before_residency_and_refine_waits_for_it(w
     assert item._last_drawn_mip == level and item.pending_mip() == level, "the ready view was not drawn for real"
     P._drain(window, until=lambda: item.pending_mip() is None)
     assert cache.is_level_resident(level) and item._settled_mip == level
+    assert updates == ([level, None] if repaint else [None])
 
 
 def _plain_notify(self) -> None:

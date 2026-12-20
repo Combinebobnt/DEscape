@@ -66,6 +66,7 @@ from PyQt5.QtWidgets import (
 from descape import asset_source, catalog_thumbs, item_activation, object_catalog, place_random, settings, themes
 from descape.swatch_grid import FRAME_PX
 from descape.terrain_palette import PORTRAIT_COLORS
+from descape.viewer_common import FocusWheelComboBox
 
 HIDDEN_LABEL = "Show editor-hidden objects"
 # (object_catalog category, button label), in the in-game editor's order, two to a row.
@@ -200,7 +201,7 @@ def placeholder_icon(px: int) -> QIcon:
 def mode_combo() -> QComboBox:
     """A display dropdown with the three modes (the catalog's and the Favorite Objects window's);
     sync_mode_combo() sets its state and tooltips."""
-    combo = QComboBox()
+    combo = FocusWheelComboBox()
     combo.setSizeAdjustPolicy(QComboBox.AdjustToContents)
     for mode, (label, _tip) in _MODES.items():
         combo.addItem(label, mode)
@@ -562,7 +563,7 @@ class CatalogBrowserView(QWidget):
 
         class_row = QHBoxLayout()
         class_row.setContentsMargins(0, 0, 0, 0)
-        self.class_combo = QComboBox()
+        self.class_combo = FocusWheelComboBox()
         self.class_combo.setFocusPolicy(Qt.ClickFocus)
         # Sized by a character count, not its longest class; the popup shows each in full.
         self.class_combo.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)

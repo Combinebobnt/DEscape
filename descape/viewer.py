@@ -5,7 +5,7 @@ descape.scenario_write for the write path itself.
 
 This module is the main window. ViewerWindow owns the menus, toolbar, mode
 switching, the render pipeline and every edit callback, and is this module's
-class plus 30 mixins, one module per area:
+class plus 31 mixins, one module per area:
 
 - viewer.py: the class head, __init__, mode switching, the title, the Qt
   event overrides and icon re-ink, the status log, the info-tree and combo
@@ -32,7 +32,7 @@ class plus 30 mixins, one module per area:
 - viewer_options.py: Map Options, Players, AI, Point of View, Disabled
   Objects, Swap Players, Diplomacy and Messages.
 - viewer_tool_state.py: _update_tool_enabled, brush sync, tool options, tool
-  and style selection.
+  and style selection, Reset text boxes.
 - viewer_strokes.py: terrain strokes, shape commit, Convert, the Unit Brush
   and the Eraser.
 - viewer_clone_stamp.py: the Clone Stamp's source, marker query and stroke.
@@ -56,6 +56,7 @@ class plus 30 mixins, one module per area:
   sync and on-map preview (GH #391).
 - viewer_handles.py: the selection handles' spec, the rotate knob and a
   unit group's spread (TASK-255).
+- viewer_palette.py: Help > Find Command's rows, run and focus return.
 
 The widgets and dialogs it drives live beside it: map_view*.py,
 trigger_panel*.py, map_options_panel.py, viewer_canvas.py, viewer_dialogs.py,
@@ -66,7 +67,7 @@ Rules of the split (tests/test_viewer_split.py checks them):
 
 - A mixin defines no __init__, no Qt event override and no signal: all
   instance state is created in ViewerWindow.__init__.
-- No name is defined by two of the 32 classes.
+- No name is defined by two of the 33 classes.
 - The mixins precede QMainWindow in ViewerWindow's bases.
 - A mixin module never imports this one at runtime. A module-level name two
   modules need lives in viewer_common.py.
@@ -102,6 +103,7 @@ from PyQt5.QtWidgets import (
     QAction,
     QApplication,
     QComboBox,
+    QDialog,
     QHBoxLayout,
     QHeaderView,
     QMainWindow,
@@ -221,6 +223,7 @@ from descape.viewer_common import (
     _LEFT_PAGE_INFO,
     HOVER_IDLE_TEXT,
     MINIMAP_DEBOUNCE_MS,
+    FocusWheelMixin,
     StatRow,
     _RotationDrag,
     _sync_hi_res,
@@ -239,6 +242,7 @@ from descape.viewer_macros import _ViewerMacrosMixin
 from descape.viewer_menus import _ViewerMenusMixin
 from descape.viewer_objectives import _ViewerObjectivesMixin
 from descape.viewer_options import _ViewerOptionsMixin
+from descape.viewer_palette import _ViewerPaletteMixin
 from descape.viewer_paste_steps import _ViewerPasteStepsMixin
 from descape.viewer_prefabs import _ViewerPrefabsMixin
 from descape.viewer_region import _ViewerRegionMixin
@@ -388,7 +392,7 @@ class _InfoTree(QTreeWidget):
         return "\n".join(lines)
 
 
-class _ShrinkingComboBox(QComboBox):
+class _ShrinkingComboBox(FocusWheelMixin, QComboBox):
     """Content width when the cell allows, down to about 12 characters when not, so the
     View table's Player combo elides inside its cell rather than past the viewport (TASK-407)."""
 
@@ -444,7 +448,7 @@ class ViewerWindow(
     _ViewerUnitEditMixin, _ViewerHistoryMixin, _ViewerViewMixin,
     _ViewerTriggerOverlayMixin, _ViewerOptionsMixin, _ViewerToolStateMixin, _ViewerPasteStepsMixin,
     _ViewerStrokesMixin, _ViewerCloneStampMixin, _ViewerTextToolMixin, _ViewerRegionMixin, _ViewerPrefabsMixin,
-    _ViewerMacrosMixin, _ViewerRenderMixin,
+    _ViewerMacrosMixin, _ViewerRenderMixin, _ViewerPaletteMixin,
     _ViewerTriggersMixin, _ViewerLegacyConvertMixin, _ViewerFileMixin, _ViewerFindMixin, _ViewerInfoMixin,
     _ViewerObjectivesMixin, _ViewerHandlesMixin, _ViewerMacroUnitsMixin, _ViewerMacroTurnMixin, _ViewerTriggerImportMixin, QMainWindow,
 ):
@@ -518,6 +522,8 @@ class ViewerWindow(
         self.mode = "view"
         # GH #160's guide window, created on first use by _show_help().
         self._help_window: help_window.HelpWindow | None = None
+        # Help > Debug Log, modeless so the map stays usable with it open; made by _show_debug_log().
+        self._debug_log_dialog: QDialog | None = None
         self._current_tool = "pan"
         # TASK-287: the tool active when the Eyedropper was entered; None after a mode switch.
         self._eyedropper_return_tool: str | None = None
@@ -557,6 +563,7 @@ class ViewerWindow(
         self._macro_tagger = StepTagger()
         self._macro_data_epoch = 0
         self._replaying = self._macro_hit = False
+        self._command_palette, self._palette_actions = None, {}  # Help > Find Command (viewer_palette.py)
         self._macro_progress = None
         # A Unit Line or Unit Shape press's tool fields, for the step its release records.
         self._macro_press_fields = None

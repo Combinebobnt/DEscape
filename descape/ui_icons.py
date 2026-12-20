@@ -91,6 +91,7 @@ ACTION_ICONS: dict[str, str] = {
     **{f"savedview_go_{n}": "view-saved-go" for n in saved_views.SLOTS},
     **{f"savedview_save_{n}": "view-saved-save" for n in saved_views.SLOTS},
     "savedview_clear": "view-saved-clear",
+    "help_find_command": "command-find",  # Edit's magnifier in another lens colour
     "help_guide": "help-guide",
     "help_keys": "help-keys",
     "help_web_guide": "help-web-guide",

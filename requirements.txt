@@ -14,6 +14,9 @@ AoE2ScenarioParser==0.9.3
 # tools/gen_*.py generators parse the install's. Pinned: the derived tables'
 # cache key records this version, and a bump re-parses every cached mod.
 genieutils-py==0.1.2
+# Age of Empires: Definitive Edition's .slp art is LZ4 blocks (descape/slp_de.py). Imported only there, so a
+# missing module costs that game's art alone. Pinned: 4.4.5 has cp311 wheels for every build target.
+lz4==4.4.5
 numpy
 Pillow
 platformdirs  # per-OS user config directory -- deliberately preferred over hand-rolled sys.platform branches

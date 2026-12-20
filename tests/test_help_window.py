@@ -36,6 +36,8 @@ def test_full_help_menu_order() -> None:
     window = conftest.blank_window(load=False)
     try:
         assert help_menu_texts(window) == [
+            "Find Command…",
+            _SEP,
             "DEscape Guide",
             "Keyboard and Mouse",
             _SEP,

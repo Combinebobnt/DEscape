@@ -1420,6 +1420,32 @@ def test_setting_none_deletes_the_key_and_the_last_one_drops_the_block(tmp_path:
     assert "text_box_lines" not in (tmp_path / "config.yaml").read_text()
 
 
+def test_clearing_a_prefix_drops_only_its_keys_in_one_save(tmp_path: Path, monkeypatch) -> None:
+    """GH #188's Reset text boxes: one mode's heights go, the other mode's stay."""
+    settings.set_text_box_lines("trigger.description", 12)
+    settings.set_text_box_lines("trigger.message", 8)
+    settings.set_text_box_lines("messages.hints", 9)
+    saves = []
+    real_save = settings._save_config
+    monkeypatch.setattr(settings, "_save_config", lambda config: (saves.append(config), real_save(config)))
+    settings.clear_text_box_lines("trigger.")
+    assert len(saves) == 1
+    monkeypatch.setattr(settings, "_text_box_lines", None)
+    assert settings.get_text_box_lines("trigger.description") is None
+    assert settings.get_text_box_lines("trigger.message") is None
+    assert settings.get_text_box_lines("messages.hints") == 9
+
+
+def test_clearing_the_last_prefix_drops_the_block_and_no_match_writes_nothing(tmp_path: Path, monkeypatch) -> None:
+    settings.set_text_box_lines("messages.hints", 9)
+    settings.clear_text_box_lines("messages.")
+    assert "text_box_lines" not in (tmp_path / "config.yaml").read_text()
+    saves = []
+    monkeypatch.setattr(settings, "_save_config", saves.append)
+    settings.clear_text_box_lines("trigger.")
+    assert saves == []
+
+
 def test_the_text_box_setter_clamps_and_refuses_a_non_int(tmp_path: Path) -> None:
     settings.set_text_box_lines("trigger.description", 999)
     assert settings.get_text_box_lines("trigger.description") == settings.TEXT_BOX_LINES_MAX

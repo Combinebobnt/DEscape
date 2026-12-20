@@ -1073,6 +1073,8 @@ def freeze_anchors(by_anchor: dict[tuple[int, int], list | tuple], keys=None) ->
 ANCHOR_FREEZE_SLICE = 2048
 # What the walk yields before each freeze slice, so Perf Trace names the step `<label> freeze`.
 FREEZE_STEP = object()
+# What the provisional view walk yields before each closure slice (TASK-838): `<label> closure`.
+CLOSURE_STEP = object()
 
 
 def sprite_draws_by_anchor_sliced(

@@ -3088,6 +3088,7 @@ def _check_native_tier() -> None:
 BORDER_MAPS = {
     "river": ROOT / "examples" / "F7_2_Dos Pilas (648).aoe2scenario",
     "island": ROOT / "examples" / "C2_ElCid_coop_6_v0_13.aoe2scenario",
+    "shore": ROOT / "examples" / "2_Joan_coop_2_v0_15.aoe2scenario",
 }
 BORDER_TILE_PX = 64
 # frame id -> (map, style, centre tile, crop px, blending on). river: grass, sand, water, shallows and
@@ -3106,6 +3107,8 @@ _BORDER_FRAMES = {
     "earth_field": ("layer_dirt", "stepped", (60, 61), (720, 420), True),
     "grass_field": ("layer_grass", "stepped", (60, 61), (720, 420), True),
     "forest_floor": ("river", "stepped", (405, 123), (384, 240), True),
+    "shore_line": ("shore", "stepped", (45, 67), (720, 208), True),
+    "shore_water": ("shore", "stepped", (52, 60), (720, 208), True),
 }
 # Rendered with every tile's layer cleared, so their edges are neighbour transitions alone.
 _BORDER_NO_LAYERS = ("island_shore", "island_shore_overhead")
@@ -3115,8 +3118,12 @@ _BORDER_SPECIFICITY = "forest_floor"
 _BORDER_BLENDED = ("river", "island_angled", "island_overhead", *_BORDER_NO_LAYERS, "patch")
 # GH #13's layered patches (TASK-605), built in memory: no one-tile-plain pin reaches them.
 _BORDER_LAYER_FRAMES = ("earth_field", "grass_field")
-# The frames that keep their layers; a layer inject must reach exactly these.
-_BORDER_LAYERED = ("island_angled", "island_overhead", *_BORDER_LAYER_FRAMES)
+# GH #13's v0.12 shore report (TASK-746.01): Joan 2's lake shore, x 41-56, y 57-72, whose hard edges were
+# all ties (two tiles of one effective terrain, different colours). Round 11 (TASK-746.07) splits round 9's
+# one 720x400 frame into its waterline half and its open-water half, each asked on its own.
+_BORDER_TIE_FRAMES = ("shore_line", "shore_water")
+# The frames that keep their layers; layer-base-rank must reach exactly these.
+_BORDER_LAYERED = ("island_angled", "island_overhead", *_BORDER_LAYER_FRAMES, *_BORDER_TIE_FRAMES)
 # map key -> (base terrain, layer terrain): Dirt 3 on Dirt 1 (GH #13's pair, the layer ranking
 # higher) and Dirt 1 on Grass 1 (the layer ranking lower), the corpus's two commonest land pairs.
 _BORDER_LAYER_PAIRS = {"layer_dirt": (6, 3), "layer_grass": (0, 6)}
@@ -3354,6 +3361,12 @@ class _BorderInject:
         elif self.name == "layer-base-rank":
             # The model before TASK-605: layers rank and bleed as nothing, each tile's own layer drawn inside it.
             self._patch(terrain_blend, "influences", blend_models.base_rank_influences(terrain_blend.influences))
+        elif self.name == "layer-tie-hard":
+            # The model before TASK-746.01: two tiles of one effective terrain keep a hard edge.
+            self._patch(terrain_blend, "tie_bleeds", blend_models.no_tie_bleeds)
+        elif self.name == "layer-order-raw":
+            # The draw order before TASK-746.07: layered sources of one effective terrain by raw base id.
+            self._patch(terrain_blend, "_draw_order", blend_models.raw_draw_order)
         terrain_blend.clear_caches()
         return self
 
@@ -3366,11 +3379,17 @@ class _BorderInject:
 # The blind runs' injects, on the atlas masks an install draws with.
 BORDER_INJECTS = {
     "blend-off": None, "polarity-flip": None, "priority-reversed": None, "one-tile-plain": "one-tile",
-    "cell-shift": None, "blendomatic": None, "layer-base-rank": None,
+    "cell-shift": None, "blendomatic": None, "layer-base-rank": None, "layer-tie-hard": None,
+    "layer-order-raw": None,
 }
 BORDER_COARSE_INJECT = "blend-off"
-# Injects that change only how layers blend, so they reach only _BORDER_LAYERED.
-BORDER_LAYER_INJECTS = ("layer-base-rank",)
+# Injects that change only how layers blend, so they reach only these layered frames (earth_field and
+# grass_field hold no tie).
+BORDER_LAYER_INJECTS = {
+    "layer-base-rank": _BORDER_LAYERED,
+    "layer-tie-hard": ("island_angled", "island_overhead", *_BORDER_TIE_FRAMES),
+    "layer-order-raw": ("island_angled", "island_overhead", "shore_line"),
+}
 # --check only, on the blendomatic masks: each breaks one of that path's seam bounds.
 BORDER_FALLBACK_INJECTS = ("edge-residue", "seam-conform-off")
 
@@ -3430,7 +3449,14 @@ def _ground_borders_spec() -> rp.PackSpec:
     straight cell edge (round 6, clean 3/3 HARD); the game has no overhead view, so that frame
     left the pack and its step stays a --check bound. Round 8 (TASK-605): a layered tile blends as
     its layer terrain; field_patches asks GH #13's own shape on two in-memory fields of layered
-    patches, with layer-base-rank (the model before it) as its matching inject."""
+    patches, with layer-base-rank (the model before it) as its matching inject. Round 9
+    (TASK-746.01): two tiles of one effective terrain no longer keep a hard edge; shore_patches asks
+    it of the GH #13 tester's own shore (Joan 2's lake), with layer-tie-hard (the model before it) as
+    its matching inject. Round 10 (TASK-746.07): layered sources of one effective terrain draw by base
+    priority, so the shore's plain Beach corners lose their sand tips; layer-order-raw (the order
+    before it) joins shore_patches' matching injects. Round 11 (TASK-746.07): round 10's clean
+    shore_patches GRID named only faint diamonds in open water, so the shore frame splits in two:
+    shore_patches asks of the waterline half (shore_line), shore_water of the open-water half."""
     captions = {
         "earth_field": "Angled view: a stretch of orange-brown bare earth.",
         "grass_field": "Angled view: a stretch of grassland.",
@@ -3446,6 +3472,8 @@ def _ground_borders_spec() -> rp.PackSpec:
         "island_overhead": "The same island shore seen straight from above; here each map cell is a square.",
         "island_shore": "Angled view: an island shore and the water around it.",
         "forest_floor": "Angled view of a stretch of forest floor; the trees themselves are not drawn.",
+        "shore_line": "Angled view: a lake shore, sand meeting water, with grassland behind the sand.",
+        "shore_water": "Angled view: open water in a lake, in several shades.",
         "patch": (
             "Angled view: an area of orange-brown bare earth lying in grassland, with a narrow arm of earth "
             "reaching out of it and a few cells of grass enclosed in it."
@@ -3564,6 +3592,41 @@ def _ground_borders_spec() -> rp.PackSpec:
                 "but none does, or NO-PATCHES if there are no such patches."
             ),
             frames=("island_angled", "island_overhead"),
+            answers=("GRID-OUTLINES", "SOFT-OUTLINES", "NO-PATCHES", "CANNOT-TELL"),
+        ),
+        rp.Check(
+            id="shore_patches",
+            question=(
+                "The lake-shore frame shows sand meeting water along a shore, with grassland behind the sand. "
+                "First, in your own words, describe any shapes or patches of a different-looking ground or water "
+                "you can see along the shore, and what their outlines look like.\n\n"
+                "Then the closed question. Do such patches, or any line where two different-looking grounds or "
+                "waters meet, have hard, sharp outlines that follow the straight cell edges, so a diamond, or a "
+                "zigzag or staircase of diamond-cell edges, shows along it, even for a single cell? NOT such "
+                f"outlines: (1) the frame's own edges; (2) {island_features}; (3) the raised ledges where a block "
+                "of ground stands a step higher than the ground around it, drawn with dark side faces or thin dark "
+                "edge lines; (4) outlines that fade gradually or wander irregularly.\n\n"
+                "Answer GRID-OUTLINES if at least one such outline is visible, SOFT-OUTLINES if patches or meeting "
+                "lines exist but none has one, or NO-PATCHES if there are none."
+            ),
+            frames=("shore_line",),
+            answers=("GRID-OUTLINES", "SOFT-OUTLINES", "NO-PATCHES", "CANNOT-TELL"),
+        ),
+        rp.Check(
+            id="shore_water",
+            question=(
+                "The open-water frame shows a lake's water in several shades. First, in your own words, describe "
+                "any shapes or patches of a different-looking water you can see, and what their outlines look "
+                "like.\n\n"
+                "Then the closed question. Do such patches, or any line where two different-looking waters meet, "
+                "have hard, sharp outlines that follow the straight cell edges, so a diamond, or a zigzag or "
+                "staircase of diamond-cell edges, shows along it, even for a single cell? NOT such outlines: (1) "
+                "the frame's own edges; (2) ripples and wave texture inside the water; (3) outlines that fade "
+                "gradually or wander irregularly.\n\n"
+                "Answer GRID-OUTLINES if at least one such outline is visible, SOFT-OUTLINES if patches or meeting "
+                "lines exist but none has one, or NO-PATCHES if there are none."
+            ),
+            frames=("shore_water",),
             answers=("GRID-OUTLINES", "SOFT-OUTLINES", "NO-PATCHES", "CANNOT-TELL"),
         ),
         rp.Check(
@@ -3835,13 +3898,13 @@ def _border_seam_failures(masks: str, residue_max: float, step_max: float | None
 def _border_reach(name: str, clean: dict, failures: list[str]) -> tuple[dict, dict]:
     """One inject's (changed px, largest component) per frame it touched against `clean`, printed,
     and its per-frame masks; a frame of its own it misses or another frame it reaches is a failure.
-    Its own: the layered frames for a layer inject, the pinned maps' blended frames for a bounded one
+    Its own: BORDER_LAYER_INJECTS' frames for a layer inject, the pinned maps' blended frames for a bounded one
     (one-tile-plain), else every blended frame."""
     injected = _border_frame_images(name)
     if name in BORDER_LAYER_INJECTS:
-        own = _BORDER_LAYERED
+        own = BORDER_LAYER_INJECTS[name]
     else:
-        own = _BORDER_BLENDED if BORDER_INJECTS.get(name) else (*_BORDER_BLENDED, *_BORDER_LAYER_FRAMES)
+        own = _BORDER_BLENDED if BORDER_INJECTS.get(name) else (*_BORDER_BLENDED, *_BORDER_LAYER_FRAMES, *_BORDER_TIE_FRAMES)
     touched, masks = {}, {}
     for frame_id in _BORDER_FRAMES:
         masks[frame_id] = mask = rp.changed_pixels(clean[frame_id], injected[frame_id])
@@ -3977,7 +4040,9 @@ def _check_ground_borders() -> None:
         f"OK: ground_borders frames couple to its checks and land in {rp.MIN_LONG_EDGE}-{rp.MAX_LONG_EDGE} px; "
         f"unkeyed overhead tiles are unchanged by blending; bleeding edges and same-terrain seams stay within "
         f"the atlas's own step, and cell-shift breaks both bounds; all {len(BORDER_INJECTS)} injects bite their "
-        f"own frames (layer-base-rank the layered ones, one-tile-plain its pinned maps) and none reaches "
+        f"own frames (layer-base-rank the layered ones, layer-tie-hard those holding ties, layer-order-raw "
+        f"those drawing two layered sources of one terrain, one-tile-plain its "
+        f"pinned maps) and none reaches "
         f"{_BORDER_SPECIFICITY} or a "
         f"plain-cells frame; one-tile-plain stays within one tile's area and each pin contrasts at least "
         f"{BORDER_ONE_TILE_CONTRAST_MIN:.0f} with an outranking neighbour; on the blendomatic masks every "

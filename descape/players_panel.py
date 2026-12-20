@@ -104,6 +104,7 @@ from descape.player_fields import (
 )
 from descape.scenario_io import LoadedScenario
 from descape.viewer_common import (
+    FocusWheelComboBox,
     FontScaledWidth,
     _add_player_item,
     _fit_combo_width,
@@ -350,7 +351,7 @@ class PlayersPanel(QWidget):
         count_row.addStretch(1)
         layout.addLayout(count_row)
 
-        self.player_combo = QComboBox()
+        self.player_combo = FocusWheelComboBox()
         self.player_combo.setEnabled(False)
         self.player_combo.currentIndexChanged.connect(self._on_player_changed)
         layout.addWidget(self.player_combo)
@@ -801,7 +802,7 @@ class PlayersPanel(QWidget):
             return widget
 
         if spec.kind == COMBO:
-            widget = QComboBox()
+            widget = FocusWheelComboBox()
             _fit_combo_width(widget)
             if spec.field_id in _DYNAMIC_CHOICE_FIELDS:
                 choices = civilization_choices(self._loaded)
@@ -906,7 +907,7 @@ class PlayersPanel(QWidget):
         return rows, current
 
     def _build_personality_combo(self, spec, name: str, editable: bool) -> QComboBox:
-        widget = QComboBox()
+        widget = FocusWheelComboBox()
         _fit_combo_width(widget)
         rows, current = self._personality_rows(name)
         for i, (label, key, reason, tooltip) in enumerate(rows):

@@ -759,6 +759,12 @@ ICON_SHAPES: dict[str, tuple[Shape, ...]] = {
         ("ring", Role.INK, (3.5, 3.5, 12, 12, 2.2)),
         ("line", Role.INK, (14.5, 14.5, 21, 21, 2.8)),
     ),
+    # Find Command's magnifier: violet, so it parts from the blue guide book under it in Help.
+    "command-find": (
+        ("ellipse", VIOLET, (4.5, 4.5, 10, 10)),
+        ("ring", Role.INK, (3.5, 3.5, 12, 12, 2.2)),
+        ("line", Role.INK, (14.5, 14.5, 21, 21, 2.8)),
+    ),
     # Fine turns carry a square, quarter turns a square already turned.
     "rotate-ccw": (("poly", Role.INK, _ARC_CCW), ("poly", Role.INK, _HEAD_CCW), ("rect", BLUE, (9, 9, 6, 6))),
     "rotate-cw": (("poly", Role.INK, _ARC_CW), ("poly", Role.INK, _HEAD_CW), ("rect", BLUE, (9, 9, 6, 6))),

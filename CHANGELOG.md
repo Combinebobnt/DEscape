@@ -24,16 +24,31 @@ content, link the doc instead of summarizing it.
 
 ## [Unreleased]
 
+### Added
+
+- Help > Find Command… (Ctrl+Shift+P, rebindable) searches every command by name, alias or key and runs it, including
+  macros, scripts and addon commands. Each row shows its menu and key; a command that cannot run now is listed greyed
+  with the reason.
+- **Reset text boxes** (GH #188): a button on the Tool Options row in Messages and Triggers modes puts every text box
+  of that mode back to its default height, and the reset holds after a restart. (contributed by @teslatankx, #407)
+
 ### Changed
 
 - **Hovered tile line in every mode**: the line describing the tile under the cursor now sits at the bottom of the side panel in every mode, as in Terrain mode; hover it for the full text when the panel is narrow.
+- **The first zoom into the finest level sharpens sooner when the computer is busy.**
+- **Help > Debug Log stays open while you edit**: the window no longer blocks the map, so painting, placing and the menus keep working with it open; opening it again brings it forward with the latest lines.
+- **Test harness pinned, `tools/ci_parity.sh --fresh-venv`**: pytest-xdist and pytest-qt are pinned in `requirements-dev.txt`, `ci_parity.sh` refuses a `.venv` that doesn't match the pins, and `--fresh-venv` runs it on a throwaway venv with what CI would install today.
 
 ### Fixed
 
+- **Layered water and shores blend** (GH #13): where a layered tile meets a tile that blends as the same terrain, such as Water Medium under a Water layer beside plain Water, the layer now fades across the edge instead of leaving a hard diamond.
+- **No sand points on layered shores** (GH #13): where a wet-sand layer covers both sand and water beside a plain sand tile, the sand tile's corners now fade into the wet band like its edges instead of showing as sharp sand points. Likewise, wherever two tiles layered with one terrain over different grounds meet a third, the one over the higher-ranked ground now draws on top at their shared corner.
 - **Age of Kings / The Conquerors cliffs on an empty frame**: a cliff placed on a frame its 1999 art leaves empty now shows the marker instead of a stray dot.
 - **Settings > Game after a UI font change**: the tab no longer draws its notes over the scanned-folders list, and the list keeps showing five rows.
 - **Status lines after a UI font change**: the green and red status lines in Settings, Find and Replace and Mirror Map now follow a live UI font size change.
 - **Zooming on maps with layered terrain**: zooming in is smooth again; tiles beside a layered tile no longer stall each new area at the closest zoom levels (a slowdown since 0.12).
+- **Scrolling a panel over a field**: scrolling a panel with the pointer over a number box, dropdown or the facing dial no longer changes it (in the Units Inspector it moved the selected unit); click the field first to use the wheel on it.
+- **Object State labels** (GH #402): the Object State field of Objects in Area and Remove Object shows the game's own list (Foundation, Almost Alive, Alive, Resource, Dying, Dead, Undead, Remove) in the trigger form and the Detail text, where value 3 read "Dead" though the game calls it Resource. (contributed by @teslatankx, #406)
 - **Nessie**: the game's invisible Nessie object now draws as an invisible-object marker instead of a grey placeholder tile, and counts as an invisible object everywhere (Show Invisible Objects, the Eraser's Invisible Objects target, Map Analysis).
 
 ## [0.12] - 2026-12-15

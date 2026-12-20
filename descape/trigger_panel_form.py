@@ -35,6 +35,7 @@ from descape.script_check_row import ScriptCheckRow
 from descape.text_edits import ProseTextEdit, XsTextEdit, _MultiLineEdit
 from descape.value_picker import ValueLineEdit
 from descape.viewer_common import (
+    FocusWheelComboBox,
     _fit_combo_width,
     _IndeterminateMixin,
     _relabel_player_rows,
@@ -726,7 +727,7 @@ class _TriggerPanelFormMixin:
         if spec.kind == trigger_fields.ENUM:
             if trigger_fields.wants_picker(spec):
                 return self._build_enum_picker_widget(spec, refs, value, editable)
-            widget = QComboBox()
+            widget = FocusWheelComboBox()
             _fit_combo_width(widget)
             self._add_differs_item(widget, indeterminate)
             for label, choice in spec.choices:
@@ -777,6 +778,14 @@ class _TriggerPanelFormMixin:
         widget.linesCommitted.connect(lambda _lines: self._fit_property_height())
         widget.linesCommitted.connect(lambda lines, k=key: self.on_text_box_lines(k, lines))
         widget.linesReset.connect(lambda k=key: self.on_text_box_lines(k, None))
+
+    def reset_text_box_heights(self) -> None:
+        """GH #188: every box in the form back to its default height, in any layout, then one re-fit.
+        Reports nothing; the window clears the stored heights."""
+        for host in (self.property_host, self.grid_host):
+            for box in host.findChildren(_MultiLineEdit):
+                box.set_visible_lines(box.VISIBLE_LINES)
+        self._fit_property_height()
 
     def _connect_spinbox(self, spin, spec, refs) -> None:
         """Report a spinbox's edits. A blank (indeterminate) one leaves that

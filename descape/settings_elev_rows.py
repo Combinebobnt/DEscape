@@ -14,6 +14,7 @@ from PyQt5.QtCore import Qt
 from PyQt5.QtWidgets import QHBoxLayout, QLabel, QPushButton, QSlider
 
 from descape import iso_geometry, settings
+from descape.viewer_common import FocusWheelSlider
 
 _STEPPED_TIP = (
     "How tall one elevation level stands on screen in Stepped and in Flat with Isometric View. "
@@ -65,7 +66,7 @@ class _ElevStepRowsMixin:
         row = QHBoxLayout()
         name_label = QLabel(text)
         row.addWidget(name_label)
-        slider = QSlider(Qt.Horizontal)
+        slider = FocusWheelSlider(Qt.Horizontal)
         slider.setRange(1, len(settings.ELEV_STEP_PCT_STOPS))
         slider.setTickInterval(1)
         slider.setTickPosition(QSlider.TicksBelow)

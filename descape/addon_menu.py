@@ -27,6 +27,7 @@ from pathlib import Path
 from PyQt5.QtWidgets import QAction, QMenu, QMessageBox
 
 from descape import addon_api, addons, debug_log, dynamic_key_actions, dynamic_keybinds, edit_history, script_menu, scripting, settings
+from descape.command_refusal import not_a_command, tip_explains
 
 _NO_COMMANDS_TEXT = "(No addon commands)"
 _NO_COMMANDS_TIP = "Put addon .py files or packages in the addons folder: Open Addons Folder creates and opens it"
@@ -146,20 +147,22 @@ def refresh_rows(window) -> None:
         tip = command.status_tip or command.title
         row.setToolTip(f"{tip} (unavailable: {reason})" if reason else tip)
         row.setEnabled(reason is None)
+        row.setData(dynamic_keybinds.ADDON_PREFIX + command.name)  # Find Command's id for the row
+        tip_explains(row)
         row.triggered.connect(lambda _checked=False, c=command: run_command(window, c))
         rows.append(row)
     if not rows:
         row = QAction(_NO_COMMANDS_TEXT, window)
         row.setToolTip(_NO_COMMANDS_TIP)
         row.setEnabled(False)
-        rows.append(row)
+        rows.append(not_a_command(row))
     for row in rows:
         menu.insertAction(folder, row)
     menu.insertSeparator(folder)
     summary = QAction(addons.summary_text(addons.last_report()), window)
     summary.setToolTip("What happened to each addon at startup is in Help > Debug Log")
     summary.setEnabled(False)
-    menu.addAction(summary)
+    menu.addAction(not_a_command(summary))
 
 
 def open_addons_folder(window) -> None:

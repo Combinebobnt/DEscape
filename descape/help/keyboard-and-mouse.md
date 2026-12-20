@@ -66,11 +66,11 @@ These apply while a trigger field's Set, Pick or eyedropper button, or the Garri
 - Units catalog: right-click an object to add or remove a favorite. With Favorites on, drag a row to reorder them.
 - Favorite Objects: click a favorite to pick it, right-click it or press Delete while the list has focus to remove it, and drag a row to reorder.
 - Garrison list: double-click a row to select that unit (with **Filters > Show Garrisoned Units** on).
-- Facing dial: click to set the facing, drag to turn the unit as you go, scroll to step it.
+- Facing dial: click to set the facing, drag to turn the unit as you go, scroll to step it once you have clicked it (which sets a facing) or the Rotation box.
 - X, Y and Z with several units selected: the arrows, the arrow keys or the wheel move every selected unit by one step.
 - Rotation with several units selected: the arrows or the wheel turn every selected unit by one step.
-- In the Units Inspector, the wheel over an Owner, Unit State or Capture Flag dropdown scrolls the Inspector until you click the dropdown. The mouse wheel dropdowns in **Settings > Keybinds** ignore the wheel.
-- Text boxes in the trigger form and Messages mode: drag the grip on the bottom edge to change the height in whole lines; double-click the grip to reset it.
+- In a scrolling panel (the editor panel, Trigger Details, the Units Inspector) and in the Settings and Scatter Units in Region dialogs, the wheel over a number box, dropdown or the facing dial scrolls the panel until you click the field. The mouse wheel dropdowns in **Settings > Keybinds** ignore the wheel.
+- Text boxes in the trigger form and Messages mode: drag the grip on the bottom edge to change the height in whole lines; double-click the grip to reset it, or use **Reset text boxes** on the Tool Options row to reset them all.
 - Filters menu: a click or Space toggles an entry, and the menu stays open.
 - Find and Replace results: Space ticks or unticks the highlighted rows, and right-click offers Tick selected and Untick selected. Double-click a row to centre the map on that object (Objects tab) or open the trigger (Triggers tab). Click a type chip to remove it.
 - Map Analysis, History and Clipboard History: double-click a row to go to that finding, jump to that point in the history, or make that copy (or, on the Prefabs tab, that prefab) the one Paste uses.

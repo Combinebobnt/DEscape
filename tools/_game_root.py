@@ -16,6 +16,12 @@ textures are found as AoE2's are, but its art is loose SLPs. SLP_ART is every
 dataset whose graphics are SLPs; slp_art() and slp_palette() give a generator
 that dataset's lookup and palette whichever kind of install holds them.
 
+Age of Empires: Definitive Edition (aoede, TASK-688) is PENDING: --dataset
+accepts it before descape/games.py registers it. Its .dat is Data/empires.dat
+and its art loose packed SLPs named by template (NAMED_SLP_ART,
+named_slp_art()); slp_palette() reads its minimap palette from the 1997
+Data/DRS archives its install keeps.
+
 `--lenient` (GH #262) is for a data mod's .dat, which descape/dat_derive.py
 passes and regen_game_data.py never does. Each generator calls set_lenient()
 after parsing its arguments; a guard that pins an invariant measured on the
@@ -46,9 +52,13 @@ AOC = "aoc"
 AOE1 = "aoe1"
 # Age of Empires II: HD Edition, read from its own install's resources/ tree (TASK-431).
 HD = "hd"
+# Age of Empires: Definitive Edition, read from its own install: a VER 4.5 .dat and named loose SLPs (TASK-688).
+AOEDE = "aoede"
 DATASETS = (AOE2, ROR, AOE1, AOC, HD)
 # Accepted by --dataset before descape/games.py registers them; registering moves one into DATASETS.
-PENDING: tuple[str, ...] = ()
+PENDING: tuple[str, ...] = (AOEDE,)
+# Graphics are loose SLPs named by the .dat's own `<x#>` template (tools/_aoede_art.py), not by SLP id.
+NAMED_SLP_ART = (AOEDE,)
 # Read from a raw 1990s install: DRS archives and SLP art, no resources/ tree.
 CLASSIC = (AOC, AOE1)
 # Graphics are SLPs (a classic install's DRS archives, HD Edition's loose files), read with _drs.
@@ -63,13 +73,16 @@ AOC_DAT_SUBPATHS = (Path("Data") / "empires2_x1_p1.dat", Path("Data") / "empires
 AOC_DATA_SUBPATH = Path("Data")
 # Rise of Rome's .dat, a superset of the base game's data/Empires.dat.
 AOE1_DAT_SUBPATHS = (Path("data2") / "empires.dat",)
+# AoE:DE's VER 4.5 .dat; the install's empires_classic.dat beside it is a 3.7 one and not read.
+AOEDE_DAT_SUBPATHS = (Path("Data") / "empires.dat",)
 # A classic install's art folders, the first holding an archive winning.
-_ART_DIRS = {AOC: (AOC_DATA_SUBPATH,), AOE1: (Path("data2"), Path("data"))}
+_ART_DIRS = {AOC: (AOC_DATA_SUBPATH,), AOE1: (Path("data2"), Path("data")), AOEDE: (Path("Data") / "DRS",)}
 # The archive every classic graphics lookup needs; the 1999 game's others are _drs.AOC_GRAPHICS_ORDER.
 GRAPHICS_DRS = "graphics.drs"
-# The .dat version strings _dat57 and _dat37 read; every other one goes to genieutils-py.
+# The .dat version strings _dat57, _dat37 and _dat45 read; every other one goes to genieutils-py.
 DAT57_VERSION = "VER 5.7"
 DAT37_VERSION = "VER 3.7"
+DAT45_VERSION = "VER 4.5"
 
 _lenient = False
 # What a lenient warning means to the user; the viewer's WARNING_TEXT words each one.
@@ -154,7 +167,7 @@ def game_root(install: Path, dataset: str) -> Path:
 
 def dat_subpaths(dataset: str) -> tuple[Path, ...]:
     """`dataset`'s .dat candidates under its root, in the order tried."""
-    return {AOC: AOC_DAT_SUBPATHS, AOE1: AOE1_DAT_SUBPATHS}.get(dataset, (DAT_SUBPATH,))
+    return {AOC: AOC_DAT_SUBPATHS, AOE1: AOE1_DAT_SUBPATHS, AOEDE: AOEDE_DAT_SUBPATHS}.get(dataset, (DAT_SUBPATH,))
 
 
 def find_path(root: Path, subpath: str | Path) -> Path | None:
@@ -233,15 +246,25 @@ def slp_art(install: Path, dataset: str):
     return stack
 
 
+def named_slp_art(install: Path, dataset: str):
+    """A NAMED_SLP_ART dataset's x1 lookup (_aoede_art.NamedSlpFolder). FileNotFoundError without any .slp."""
+    if dataset not in NAMED_SLP_ART:
+        raise ValueError(f"dataset {dataset!r} has no named SLP art")
+    import _aoede_art
+
+    return _aoede_art.art_folder(install)
+
+
 # The classic palette: interfac.drs's JASC-PAL member, the one HD Edition keeps as a loose 50500.bina.
 CLASSIC_PALETTE_ID = 50500
 
 
 def slp_palette(install: Path, dataset: str) -> list[tuple[int, int, int]]:
-    """An SLP_ART dataset's JASC palette 50500 as (r, g, b) tuples. FileNotFoundError when absent."""
+    """An SLP_ART dataset's JASC palette 50500 as (r, g, b) tuples, or AoE:DE's from its classic
+    Data/DRS archives (its minimap indices are the 1997 game's). FileNotFoundError when absent."""
     import _drs
 
-    if dataset in CLASSIC:
+    if dataset in CLASSIC or dataset == AOEDE:  # AoE:DE keeps the 1997 game's Data/DRS archives beside its own art
         return _drs.read_jasc_palette(classic_archives(install, dataset, "interfac.drs").read("bina", CLASSIC_PALETTE_ID))
     if dataset != HD:
         raise ValueError(f"dataset {dataset!r} has no SLP palette")
@@ -259,8 +282,9 @@ def dat_version(path: Path) -> str:
 
 
 def parse_dat(path: Path):
-    """The parsed .dat: _dat57's reader for a 1999 one, _dat37's for a 1997 one, else
-    genieutils-py's. DatFile.parse is looked up per call, so descape/dat_derive.py's memo applies."""
+    """The parsed .dat: _dat57's reader for a 1999 one, _dat37's for a 1997 one, _dat45's for Age of
+    Empires: Definitive Edition's, else genieutils-py's. DatFile.parse is looked up per call, so
+    descape/dat_derive.py's memo applies."""
     version = dat_version(path)
     if version == DAT57_VERSION:
         import _dat57
@@ -270,6 +294,10 @@ def parse_dat(path: Path):
         import _dat37
 
         return _dat37.parse(path)
+    if version == DAT45_VERSION:
+        import _dat45
+
+        return _dat45.parse(path)
     from genieutils.datfile import DatFile
 
     return DatFile.parse(str(path))

@@ -433,13 +433,19 @@ _AOE1_VALUES: dict[str, object] = {
 _HD_VALUES: dict[str, object] = {
     **_AOC_VALUES,
 }
+# Age of Empires: Definitive Edition, measured on its VER 4.5 Data/empires.dat (2026-12-18):
+# the 1997 game's class 5 fish at the same consts, the whale 370 again left out; no gates.
+_AOEDE_VALUES: dict[str, object] = {
+    **_AOE1_VALUES,
+}
 
 
 def _select_dataset(dataset: str) -> None:
     """Swaps every hand-measured const list for its RoR, 1999, 1997 or HD value
-    (_ROR_VALUES, _AOC_VALUES, _AOE1_VALUES, _HD_VALUES)."""
+    (_ROR_VALUES, _AOC_VALUES, _AOE1_VALUES, _HD_VALUES, _AOEDE_VALUES)."""
     values = {
         _game_root.ROR: _ROR_VALUES, _game_root.AOC: _AOC_VALUES, _game_root.AOE1: _AOE1_VALUES, _game_root.HD: _HD_VALUES,
+        _game_root.AOEDE: _AOEDE_VALUES,
     }.get(dataset)
     if values is not None:
         assert values.keys() <= globals().keys(), "a dataset's values name no list"
@@ -478,7 +484,7 @@ def main() -> None:
     dat_path = _game_root.dat_path(args.aoe2de_root, args.dataset, args.dat)
     if not dat_path.is_file():
         raise SystemExit(f"Not found: {dat_path}")
-    if args.dataset in _game_root.SLP_ART:
+    if args.dataset in _game_root.SLP_ART or args.dataset in _game_root.NAMED_SLP_ART:
         try:
             palette = _game_root.slp_palette(args.aoe2de_root, args.dataset)
         except FileNotFoundError as exc:

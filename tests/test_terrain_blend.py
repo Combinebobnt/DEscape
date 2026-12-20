@@ -15,6 +15,7 @@ import pytest
 
 from descape import asset_source, render_paint, terrain_blend
 from descape.terrain_blend import NEIGHBOURS, BlendEntry, influences, tile_indices
+from testkit import blend_models
 
 import conftest
 
@@ -508,14 +509,107 @@ def test_bleeds_of_one_effective_terrain_group_by_colour(synthetic):
     the two LOW-layered-HIGH ones (W, SE) share one group and one tile, the
     plain HIGH one (NE) gets its own, ordered by (priority, effective id,
     n_tid, n_layer). The plain HIGH and a LOW-layered-HIGH tile beside it
-    blend as one terrain, so neither bleeds into the other."""
+    tie on one effective terrain: the layered one bleeds into the plain one
+    through their shared corner, not the other way (TASK-746.01)."""
     tids, layers = _grid()
     tids[2, 5] = HIGH  # NE of (4, 2)
     layers[3, 4] = layers[2, 3] = HIGH  # SE and W of (4, 2), LOW bases
     mode = terrain_blend.MODE_TABLE[0][3]
     want = (LOW, -1, ((LOW, HIGH, mode, terrain_blend._EDGE_TILE[0b00101000]), (HIGH, -1, mode, 4 + (2 & 3))))
     assert influences(tids, layers, [4], [2]) == [want]
-    assert influences(tids, layers, [5, 4], [2, 3]) == [None, (LOW, HIGH, ())]
+    tie_mode = terrain_blend.MODE_TABLE[3][3]
+    sw = 1 << terrain_blend.NEIGHBOURS.index((-1, 1))
+    plain_high = (HIGH, -1, tuple((LOW, HIGH, tie_mode, t) for t in terrain_blend.tile_indices(sw, 5, 2)))
+    assert influences(tids, layers, [5, 4], [2, 3]) == [plain_high, (LOW, HIGH, ())]
+
+
+def _tie_sources(key) -> set:
+    return set() if key is None else {entry[:2] for entry in key[2]}
+
+
+@pytest.mark.parametrize("at", [(1, 0), (1, 1)], ids=["orthogonal", "diagonal"])
+def test_at_a_tie_the_layered_tile_bleeds_into_the_plain_one(synthetic, at):
+    """TASK-746.01 (LB): a LOW-layered-HIGH tile in a plain HIGH field blends
+    as HIGH, so priority orders neither; it bleeds its composed colour into
+    the plain neighbour, which bleeds nothing back."""
+    tids, layers = _grid(fill=HIGH)
+    tids[3, 3], layers[3, 3] = LOW, HIGH
+    dx, dy = at
+    plain, layered = influences(tids, layers, [3 + dx, 3], [3 + dy, 3])
+    assert _tie_sources(plain) == {(LOW, HIGH)}
+    assert layered == (LOW, HIGH, ())
+
+
+def test_between_two_layered_tiles_of_one_effective_terrain_the_higher_base_bleeds(synthetic):
+    tids, layers = _grid()
+    tids[3, 4] = HIGHER  # priority 30, beside a LOW (10) base
+    layers[3, 3] = layers[3, 4] = HIGH
+    low_based, higher_based = influences(tids, layers, [3, 4], [3, 3])
+    assert (HIGHER, HIGH) in _tie_sources(low_based)
+    assert (LOW, HIGH) not in _tie_sources(higher_based)
+
+
+def test_a_tie_with_equal_or_unknown_base_priority_bleeds_neither_way(synthetic, monkeypatch):
+    twin = 6  # LOW's priority and type
+    monkeypatch.setattr(terrain_blend, "BLEND_TABLE", {**terrain_blend.BLEND_TABLE, twin: BlendEntry(10, 0, "low.png")})
+    tids, layers = _grid(fill=HIGHER)
+    tids[3, 3], tids[3, 4], tids[5, 3] = LOW, twin, 99
+    layers[3, 3] = layers[3, 4] = layers[5, 3] = HIGH
+    tids[5, 4] = HIGH  # plain, beside the unknown-based 99
+    keys = influences(tids, layers, [3, 4, 3, 4], [3, 3, 5, 5])
+    assert all(not ({(LOW, HIGH), (twin, HIGH), (99, HIGH), (HIGH, -1)} & _tie_sources(k)) for k in keys), keys
+    # An unknown base on the receiving side takes no bleed from a known one either.
+    tids, layers = _grid(fill=HIGHER)
+    tids[3, 3], tids[3, 4] = 99, LOW
+    layers[3, 3] = layers[3, 4] = HIGH
+    (unknown_based,) = influences(tids, layers, [3], [3])
+    assert (LOW, HIGH) not in _tie_sources(unknown_based)
+
+
+def _source_order(key) -> list:
+    out = []
+    for entry in key[2]:
+        if entry[:2] not in out:
+            out.append(entry[:2])
+    return out
+
+
+def test_a_plain_source_keeps_its_id_order_slot_among_layered_ones(synthetic):
+    """TASK-746.07: a lone LOW tile in a plain HIGH field with layered-HIGH
+    neighbours (the GH #13 lone Water in Medium). The plain source keeps its raw
+    id slot (between ids 1 and 4 here): drawing the layered ones over it
+    measured no closer to the game's lone tiles. Only the two layered sources
+    swap, the higher base (LOW, priority 10) last though LAYER (priority 5)
+    has the higher id."""
+    tids, layers = _grid(fill=HIGH)
+    tids[3, 3] = LOW
+    tids[2, 4], layers[2, 4] = LAYER, HIGH  # N of (3, 3)
+    tids[3, 2], layers[3, 2] = LOW, HIGH  # SW
+    (key,) = influences(tids, layers, [3], [3])
+    assert _source_order(key) == [(LAYER, HIGH), (HIGH, -1), (LOW, HIGH)], key
+
+
+def test_of_two_layered_sources_the_higher_base_draws_last(synthetic):
+    """TASK-746.07: the GH #13 shore's plain Beach under Beach-layered-Beach-Wet
+    and Water-layered-Beach-Wet. Between two layered tiles of one effective
+    terrain the higher base bleeds (tie_bleeds()), so it draws over the lower one.
+    Raw id order drew LAYER (id 4, priority 5) over HIGHER (id 3, priority 30)."""
+    tids, layers = _grid()
+    tids[2, 4], layers[2, 4] = HIGHER, HIGH  # N of (3, 3)
+    tids[3, 4], layers[3, 4] = LAYER, HIGH  # NE
+    tids[2, 3], layers[2, 3] = LAYER, HIGH  # NW
+    (key,) = influences(tids, layers, [3], [3])
+    assert _source_order(key) == [(LAYER, HIGH), (HIGHER, HIGH)], key
+
+
+def test_an_unlayered_map_has_no_tie_and_keeps_its_keys(synthetic, monkeypatch):
+    rng = np.random.default_rng(7461)
+    tids = rng.choice(KEY_TIDS, size=(9, 11)).astype(np.int64)
+    layers = np.full_like(tids, -1)
+    ys, xs = np.divmod(np.arange(tids.size), tids.shape[1])
+    with_ties = influences(tids, layers, xs, ys)
+    monkeypatch.setattr(terrain_blend, "tie_bleeds", blend_models.no_tie_bleeds)
+    assert with_ties == influences(tids, layers, xs, ys)
 
 
 # --- blended_block ---
@@ -822,6 +916,25 @@ def test_a_painted_block_restored_derives_nothing_and_gets_its_old_ids_back(synt
     assert _lookup_all(key_map, tids, layers), "painting the block derived nothing (vacuous)"
     tids[:], layers[:] = saved
     key_map.invalidate(changed)
+    assert _lookup_all(key_map, tids, layers) == set()
+    assert np.array_equal(key_map.ids, ids)
+
+
+def test_a_layer_edit_that_makes_a_tie_misses_the_stash_and_its_undo_hits(synthetic):
+    """TASK-746.01: layering a LOW tile with HIGH in a HIGH field makes a tie,
+    so its plain neighbour gains a tie bleed it must derive; the undo brings
+    every tile back from the stash."""
+    tids, layers = _grid(9, 7, fill=HIGH)
+    tids[3, 4] = LOW
+    key_map = _stashed_map(tids, layers)
+    ids = key_map.ids.copy()
+    w, plain = 9, 3 * 9 + 5
+    layers[3, 4] = HIGH
+    key_map.invalidate([3 * w + 4])
+    assert plain in _lookup_all(key_map, tids, layers)
+    assert (LOW, HIGH) in _tie_sources(influences(tids, layers, [5], [3])[0]), "no tie made (vacuous)"
+    layers[3, 4] = -1
+    key_map.invalidate([3 * w + 4])
     assert _lookup_all(key_map, tids, layers) == set()
     assert np.array_equal(key_map.ids, ids)
 

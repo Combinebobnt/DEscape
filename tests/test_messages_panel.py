@@ -223,6 +223,30 @@ def test_a_stored_height_is_applied_per_field_and_a_drag_reports_once() -> None:
     panel.close()
 
 
+def test_reset_returns_every_box_to_its_default_and_reports_nothing() -> None:
+    """GH #188: the window clears the stored heights itself, once."""
+    from PyQt5.QtWidgets import QApplication
+
+    from descape.messages_panel import MessagesPanel, MessageTextEdit
+
+    conftest.ensure_qapp()
+    panel = MessagesPanel()
+    reported = []
+    panel.text_box_lines = {"messages.hints": 10, "messages.victory": 14}.get
+    panel.on_text_box_lines = lambda key, lines: reported.append((key, lines))
+    panel.resize(340, 900)
+    panel.show_scenario(_loaded(), editable=True)
+    panel.show()
+    QApplication.processEvents()
+    assert panel.widget_for("victory").visible_lines() == 14
+
+    panel.reset_text_box_heights()
+    boxes = [w for w in panel._widgets.values() if isinstance(w, MessageTextEdit)]
+    assert boxes and all(box.visible_lines() == MessageTextEdit.VISIBLE_LINES for box in boxes)
+    assert reported == []
+    panel.close()
+
+
 @pytest.mark.parametrize("pane", [900, 2400], ids=["pane short", "pane with room"])
 @pytest.mark.parametrize("lines", [-3, -4, 5], ids=["shorter", "to MIN_LINES", "taller"])
 def test_a_messages_box_follows_its_grip_both_ways(lines: int, pane: int) -> None:

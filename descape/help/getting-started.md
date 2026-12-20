@@ -75,6 +75,12 @@ View mode's side panel shows the file, one player's counts at a time (pick the p
 
 The commands that work on the whole map, such as Resize Map, Mirror Map, Find and Replace and Map Analysis, are in [Map Tools](map-tools.md).
 
+## Find a command
+
+**Help > Find Command…** opens a search box over the window. Type part of a command's name and the list narrows to the commands that match, best first; Enter runs the highlighted one exactly as its menu item would, Up and Down move, and Esc closes without running anything. It searches every menu command, the toolbar tools, the mode switches, View > Panels, and your macros, scripts and addon commands.
+
+You need not spell a name out, and some commands answer to other words (symmetry finds Mirror Map). Each row shows the menu the command lives in and its key, so it also teaches you where to find it next time. A command that cannot run right now is still listed, greyed, with the reason under it. With nothing typed, the commands you last ran from here come first. Its key is on the Keyboard and Mouse page.
+
 ## What stays in the in-game editor
 
 DEscape never runs a scenario: nothing here fires a trigger, so play-test it in the game. It makes blank maps, not random ones, and has nothing for the in-game editor's Cinematics tab. The elevation tools, **Map > Mirror Map…** and **Map > Resize Map…** need a square map.

@@ -22,6 +22,7 @@ from PyQt5.QtWidgets import (
 
 from descape import (
     autosave,
+    command_refusal,
     debug_log,
     game_dataset,
     games,
@@ -645,7 +646,7 @@ class _ViewerFileMixin:
             empty_action = QAction("(No recent files)", self)
             empty_action.setToolTip("Scenarios you open are listed here")
             empty_action.setEnabled(False)
-            self.recent_menu.addAction(empty_action)
+            self.recent_menu.addAction(command_refusal.not_a_command(empty_action))
             return
         for path_str in paths:
             action = QAction(Path(path_str).name, self)

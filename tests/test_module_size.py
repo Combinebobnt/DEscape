@@ -34,7 +34,7 @@ DESCAPE_CEILINGS = {
     "player_fields.py": 2200,  # baseline 2026-11-13
     "render_cache.py": 1700,  # baseline 2026-11-13
     "scenario_io.py": 1900,  # 2026-11-25: TASK-057 compat load seam and newest_structure_version()
-    "settings.py": 4000,  # 2026-11-28: GH #39 aura ring toggles and keybind rows; memo globals live on this module
+    "settings.py": 4010,  # 2026-12-19: GH #188 text box heights cleared per mode; memo globals live on this module (was 4000, GH #39)
     "settings_dialog.py": 2600,  # baseline 2026-11-13
     "trigger_model.py": 1700,  # baseline 2026-11-13
     "unit_model.py": 2200,  # baseline 2026-11-13
@@ -42,7 +42,7 @@ DESCAPE_CEILINGS = {
     "units_panel.py": 1700,  # baseline 2026-11-13
     "viewer.py": 1820,  # 2026-12-15: TASK-793 Cliff wheel hooks; MapView hook wiring lives here (was 1810, GH #297)
     "viewer_canvas.py": 2200,  # baseline 2026-11-13
-    "viewer_toolbar.py": 1550,  # 2026-11-25: TASK-267 Replace Brush and TASK-266 Clone Stamp actions and rows; tool actions live here
+    "viewer_toolbar.py": 1560,  # 2026-12-16: GH #188 Reset text boxes hook; tool actions live here (was 1550, TASK-267/266)
     "viewer_options.py": 1700,  # baseline 2026-11-13
     "viewer_region.py": 1900,  # baseline 2026-11-13
     "viewer_triggers.py": 1900,  # baseline 2026-11-13

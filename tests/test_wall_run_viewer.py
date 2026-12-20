@@ -2822,6 +2822,7 @@ def test_a_notch_on_a_mixed_gate_group_clears_the_walls_under_each_new_footprint
         assert spin.text() == "(mixed)"
         records = len(window.edit_history.records)
 
+        spin.hasFocus = lambda: True  # TASK-841: the wheel edits a focused box only; this window is unshown
         centre = QPointF(spin.rect().center())
         QApplication.sendEvent(
             spin, QWheelEvent(centre, centre, QPoint(0, 0), QPoint(0, 120), Qt.NoButton, Qt.NoModifier, Qt.NoScrollPhase, False)

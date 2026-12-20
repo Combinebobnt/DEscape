@@ -20,6 +20,7 @@ from descape import (
     __version__,
     addon_menu,
     addons,
+    command_refusal,
     edge_ticks,
     facet_preview,
     grid_overlay,
@@ -897,6 +898,11 @@ class _ViewerMenusMixin:
 
         help_menu = menu_bar.addMenu("&Help")
         # GH #160: the guide, web links, the debug tools, then About last (the platform convention).
+        self.find_command_action = QAction("&Find Command…", self)
+        self.find_command_action.setToolTip("Search every command by name and run it, without knowing which menu holds it")
+        self.find_command_action.triggered.connect(self._show_find_command)
+        help_menu.addAction(self.find_command_action)
+        help_menu.addSeparator()
         self.help_guide_action = QAction("DEscape &Guide", self)
         self.help_guide_action.setToolTip("The built-in guide, open at the page for the current mode")
         # The lambda drops triggered's `checked`, which would otherwise arrive as topic_id.
@@ -972,6 +978,13 @@ class _ViewerMenusMixin:
         # GH #55: QMenu hides action tooltips unless asked; submenus are menu-bar descendants too.
         for menu in menu_bar.findChildren(QMenu):
             menu.setToolTipsVisible(True)
+        # Gates whose disabled tooltip is the reason they are off: Find Command shows it under the greyed row.
+        for action in (
+            self.convert_version_action, self.convert_legacy_action, self.import_triggers_action, self.analysis_action,
+            self.zoom_native_action, self.show_sprites_action, self.macro_run_action, self.scatter_action,
+            *self.layer_actions.values(),
+        ):
+            command_refusal.tip_explains(action)
 
     def _build_keybind_actions(self) -> None:
         # Mode switching has no QAction of its own (it's a toolbar QComboBox)
@@ -1175,6 +1188,7 @@ class _ViewerMenusMixin:
             **{f"savedview_go_{n}": action for n, action in self.saved_view_go_actions.items()},
             **{f"savedview_save_{n}": action for n, action in self.saved_view_save_actions.items()},
             "savedview_clear": self.clear_saved_views_action,
+            "help_find_command": self.find_command_action,
             "help_guide": self.help_guide_action,
             "help_keys": self.help_keys_action,
             "help_web_guide": self.web_guide_action,
@@ -1339,8 +1353,13 @@ class _ViewerMenusMixin:
     def _show_debug_log(self) -> None:
         # Before the dialog snapshots the log: a just-finished op isn't written until idle.
         perf_trace.flush_pending_op()
-        dialog = DebugLogDialog(self)
-        dialog.exec_()
+        if self._debug_log_dialog is None:
+            self._debug_log_dialog = DebugLogDialog(self)
+        else:
+            self._debug_log_dialog.refresh()
+        self._debug_log_dialog.show()
+        self._debug_log_dialog.raise_()
+        self._debug_log_dialog.activateWindow()
 
     def _show_mirror_dialog(self) -> None:
         if self.scenario is None:

@@ -57,7 +57,8 @@ a = Analysis(
     # composite_backend imports the kernel inside a try, which analysis can miss.
     # GH #58: the generators above are data, never analysed; argparse is the one import they add.
     # GH #320: every descape module ships, so an addon or script can import any of them.
-    hiddenimports=["descape._composite_native", "argparse", "genieutils.datfile", *collect_submodules("descape")],
+    # slp_de imports lz4.block inside unpack(), which analysis can miss too.
+    hiddenimports=["descape._composite_native", "argparse", "genieutils.datfile", "lz4.block", *collect_submodules("descape")],
     excludes=["tkinter", "pytest", "pytest-qt", "cython"],
 )
 # Host-supplied by design: a bundled libstdc++ shadows the host's and breaks a

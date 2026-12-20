@@ -2385,10 +2385,12 @@ def _click(dial, point) -> None:
 
 
 def _wheel(dial, units: int) -> None:
+    """A notch on the dial while its Rotation box has focus (TASK-841: unfocused, it scrolls the panel)."""
     from PyQt5.QtCore import QPoint, QPointF
     from PyQt5.QtGui import QWheelEvent
     from PyQt5.QtWidgets import QApplication
 
+    dial.wheel_allowed = lambda: True
     centre = QPointF(dial.rect().center())
     event = QWheelEvent(centre, centre, QPoint(0, 0), QPoint(0, units), Qt.NoButton, Qt.NoModifier, Qt.NoScrollPhase, False)
     QApplication.sendEvent(dial, event)
@@ -2868,6 +2870,7 @@ def test_keys_and_the_wheel_on_a_shown_group_field_report_relative_steps() -> No
         spin = panel.unit_field_editors["x"]
         for key in (Qt.Key_Down, Qt.Key_Up, Qt.Key_PageDown):
             QTest.keyClick(spin, key)
+        spin.setFocus()  # TASK-841: the wheel edits a focused box only
         _wheel_spin(spin, 120)
         _wheel_spin(spin, -120)
         assert calls == [("step", "x", -1.0), ("step", "x", 1.0), ("step", "x", -10.0), ("step", "x", 1.0),

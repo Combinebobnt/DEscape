@@ -23,7 +23,6 @@ from PyQt5.QtWidgets import (
     QHBoxLayout,
     QPushButton,
     QRadioButton,
-    QSpinBox,
     QTreeWidget,
     QTreeWidgetItem,
     QVBoxLayout,
@@ -33,7 +32,7 @@ from PyQt5.QtWidgets import (
 from descape import debug_log, library_compat, player_labels, settings, terrain_palette, trigger_summary
 from descape.spin_boxes import keep_cursor_before_suffix
 from descape.trigger_summary_delegate import SUMMARY_ROLE, TriggerSummaryDelegate
-from descape.viewer_common import FocusWheelComboBox
+from descape.viewer_common import FocusWheelComboBox, FocusWheelSpinBox
 
 if TYPE_CHECKING:
     from descape.viewer import ViewerWindow
@@ -133,7 +132,7 @@ class TriggerDetailsPage(QWidget):
             self.checks[key] = QCheckBox(text)
             self.checks[key].setToolTip(tip)
             form.addRow("", self.checks[key])
-        self.cap_spin = QSpinBox()
+        self.cap_spin = FocusWheelSpinBox()
         self.cap_spin.setRange(0, settings.TRIGGER_DETAILS_TEXT_CAP_MAX)
         self.cap_spin.setSuffix(" characters")
         keep_cursor_before_suffix(self.cap_spin)
@@ -147,7 +146,7 @@ class TriggerDetailsPage(QWidget):
             self.tags_combo.addItem(text, value)
         self.tags_combo.setToolTip("Draw quoted text after a <COLOR> tag in that colour, or show the tags as written")
         form.addRow("Colour tags:", self.tags_combo)
-        self.id_limit_spin = QSpinBox()
+        self.id_limit_spin = FocusWheelSpinBox()
         self.id_limit_spin.setRange(0, settings.TRIGGER_DETAILS_UNIT_ID_LIMIT_MAX)
         self.id_limit_spin.setSuffix(" ids")
         keep_cursor_before_suffix(self.id_limit_spin)

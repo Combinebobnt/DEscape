@@ -274,8 +274,13 @@ def test_opening_the_debug_log_writes_the_pending_op_line_first(units_window, mo
         def __init__(self, parent) -> None:
             seen.append(debug_log.get_log_text())
 
-        def exec_(self) -> int:
-            return 0
+        def refresh(self) -> None:
+            seen.append(debug_log.get_log_text())
+
+        def show(self) -> None:
+            pass
+
+        raise_ = activateWindow = show
 
     set_viewer_global(monkeypatch, "DebugLogDialog", _SnapshotDialog)
     # No processEvents() between the op and the open: the idle flush must not run.
@@ -283,6 +288,37 @@ def test_opening_the_debug_log_writes_the_pending_op_line_first(units_window, mo
         pass
     units_window._show_debug_log()
     assert len(seen) == 1 and "perf op paste:" in seen[0]
+    with perf_trace.op("cut"):
+        pass
+    units_window._show_debug_log()
+    assert len(seen) == 2 and "perf op cut:" in seen[1], "a reopen must flush and refresh the kept dialog"
+
+
+def test_the_debug_log_is_modeless_and_reused(units_window):
+    from PyQt5.QtCore import QTimer
+    from PyQt5.QtWidgets import QApplication
+
+    window = units_window
+    modal = []
+
+    def _probe() -> None:
+        # Inside exec_() this runs in the modal loop: record it and close so a regression fails, not hangs.
+        modal.append(QApplication.activeModalWidget())
+        if modal[-1] is not None:
+            modal[-1].close()
+
+    QTimer.singleShot(0, _probe)
+    window._show_debug_log()
+    assert _spin_until(lambda: modal, 2.0)
+    dialog = window._debug_log_dialog
+    assert modal == [None], "Debug Log is modal: it blocks the map while open"
+    assert dialog is not None and dialog.isVisible() and not dialog.isModal()
+    debug_log.log("after open")
+    assert "after open" not in dialog.text.toPlainText()
+    window._show_debug_log()
+    assert window._debug_log_dialog is dialog
+    assert "after open" in dialog.text.toPlainText()
+    dialog.close()
 
 
 def _place(window, tile) -> None:

@@ -135,7 +135,10 @@ def test_the_1997_dats_missing_fields_read_as_every_civs_standard_and_no_hero():
 def test_the_aoe1_descriptor_agrees_with_the_generators(tmp_path):
     """TASK-515.03 registered games.AOE1: its tables, .dat and stand-in are what the generators and registry expect."""
     game = games.AOE1
-    assert game.id == _game_root.AOE1 and game in games.GAMES and game.id in _game_root.DATASETS and not _game_root.PENDING
+    assert game.id == _game_root.AOE1 and game in games.GAMES and game.id in _game_root.DATASETS
+    # Only a game not registered yet may be pending (TASK-688 stages aoede there).
+    assert not {other.id for other in games.GAMES} & set(_game_root.PENDING)
+    assert not set(_game_root.DATASETS) & set(_game_root.PENDING)
     assert tuple(map(Path, game.dat_subpaths)) == _game_root.dat_subpaths(game.id)
     assert _game_root.game_root(tmp_path, game.id) == game.root(tmp_path)
     assert [name for name in dat_derive.TABLE_NAMES if not (game.tables_dir / name).is_file()] == []

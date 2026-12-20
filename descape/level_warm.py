@@ -125,8 +125,9 @@ def neighbour_mips_of(cache, mip: int) -> list[int]:
 
 def _step_name(label: str, cache, unit) -> str:
     """Perf Trace's `max step` name: the step label, plus `p<player> #<index>
-    const <c>` when the step resolved a walk's unit, or ` freeze` for a walk's
-    freeze-phase slice (render_sprites.FREEZE_STEP). Called only for a tick
+    const <c>` when the step resolved a walk's unit, ` freeze` for a walk's
+    freeze-phase slice (render_sprites.FREEZE_STEP), or ` closure` for a view
+    walk's closure slice (render_sprites.CLOSURE_STEP). Called only for a tick
     that becomes the line's worst (perf_trace.level_warm_tick)."""
     if unit is None:
         return label
@@ -134,6 +135,8 @@ def _step_name(label: str, cache, unit) -> str:
 
     if unit is render_sprites.FREEZE_STEP:
         return f"{label} freeze"
+    if unit is render_sprites.CLOSURE_STEP:
+        return f"{label} closure"
 
     scenario = getattr(cache, "scenario", None)
     if scenario is not None:
@@ -539,8 +542,9 @@ class LevelWarmer(_IdleTimerDriver):
         kind and mip; a job's first step is labelled `setup` apart. The
         tick's longest step is kept with the value the job yielded BEFORE it:
         the walk yields at the top of its per-unit body, so a step's cost is
-        resolving the previous step's unit, and before each freeze-phase
-        slice (render_sprites.FREEZE_STEP), so that step's cost is the slice."""
+        resolving the previous step's unit, and before each freeze-phase or
+        closure slice (render_sprites.FREEZE_STEP, CLOSURE_STEP), so that
+        step's cost is the slice."""
         fresh, self._job_fresh = self._job_fresh, False
         t0 = _now()
         value = None

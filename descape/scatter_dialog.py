@@ -37,10 +37,8 @@ from PyQt5.QtCore import QEvent, QRect, QSize
 from PyQt5.QtWidgets import (
     QApplication,
     QCheckBox,
-    QComboBox,
     QDialog,
     QDialogButtonBox,
-    QDoubleSpinBox,
     QFormLayout,
     QFrame,
     QGroupBox,
@@ -49,7 +47,6 @@ from PyQt5.QtWidgets import (
     QPushButton,
     QRadioButton,
     QScrollArea,
-    QSpinBox,
     QStyle,
     QVBoxLayout,
     QWidget,
@@ -60,7 +57,7 @@ from descape.render_units import unit_tile_bounds
 from descape.spin_boxes import keep_cursor_before_suffix
 from descape.terrain_palette import name_for_terrain_id, terrain_ids
 from descape.unit_filter import GAIA_PLAYER_ID, MAX_PLAYER_ID
-from descape.viewer_common import _add_player_item
+from descape.viewer_common import FocusWheelComboBox, FocusWheelDoubleSpinBox, FocusWheelSpinBox, _add_player_item
 
 RESTRICT_ANY = "any"
 RESTRICT_WATER = "water"
@@ -318,7 +315,7 @@ class ScatterDialog(QDialog):
         self.object_label = QLabel(object_text)
         layout.addWidget(self.object_label)
 
-        self.owner_combo = QComboBox()
+        self.owner_combo = FocusWheelComboBox()
         labels = labels or player_labels.DEFAULT_LABELS
         for player_id in range(GAIA_PLAYER_ID, MAX_PLAYER_ID + 1):
             _add_player_item(self.owner_combo, player_id, labels, colors, player_id)
@@ -429,7 +426,7 @@ class ScatterDialog(QDialog):
         box.addWidget(self.region_radio)
         box.addWidget(self.units_radio)
 
-        self.grow_spin = QSpinBox()
+        self.grow_spin = FocusWheelSpinBox()
         self.grow_spin.setRange(0, MAX_GROW)
         self.grow_spin.setValue(DEFAULT_GROW)
         self.grow_spin.setSuffix(" tiles")
@@ -457,7 +454,7 @@ class ScatterDialog(QDialog):
         box.addWidget(self.any_radio)
         box.addWidget(self.water_radio)
 
-        self.terrain_combo = QComboBox()
+        self.terrain_combo = FocusWheelComboBox()
         for terrain_id in sorted(terrain_ids(), key=name_for_terrain_id):
             self.terrain_combo.addItem(name_for_terrain_id(terrain_id), terrain_id)
         self._select_default_terrain()
@@ -492,13 +489,13 @@ class ScatterDialog(QDialog):
         form = QFormLayout(group)
         self.count_radio = QRadioButton("Count:")
         self.count_radio.setChecked(True)
-        self.count_spin = QSpinBox()
+        self.count_spin = FocusWheelSpinBox()
         # Minimum 1, so an accepted dialog can never ask for zero units: an
         # empty _unit_edit would record a phantom undo step.
         self.count_spin.setRange(1, 100000)
         self.count_spin.setValue(40)
         self.range_check = QCheckBox("up to")
-        self.count_hi_spin = QSpinBox()
+        self.count_hi_spin = FocusWheelSpinBox()
         self.count_hi_spin.setRange(1, 100000)
         self.count_hi_spin.setValue(40)
         self.count_hi_spin.setEnabled(False)
@@ -509,7 +506,7 @@ class ScatterDialog(QDialog):
         form.addRow(self.count_radio, count_row)
 
         self.density_radio = QRadioButton("Density:")
-        self.density_spin = QSpinBox()
+        self.density_spin = FocusWheelSpinBox()
         self.density_spin.setRange(MIN_DENSITY_PERCENT, 100)
         self.density_spin.setValue(10)
         self.density_spin.setSuffix(" % of eligible tiles")
@@ -525,7 +522,7 @@ class ScatterDialog(QDialog):
         group = QGroupBox("Placement")
         form = QFormLayout(group)
 
-        self.seed_spin = QSpinBox()
+        self.seed_spin = FocusWheelSpinBox()
         self.seed_spin.setRange(0, MAX_SEED)
         self.seed_spin.setValue(7)
         self.randomize_button = QPushButton("Randomize")
@@ -538,13 +535,13 @@ class ScatterDialog(QDialog):
         seed_row.addWidget(self.random_check)
         form.addRow(QLabel("Seed:"), seed_row)
 
-        self.jitter_spin = QDoubleSpinBox()
+        self.jitter_spin = FocusWheelDoubleSpinBox()
         self.jitter_spin.setRange(0.0, MAX_JITTER_UI)
         self.jitter_spin.setSingleStep(0.05)
         self.jitter_spin.setDecimals(2)
         form.addRow(QLabel("Jitter:"), self.jitter_spin)
 
-        self.spacing_spin = QSpinBox()
+        self.spacing_spin = FocusWheelSpinBox()
         self.spacing_spin.setRange(0, 64)
         self.spacing_spin.setSpecialValueText("off")
         form.addRow(QLabel("Min spacing:"), self.spacing_spin)

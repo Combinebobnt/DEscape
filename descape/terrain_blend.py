@@ -41,10 +41,14 @@ vertex-ramp profile, so two same-terrain tiles agree along their shared edge
 (conform_edges()). The layer blend divides by 256,
 not the shader's 255, so a full mask lands up to 1 step short of the layer;
 the layer mask is the LAYER terrain's overlay_mask, LAYER_MASK_FALLBACK for
-an empty name (both measured, TASK-605). Unmeasured: a layered tile's blend
-type taken from its layer, and two tiles of one effective terrain but
-different colours (plain Grass beside Dirt layered with Grass) keeping a
-hard edge, since no priority orders them.
+an empty name (both measured, TASK-605). Two tiles of one effective
+terrain but different colours (plain Water beside Medium layered with
+Water) tie on priority: the layered one bleeds into the plain one, and
+between two layered ones the higher base bleeds (tie_bleeds()), fitted on
+one still-water lake capture and unmeasured on land. Layered sources of
+one effective terrain draw by base priority (_draw_order()), fitted on a
+lake shore's beach corners and likewise unmeasured on land. Unmeasured: a layered
+tile's blend type taken from its layer.
 """
 
 from __future__ import annotations
@@ -327,9 +331,9 @@ def influences(tid_mirror: np.ndarray, layer_mirror: np.ndarray, xs, ys) -> list
     reads as -1, here and as n_layer. Each tile blends as its effective
     terrain (effective_ids()): a neighbour bleeds only into a tile of lower
     effective priority and another effective id, as in game, with the mode
-    of the two effective terrains. Its bits are grouped by the colour it
-    bleeds, (n_tid, n_layer), in ascending (effective priority, effective
-    id, n_tid, n_layer), each group's one atlas_indices() mask where the
+    of the two effective terrains, or at a tie of one effective id by
+    tie_bleeds(). Its bits are grouped by the colour it
+    bleeds, (n_tid, n_layer), in _draw_order(), each group's one atlas_indices() mask where the
     mode's atlas loads (blend_atlas.modes()), else its tiles in
     tile_indices() order."""
     xs = np.asarray(xs, dtype=np.int64)
@@ -360,6 +364,7 @@ def influences(tid_mirror: np.ndarray, layer_mirror: np.ndarray, xs, ys) -> list
     n_eff = effective_ids(n_tids, n_layers, prio_lut)
     n_prio = _lookup(prio_lut, n_eff)
     bleeds = (n_prio > eff_prio) & (eff_prio >= 0) & (n_eff != eff)
+    bleeds |= tie_bleeds(own, layer, eff, eff_prio, n_tids, n_layers, n_eff, prio_lut)
 
     atlas_modes = blend_atlas.modes()
     keys: list = [None] * xs.size
@@ -369,8 +374,7 @@ def influences(tid_mirror: np.ndarray, layer_mirror: np.ndarray, xs, ys) -> list
             source = (int(n_eff[bit, i]), int(n_tids[bit, i]), int(n_layers[bit, i]))
             by_source[source] = by_source.get(source, 0) | (1 << bit)
         entries = []
-        # Id breaks a priority tie, which only the 1999 table has.
-        for source in sorted(by_source, key=lambda s: (int(prio_lut[s[0]]), *s)):
+        for source in _draw_order(by_source, prio_lut):
             n_eff_tid, n_tid, n_layer = source
             # A bleed needs both effective priorities >= 0, so both ids are in the table here.
             mode = MODE_TABLE[int(type_lut[int(eff[i])])][int(type_lut[n_eff_tid])]
@@ -379,6 +383,43 @@ def influences(tid_mirror: np.ndarray, layer_mirror: np.ndarray, xs, ys) -> list
             entries.extend((n_tid, n_layer, mode, tile) for tile in indices(bits, int(xs[i]), int(ys[i])))
         keys[i] = (int(own[i]), int(layer[i]), tuple(entries))
     return keys
+
+
+def _draw_order(sources, prio_lut: np.ndarray) -> list:
+    """influences()' draw order for its (n_eff, n_tid, n_layer) sources, first drawn first: ascending
+    (effective priority, effective id, n_tid, n_layer), the id breaking a priority tie (only the 1999
+    table has one). Then within one effective terrain the layered sources' slots are refilled by
+    ascending base priority, so of two layered sources the one tie_bleeds() bleeds draws over the
+    other, as every other tile at their shared vertex shows it; a plain source keeps its slot
+    (TASK-746.07: raw id order drew sand tips on a game-measured shore; the plain slot measured
+    within tolerance there)."""
+    order = sorted(sources, key=lambda s: (int(prio_lut[s[0]]), *s))
+    slots: dict[int, list[int]] = {}
+    for k, (n_eff, n_tid, _n_layer) in enumerate(order):
+        if n_eff != n_tid:
+            slots.setdefault(n_eff, []).append(k)
+    out = list(order)
+    for ks in slots.values():
+        # A base outside the table ranks lowest.
+        ranked = sorted((order[k] for k in ks), key=lambda s: (int(_lookup(prio_lut, np.int64(s[1]))), s[1], s[2]))
+        for k, s in zip(ks, ranked, strict=True):
+            out[k] = s
+    return out
+
+
+def tie_bleeds(own, layer, eff, eff_prio, n_tids, n_layers, n_eff, prio_lut) -> np.ndarray:
+    """influences()' bleeds at a tie, (8, n) bool: neighbour and tile blend as
+    one effective terrain (in the table) but differ in (base, layer), both
+    bases in the table. A layered neighbour bleeds into a plain tile; between
+    two layered tiles the higher base priority bleeds, equal none; a plain
+    neighbour never does (TASK-746.01, fitted on a still-water lake capture).
+    Layered means blending as its layer (effective_ids()), not just a stored
+    layer."""
+    base_prio = _lookup(prio_lut, own)
+    n_base_prio = _lookup(prio_lut, n_tids)
+    tie = ((n_eff == eff) & (eff_prio >= 0) & ((n_tids != own) | (n_layers != layer))
+           & (base_prio >= 0) & (n_base_prio >= 0))
+    return tie & (n_eff != n_tids) & ((eff == own) | (n_base_prio > base_prio))
 
 
 def effective_ids(tids: np.ndarray, layers: np.ndarray, prio_lut: np.ndarray) -> np.ndarray:

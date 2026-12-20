@@ -93,7 +93,7 @@ ADDON_COMMANDS.register(
 )
 ```
 
-`AddonCommand(name, title, status_tip, run, refusal=None)`: `name` is the command's id and must be unique across every addon, `title` is its row in **Tools > Addons**, and `status_tip` is the row's tooltip. Choosing the row calls `run(editor)`, with the same `editor` a script gets and the same rules: one undo step labelled with the title, everything put back on an error or Cancel, output in **Help > Debug Log**. `refusal(editor)`, if given, is asked each time the menu opens and again before a run: it returns why the command cannot run now (the row is greyed out with that reason) or None. It should only read through `editor`: a change it makes to a unit or tile is put back, and its row is greyed out.
+`AddonCommand(name, title, status_tip, run, refusal=None)`: `name` is the command's id and must be unique across every addon, `title` is its row in **Tools > Addons**, and `status_tip` is the row's tooltip. Choosing the row calls `run(editor)`, with the same `editor` a script gets and the same rules: one undo step labelled with the title, everything put back on an error or Cancel, output in **Help > Debug Log**. `refusal(editor)`, if given, is asked each time the menu or **Help > Find Command…** opens and again before a run: it returns why the command cannot run now (the row is greyed out with that reason) or None. It should only read through `editor`: a change it makes to a unit or tile is put back, and its row is greyed out.
 
 Each command also gets its own row in Settings > Keybinds, in the Addons section. Its key asks `refusal` first, as choosing the row does, and a refused command only says why on the status line. A key you gave a command whose addon is not loaded this session is kept for when it is.
 

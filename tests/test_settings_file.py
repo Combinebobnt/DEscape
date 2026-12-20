@@ -821,6 +821,7 @@ _LOCAL_KEY_WORDS: dict[str, str | None] = {
     "aoc_install": "folder paths",
     "hd_install": "folder paths",
     "aoe1_install": "folder paths",
+    "aoede_install": "folder paths",
     "autosave_dir": "folder paths",
     "recent_files": "recent files",
     "new_map": "New Map dialog's last choices",

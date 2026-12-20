@@ -127,9 +127,13 @@ class FacingDial(QWidget):
         self._drag_open = False
         self._press_mode = FACING
         self._wheel_accum = 0
+        # TASK-841: a press arms the wheel without taking focus; leaving or hiding disarms it.
+        self._armed = False
         self.on_commit = lambda _value: None
         self.on_step = lambda _steps: None
         self.on_drag = lambda _active, hidden=False: True
+        # Unarmed, the wheel steps only while this says so (the units panel: its spinbox has focus).
+        self.wheel_allowed = lambda: True
 
     def sizeHint(self) -> QSize:
         return QSize(DIAL_WIDTH, DIAL_HEIGHT)
@@ -212,6 +216,7 @@ class FacingDial(QWidget):
             event.ignore()
             return
         event.accept()
+        self._armed = True
         value = self.value_at(event.x(), event.y())
         self._press_mode = self.mode
         # A release lost to a modal leaves both behind, so this press starts afresh.
@@ -260,12 +265,27 @@ class FacingDial(QWidget):
 
     def hideEvent(self, event) -> None:
         super().hideEvent(event)
+        self._disarm()
         self._drag_value = None
         if self._drag_open:
             self._drag_open = False
             self.on_drag(False, hidden=True)
 
+    def leaveEvent(self, event) -> None:
+        super().leaveEvent(event)
+        self._disarm()
+
+    def _disarm(self) -> None:
+        # A part-notch touchpad delta must not carry into the next armed gesture either.
+        self._armed = False
+        self._wheel_accum = 0
+
     def wheelEvent(self, event) -> None:
+        # Unarmed and unallowed, the scroll area the dial sits in takes the wheel (TASK-841).
+        if not (self._armed or self.wheel_allowed()):
+            self._wheel_accum = 0
+            event.ignore()
+            return
         # Through the spinbox's own stepBy: wrap, "(mixed)" and undo match it exactly.
         self._wheel_accum += event.angleDelta().y()
         while abs(self._wheel_accum) >= _WHEEL_NOTCH:

@@ -1971,7 +1971,9 @@ def _drawn_frame(file_name: str, frame_index: int, blank_mod_fallback: bool = Fa
 
 
 def _x2_stem(file_name: str) -> str | None:
-    """`..._x1` -> `..._x2`, else None: only x1-named art has a UHD copy."""
+    """`..._x1` -> `..._x2`, else None: only x1-named art in a format with x2 copies (ArtFormat.hi_res) has one."""
+    if not sprite_art.fmt().hi_res:
+        return None
     return file_name[:-3] + "_x2" if file_name.endswith("_x1") else None
 
 
@@ -2051,7 +2053,8 @@ def _x2_native_frame(file_name: str, frame_index: int):
     frame_index is x1's, resolved by the x1 entry's own dispatch: x2 only
     swaps the pixels, never the frame or facing. The hotspot is x2's own,
     measured within 1 x2 px of twice x1's on every referenced file. None for
-    a particle stem, a non-x1 name, a missing or unreadable x2 file, a frame
+    a particle stem, a non-x1 name, an art format without x2 copies
+    (ArtFormat.hi_res), a missing or unreadable x2 file, a frame
     count that differs from x1's, and any decode failure."""
     x2_name = _x2_stem(file_name)
     if x2_name is None:
@@ -2409,7 +2412,9 @@ def _frame_for(
     a seed is given; seed=None keeps the rotation dispatch below unchanged.
 
     An entry's optional `frame_offset` (a fish body whose frame 0 is empty,
-    GH #178) is added to whichever frame run the dispatch picked.
+    GH #178; an AoE:DE species' run inside a shared file) is added to whichever
+    frame run the dispatch picked, and a variant entry carrying one wraps
+    within its own `variant_count`.
 
     Under a mirrored art format a facing the file does not store comes back
     as its stored frame with sprite_art.FLIP set, which _native_frame() draws.
@@ -2467,7 +2472,12 @@ def _dispatched_frame(
     # is what every caller did before this existed; there is no sprite to draw
     # on that path anyway. A data mod's own stem counts its mod file's frames.
     real_frames = frame_count_of()
-    variant_count = None if real_frames is None else max(1, real_frames // frame_count)
+    offset = int(entry.get("frame_offset", 0))
+    variant_count = None if real_frames is None else max(1, (real_frames - offset) // frame_count)
+    if "frame_offset" in entry and "variant_count" in entry:
+        # A run inside a shared file (AoE:DE's species, TASK-688) wraps within its own variants, not into the next run.
+        own = max(1, int(entry["variant_count"]))
+        variant_count = own if variant_count is None else min(own, variant_count)
     return variant_index(rotation, angle_count, variant_count) * frame_count
 
 

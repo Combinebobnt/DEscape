@@ -60,7 +60,6 @@ from collections.abc import Iterable, Mapping, Sequence
 from PyQt5.QtWidgets import (
     QButtonGroup,
     QCheckBox,
-    QComboBox,
     QFormLayout,
     QGroupBox,
     QHBoxLayout,
@@ -81,7 +80,7 @@ from descape.diplomacy_fields import (
 from descape.map_options_panel import MapOptionsPanel
 from descape.player_fields import defined_player_ids
 from descape.scenario_io import LoadedScenario
-from descape.viewer_common import FontScaledWidth, _add_player_item, _make_spinbox, _set_player_item
+from descape.viewer_common import FocusWheelComboBox, FontScaledWidth, _add_player_item, _make_spinbox, _set_player_item
 
 # (label, value) pairs for Ally/Neutral/Enemy, reused rather than redefined
 # -- see module docstring. trigger_fields.enum_choices() returns the raw
@@ -175,7 +174,7 @@ class DiplomacyPanel(QWidget):
         self.status.setWordWrap(True)
         layout.addWidget(self.status)
 
-        self.player_combo = QComboBox()
+        self.player_combo = FocusWheelComboBox()
         self.player_combo.setEnabled(False)
         self.player_combo.currentIndexChanged.connect(self._on_player_changed)
         layout.addWidget(self.player_combo)

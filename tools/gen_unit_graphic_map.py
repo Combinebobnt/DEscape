@@ -34,6 +34,9 @@ resolves to a named graphic:
                               -- in _BODY_FRAME_OFFSETS (fish bodies):
                               -- added to the dispatched frame, for a body whose
                               -- frame 0 holds no fish. See "Fish bodies".
+                              -- An AoE:DE entry's first_frame, and 0 on an
+                              -- AoE:DE variant run starting its file: a variant
+                              -- entry with it wraps within its own variant_count.
       "dx": int, "dy": int,  -- OPTIONAL, fish bodies only, both or neither,
                               -- omitted when (0, 0): the body delta's own
                               -- native-pixel offset from the unit's anchor,
@@ -474,7 +477,17 @@ def _sld_frame_count(path: Path) -> int | None:
 
 def _art_frame_count(graphics_dir, stem: str) -> int | None:
     """A graphic's stored frame count: its .sld header's, or under a classic run
-    (`graphics_dir` the DRS lookup) its SLP header's. None when unreadable."""
+    (`graphics_dir` the DRS lookup) its SLP header's, under an AoE:DE run (a
+    NamedSlpFolder) its packed SLP's. None when unreadable."""
+    if _NAMED_SLP:
+        if stem not in _NAMED_FRAME_COUNTS:
+            import _aoede_art
+
+            try:
+                _NAMED_FRAME_COUNTS[stem] = len(_aoede_art.slp_header(graphics_dir.read(stem)).frames)
+            except (KeyError, ValueError):
+                _NAMED_FRAME_COUNTS[stem] = None
+        return _NAMED_FRAME_COUNTS[stem]
     if not _SLP_ART:
         return _sld_frame_count(graphics_dir / f"{stem}.sld")
     import _drs
@@ -485,8 +498,31 @@ def _art_frame_count(graphics_dir, stem: str) -> int | None:
         return None
 
 
+def _named_variant_run(entry: dict[str, object], graphic, frames: int | None) -> None:
+    """An AoE:DE variant graphic's own run inside its file: from first_frame, at most angle_count
+    variants, since species share one file (Spruce Green is frames 6..17 of 27). A file holding
+    fewer than frame_count frames there stores one per variant (House1: 3 x 20 in the .dat,
+    3 in the file), so the entry's frame_count becomes 1; a file holding one whole animation
+    is one variant (Barracks Stone (Dead): 2 x 60, 61). Unreadable: no count."""
+    if frames is None or graphic.frame_count <= 0:
+        return
+    run = frames - graphic.first_frame
+    per_variant = graphic.frame_count if run >= graphic.frame_count else 1
+    entry["frame_count"] = per_variant
+    if run >= per_variant:
+        entry["variant_count"] = min(graphic.angle_count, run // per_variant)
+
+
+def _named_offset_fits(graphic, frames: int | None) -> bool:
+    """Whether an AoE:DE graphic's first_frame lies inside its file; one past it (Wall_L_Rubble 242:
+    4 into a 3-frame file) draws nothing, so its const gets no entry rather than frame 0."""
+    return frames is not None and 0 <= graphic.first_frame < frames
+
+
 def _looks_modern(file_name: str | None) -> bool:
-    """DE's own on-disk convention for a real, renderable .sld stem; a classic run's slp_<id>."""
+    """DE's own on-disk convention for a real, renderable .sld stem; a classic run's slp_<id>; an AoE:DE run's held x1 stem."""
+    if _NAMED_SLP:
+        return file_name in _NAMED_STEMS
     if _SLP_ART:
         return bool(file_name) and _SLP_STEM.fullmatch(file_name) is not None
     return bool(file_name) and file_name != "None" and file_name.endswith("_x1")
@@ -498,6 +534,10 @@ _SHADOW_MARKERS: tuple[tuple[re.Pattern[str], str], ...] = (
     (re.compile(r"^(.+)_s_x1$"), r"\1_x1"),
     (re.compile(r"^(.+)s_x1$"), r"\1_x1"),
 )
+# Set by _named_stems(): an AoE:DE run's x1 stems its Assets/SLP holds, the only names _looks_modern() takes there.
+_NAMED_STEMS: frozenset[str] = frozenset()
+# _art_frame_count()'s cache for a named run: inflating a packed header is the costly part.
+_NAMED_FRAME_COUNTS: dict[str, int | None] = {}
 
 
 def _shadowed_stems(stem: str | None) -> set[str]:
@@ -544,7 +584,7 @@ def _hidden_body(graphics: list, shell):
 def _top_layer_body(graphics: list, shell, first):
     """Lenient only (TASK-699): the first of a legacy shell's direct modern deltas,
     shadow twins dropped, on their highest layer when `first` sits below it, else `first`."""
-    if _SLP_ART or not _game_root.lenient():
+    if _SLP_ART or _NAMED_SLP or not _game_root.lenient():
         return first
     direct = [
         graphics[d.graphic_id] for d in _shell_deltas(graphics, shell)
@@ -560,8 +600,8 @@ def _top_layer_body(graphics: list, shell, first):
 def _shell_deltas(graphics: list, shell) -> list:
     """A shell's deltas in .dat order, its shadow twins dropped when lenient (GH #272).
     A classic run keeps the object-layer ones only: a shell there also lists the
-    underlays drawn beneath its body (a dock's 5, a ship's 10)."""
-    if _SLP_ART:
+    underlays drawn beneath its body (a dock's 5, a ship's 10), and so does an AoE:DE run (a transport's reflection)."""
+    if _SLP_ART or _NAMED_SLP:
         return [
             d for d in shell.deltas
             if d.graphic_id is not None and 0 <= d.graphic_id < len(graphics)
@@ -1879,8 +1919,8 @@ def _resolve_shell_delta_pieces(
         and graphics[d.graphic_id] is not None
         and _looks_modern(graphics[d.graphic_id].file_name)
     ]
-    if len(deltas) < 2 or (_SLP_ART and unit_type != _CREATABLE_TYPE):
-        # A classic building is _classic_pieces()'s where its game's draw lists are measured, else its body draws alone.
+    if len(deltas) < 2 or ((_SLP_ART or _NAMED_SLP) and unit_type != _CREATABLE_TYPE):
+        # A classic or AoE:DE building is _classic_pieces()'s where its game's draw lists are measured, else its body draws alone.
         return None
     if graphics[deltas[0].graphic_id] is not hull:
         _game_root.refuse(
@@ -2289,10 +2329,18 @@ def _graphic_entry_for(
     ):
         entry["rotation_is_variant"] = True
         frames = _art_frame_count(graphics_dir, graphic.file_name)
-        if frames is not None and graphic.frame_count > 0:
+        if _NAMED_SLP:
+            _named_variant_run(entry, graphic, frames)
+        elif frames is not None and graphic.frame_count > 0:
             entry["variant_count"] = frames // graphic.frame_count
     # By graphic, not const: DOLP3 452's standing graphic is already the Marlin body.
     offset = _BODY_FRAME_OFFSETS.get(graphic.file_name)
+    if offset is None and _NAMED_SLP and graphic.first_frame:
+        if not _named_offset_fits(graphic, _art_frame_count(graphics_dir, graphic.file_name)):
+            return None, "first_frame_past_file"
+        offset = graphic.first_frame  # its run's start inside a shared AoE:DE file (Clump Grass 02..10)
+    elif offset is None and _NAMED_SLP and "variant_count" in entry:
+        offset = 0  # a run starting a shared file (Tree Oak 144 before Oak 56's 8..15) is bounded by its own run too
     if offset is not None:
         entry["frame_offset"] = offset
     if underwater is not None:
@@ -3263,17 +3311,39 @@ _AOE1_VALUES: dict[str, object] = {
 _HD_VALUES: dict[str, object] = {
     **_AOC_VALUES,
 }
+# Age of Empires: Definitive Edition, its VER 4.5 Data/empires.dat (TASK-688, 2026-12-18). Its
+# art is one named SLP per graphic, so it starts from the 1997 game's empty lists; deltas
+# resolve as DE's do (the House's standing graphic is its smoke, the body a delta).
+_AOEDE_VALUES: dict[str, object] = {
+    **_AOC_VALUES,
+    "_EXTRA_ANGLE_CONSTS": frozenset(),  # no type 80 unit turns, as in the 1997 game
+    "_CLASSIC_DRAW_LISTS": False,  # its engine's deltas are unmeasured: each graphic draws alone
+    "_GATE_CLASS": -1,  # no gates: class 39 is the slinger
+    # Its art is drawn for an 80 px tile against DE's 96 (beach tile 81 x 41, TASK-688 step B).
+    "_ART_SCALE": 1.2,
+    # The 1997 game's five upgrades at the same consts; which stored variant the upgraded art draws is unmeasured.
+    "_AGE_UPGRADE_HOLDOUTS": _AOE1_VALUES["_AGE_UPGRADE_HOLDOUTS"],
+    "_ART_INVARIANT_HOLDOUTS": {
+        346: "Missle-Boat_Stone_Fire, hidden in the editor: a projectile (type 60), Egyptians' fire effect angle_count 1 vs 32",
+    },
+}
 # A classic graphic's stem: its SLP id, the file DEscape's derived root holds for it.
 _SLP_STEM = re.compile(r"slp_\d+")
 # Set by _select_dataset(): a game whose graphics are SLPs (_game_root.SLP_ART).
 _SLP_ART = False
+# Set by _select_dataset(): a game whose graphics are loose SLPs named by template (_game_root.NAMED_SLP_ART).
+_NAMED_SLP = False
 
 
 def _select_dataset(dataset: str) -> None:
-    """Swaps every hand-measured const list for its RoR, 1999 or 1997 value
-    (_ROR_VALUES, _AOC_VALUES, _AOE1_VALUES, _HD_VALUES), and RoR's holdouts in, for that dataset's run."""
-    global _ART_INVARIANT_HOLDOUTS, _SLP_ART
-    if dataset == _game_root.ROR:
+    """Swaps every hand-measured const list for its RoR, 1999, 1997, HD or AoE:DE value
+    (_ROR_VALUES, _AOC_VALUES, _AOE1_VALUES, _HD_VALUES, _AOEDE_VALUES), and RoR's holdouts in, for that dataset's run."""
+    global _ART_INVARIANT_HOLDOUTS, _SLP_ART, _NAMED_SLP
+    if dataset in _game_root.NAMED_SLP_ART:
+        assert _AOEDE_VALUES.keys() <= globals().keys(), "_AOEDE_VALUES names no list"
+        globals().update(_AOEDE_VALUES)
+        _NAMED_SLP = True
+    elif dataset == _game_root.ROR:
         assert _ROR_VALUES.keys() <= globals().keys(), "a _ROR_VALUES key names no list"
         globals().update(_ROR_VALUES)
         _ART_INVARIANT_HOLDOUTS = _ROR_ART_INVARIANT_HOLDOUTS
@@ -3290,6 +3360,53 @@ def _slp_stems(graphics: list, archives) -> None:
     for graphic in graphics:
         if graphic is not None and graphic.slp >= 0 and archives.has("slp", graphic.slp):
             graphic.file_name = f"slp_{graphic.slp}"
+
+
+def _named_stems(graphics: list, folder) -> None:
+    """An AoE:DE run: renames each graphic whose x1 file the folder holds to that casefolded stem,
+    the name DEscape's derived root keeps it under, and records the held stems for _looks_modern().
+    Any other keeps its template or legacy name, so it resolves through its deltas or not at all."""
+    import _aoede_art
+
+    global _NAMED_STEMS
+    held = set()
+    for graphic in graphics:
+        stem = _aoede_art.x1_stem(graphic.file_name) if graphic is not None else None
+        if stem is not None and folder.has(stem):
+            graphic.file_name = stem
+            held.add(stem)
+    _NAMED_STEMS = frozenset(held)
+
+
+def _drawn_stems(*tables: object) -> set[str]:
+    """Every `file_name` string anywhere in the given tables: entries, pieces, flags, building art."""
+    found: set[str] = set()
+    stack = list(tables)
+    while stack:
+        item = stack.pop()
+        if isinstance(item, dict):
+            name = item.get("file_name")
+            if isinstance(name, str):
+                found.add(name)
+            stack.extend(item.values())
+        elif isinstance(item, list):
+            stack.extend(item)
+    return found
+
+
+def _install_record(install: Path, dataset: str, folder, terrains, entries, building_art) -> dict[str, object]:
+    """An AoE:DE run's compatibility record (_aoede_art.install_record()): the stems the graphic and
+    building art tables draw plus the terrain textures gen_terrain_texture_map names."""
+    import _aoede_art
+
+    stems = _drawn_stems(entries, building_art) | set(_aoede_art.texture_stems(terrains, folder).values())
+    unheld = sorted(stem for stem in stems if not folder.has(stem))
+    if unheld:
+        raise SystemExit(f"the tables draw {len(unheld)} file(s) Assets/SLP lacks: {unheld[:5]}")
+    try:
+        return _aoede_art.install_record(install, _game_root.dat_subpaths(dataset)[0], stems)
+    except (KeyError, ValueError, OSError) as exc:
+        raise SystemExit(f"compatibility record: {exc}") from None
 
 
 def _scale_art(entries: list[dict[str, object]]) -> None:
@@ -3408,6 +3525,13 @@ def main() -> None:
             raise SystemExit(f"Not found: {exc}") from None
         particles_dir = None
         _slp_stems(graphics, graphics_dir)
+    elif _NAMED_SLP:
+        try:
+            graphics_dir = _game_root.named_slp_art(args.aoe2de_root, args.dataset)
+        except FileNotFoundError as exc:
+            raise SystemExit(f"Not found: {exc}") from None
+        particles_dir = None
+        _named_stems(graphics, graphics_dir)
     else:
         graphics_dir = _game_root.folder(args.aoe2de_root, args.dataset, "resources/_common/drs/graphics")
         particles_dir = _game_root.folder(args.aoe2de_root, args.dataset, "resources/_common/particles")
@@ -3508,19 +3632,21 @@ def main() -> None:
     print(f"Wrote {art_path} ({art_path.stat().st_size} bytes)")
 
     out_path = args.out_dir / "unit_graphic_map.json"
-    out_path.write_text(
-        json.dumps(
-            {
-                "_comment": (
-                    "unit_const -> standing .sld graphic -- see "
-                    "tools/gen_unit_graphic_map.py"
-                ),
-                "graphics": dict(sorted(entries.items(), key=lambda kv: int(kv[0]))),
-            },
-            indent=2,
+    table: dict[str, object] = {
+        "_comment": (
+            "unit_const -> standing .sld graphic -- see "
+            "tools/gen_unit_graphic_map.py"
+        ),
+        "graphics": dict(sorted(entries.items(), key=lambda kv: int(kv[0]))),
+    }
+    if _NAMED_SLP:
+        own = _game_root.dat_path(args.aoe2de_root, args.dataset)
+        if not (own.is_file() and dat_path.samefile(own)):
+            raise SystemExit("--dat: the compatibility record describes the install's own .dat, not another")
+        table["install_record"] = _install_record(
+            args.aoe2de_root, args.dataset, graphics_dir, data.terrain_block.terrains, entries, building_art,
         )
-        + "\n"
-    )
+    out_path.write_text(json.dumps(table, indent=2) + "\n")
     print(f"Wrote {len(entries)} graphic entries to {out_path}")
     print(f"  units skipped: {dict(sorted(skipped.items()))}")
     print(f"  body-graphic overrides applied: {len(overridden)}/{len(_BODY_GRAPHIC_OVERRIDES)}")

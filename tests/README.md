@@ -15,6 +15,7 @@ on Windows):
 ./run_quick_tests.sh -n 0                           # same suite, serially
 .venv/bin/python3 -m pytest                         # same suite, invoked directly: serial, see below
 bash tools/ci_parity.sh [tag]                       # same suite as CI's Linux leg sees it (corpus, install, examples/ hidden); run before every tag
+bash tools/ci_parity.sh --fresh-venv [tag]          # same, on a throwaway venv with what CI would install today (needs network)
 .venv/bin/python3 -m pytest -m test_map             # the test map items alone
 
 ./run_full_tests.sh                                 # full suite: quick plus slow plus the FULL examples/ corpus, in parallel -- 35-50 min on 4 workers
@@ -30,7 +31,9 @@ AOE2DE_INSTALL_PATH=/path/to/AoE2DE ./run_full_tests.sh   # full suite plus the 
 The **quick suite** is everything that needs no local data and is not
 `slow`: `pytest.ini`'s default selection, the test map items included. It is
 the one obvious command for "did I break anything", and what CI and
-`tools/ci_parity.sh` run. The **full suite** is every item: the quick suite
+`tools/ci_parity.sh` run. `ci_parity.sh` first checks `.venv` against the
+requirement files' `==` pins; `--fresh-venv` also catches drift in the unpinned
+ones. The **full suite** is every item: the quick suite
 plus the `slow` checks and the corpus items against the complete `examples/`
 (`--corpus-full`), in one run at default tile sizes. Run it before a release or
 after touching rendering or write-path internals. Older text that says

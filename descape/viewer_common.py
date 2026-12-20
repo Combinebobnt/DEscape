@@ -36,6 +36,7 @@ from PyQt5.QtWidgets import (
     QMenu,
     QPushButton,
     QSizePolicy,
+    QSlider,
     QSpinBox,
     QStyle,
     QStyleOptionButton,
@@ -313,29 +314,13 @@ class _IndeterminateMixin:
         return "" if self._indeterminate else super().textFromValue(value)
 
 
-class IndeterminateSpinBox(_IndeterminateMixin, QSpinBox):
-    pass
-
-
-class IndeterminateDoubleSpinBox(_IndeterminateMixin, QDoubleSpinBox):
-    pass
-
-
-class NoWheelComboBox(QComboBox):
-    """A combo the mouse wheel cannot change: the event is ignored, so the
-    scroll area the combo sits in scrolls instead of the choice moving."""
-
-    def wheelEvent(self, event) -> None:  # Qt override
-        event.ignore()
-
-
-class FocusWheelComboBox(QComboBox):
-    """A combo the mouse wheel changes only once it has focus (TASK-344).
+class FocusWheelMixin:
+    """A field the mouse wheel changes only once it has focus (TASK-344, TASK-841).
     Unfocused, the wheel goes to the scroll area it sits in. StrongFocus,
-    since QComboBox's default WheelFocus would take focus on that same notch."""
+    since Qt's default WheelFocus would take focus on that same notch."""
 
-    def __init__(self, *args) -> None:
-        super().__init__(*args)
+    def __init__(self, *args, **kwargs) -> None:
+        super().__init__(*args, **kwargs)
         self.setFocusPolicy(Qt.StrongFocus)
 
     def wheelEvent(self, event) -> None:  # Qt override
@@ -343,6 +328,43 @@ class FocusWheelComboBox(QComboBox):
             super().wheelEvent(event)
         else:
             event.ignore()
+
+
+class FocusWheelSpinBox(FocusWheelMixin, QSpinBox):
+    pass
+
+
+class FocusWheelDoubleSpinBox(FocusWheelMixin, QDoubleSpinBox):
+    pass
+
+
+class FocusWheelComboBox(FocusWheelMixin, QComboBox):
+    pass
+
+
+class FocusWheelSlider(FocusWheelMixin, QSlider):
+    pass
+
+
+class IndeterminateSpinBox(_IndeterminateMixin, FocusWheelMixin, QSpinBox):
+    pass
+
+
+class IndeterminateDoubleSpinBox(_IndeterminateMixin, FocusWheelMixin, QDoubleSpinBox):
+    pass
+
+
+class NoWheelComboBox(QComboBox):
+    """A combo the mouse wheel cannot change: the event is ignored, so the
+    scroll area the combo sits in scrolls instead of the choice moving.
+    StrongFocus, so a wheel over it does not take focus either."""
+
+    def __init__(self, *args) -> None:
+        super().__init__(*args)
+        self.setFocusPolicy(Qt.StrongFocus)
+
+    def wheelEvent(self, event) -> None:  # Qt override
+        event.ignore()
 
 
 class KeepOpenMenu(QMenu):
@@ -428,7 +450,7 @@ def _make_spinbox(
     know -- TriggerPanel passes it for trigger_fields.UNSET's -1 sentinel, and
     Map Options, which has no unset sentinel, passes nothing.
     """
-    spin = IndeterminateSpinBox() if indeterminate else QSpinBox()
+    spin = IndeterminateSpinBox() if indeterminate else FocusWheelSpinBox()
     spin.setRange(minimum, maximum)
     if special_value_text:
         spin.setSpecialValueText(special_value_text)

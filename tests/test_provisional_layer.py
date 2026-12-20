@@ -18,16 +18,18 @@ from test_sprite_edit_bbox import REACH_NAMES, Unit
 
 from descape import (
     asset_source,
+    iso_geometry,
     render_iso,
     render_paint,
     render_sloped,
+    render_units,
     scenario_io,
     unit_sprites,
 )
 from descape.render_cache import IsoChunkCache, SlopedChunkCache
 from descape.scenario_io import BLANK_TEMPLATE_PATH, load_map_and_units
 from descape.view_layers import LayerState
-from testkit.render_family import set_render_cache_global
+from testkit.render_family import set_render_cache_global, set_render_global
 
 from test_unit_sprites import CONST, FILE_NAME, build_sld
 
@@ -174,6 +176,101 @@ def test_a_closure_past_the_unit_share_installs_nothing() -> None:
     whole = (0, 0, *(d // cache.chunk_px for d in cache.canvas_dims(mip)))
     assert not cache.build_provisional(mip, whole)
     assert cache.provisional_view(mip) is None
+
+
+# --- TASK-838: every step of the walk is bounded -----------------------------------------------
+
+
+class _Counting:
+    """A mapping read only through get(), counting the reads: one per closure tile visit."""
+
+    def __init__(self, inner) -> None:
+        self.inner, self.n = inner, 0
+
+    def get(self, key, default=None):
+        self.n += 1
+        return self.inner.get(key, default)
+
+
+def _counted_job(cache, mip: int, chunks, monkeypatch):
+    """(job, own-tile counter, footprint-bucket counter) for a view job whose two tile maps count reads."""
+    own = _Counting(render_units.unit_own_tile_index(cache.scenario))
+    by_tile = _Counting(cache.units_by_tile)
+    set_render_global(monkeypatch, "unit_own_tile_index", lambda _scenario: own)
+    monkeypatch.setattr(cache, "units_by_tile", by_tile, raising=False)
+    return cache.view_warm_job(mip, chunks), own, by_tile
+
+
+def _yields(cache, mip: int, chunks) -> int:
+    gen, n = cache.view_warm_job(mip, chunks).gen, 0
+    for _ in gen:
+        n += 1
+    return n
+
+
+@pytest.mark.usefixtures("big_sprite_install")
+def test_a_one_tile_closure_and_assembly_slice_keeps_the_layer_identical(monkeypatch) -> None:
+    """D7: slicing moves only where the walk pauses, never an order, so the
+    layer stays byte-identical with every slice at its smallest."""
+    scenario = _scenario()
+    cache = _cache(scenario, "stepped")
+    mip = max(cache.mip_levels())
+    chunks = H.view_chunks(cache, mip, H.map_point_px(cache, mip, POINTS["centre"]), 1.0)
+    coarse = _yields(cache, mip, chunks)
+    set_render_cache_global(monkeypatch, "CLOSURE_SLICE", 1)
+    set_render_global(monkeypatch, "ASSEMBLY_SLICE", 1)
+    assert _yields(cache, mip, chunks) > coarse + 100, "vacuous: the tiny slices added no steps"
+    built, bad = _sweep(scenario, "stepped")
+    assert built >= 2 * len(POINTS) * len(RESIDUALS) - 2, f"vacuous: only {built} view jobs installed"
+    assert not bad, "\n".join(bad[:20])
+
+
+@pytest.mark.usefixtures("big_sprite_install")
+@pytest.mark.parametrize("style", ("stepped", "sloped"))
+def test_no_step_of_the_closure_visits_more_than_a_slice_of_tiles(style, monkeypatch) -> None:
+    """Roll #86's fix: between two yields the walk reads at most CLOSURE_SLICE
+    footprint buckets, and at most that many own tiles per unit a bucket can
+    hold. The unsliced walk took the whole seed in one step."""
+    slice_ = 16
+    set_render_cache_global(monkeypatch, "CLOSURE_SLICE", slice_)
+    cache = _cache(_scenario(), style)
+    mip = max(cache.mip_levels())
+    chunks = H.view_chunks(cache, mip, H.map_point_px(cache, mip, POINTS["centre"]), 1.0)
+    bucket = max(len(units) for units in cache.units_by_tile.values())
+    job, own, by_tile = _counted_job(cache, mip, chunks, monkeypatch)
+    steps, prior = [], (0, 0)
+    while True:
+        try:
+            next(job.gen)
+            done = None
+        except StopIteration as stop:
+            done = stop
+        steps.append((own.n - prior[0], by_tile.n - prior[1]))
+        prior = (own.n, by_tile.n)
+        if done is not None:
+            break
+    assert done.value is not None, "vacuous: the view job skipped"
+    assert own.n > 4 * slice_ and by_tile.n > 4 * slice_, "vacuous: the closure is under a few slices"
+    worst = max(steps)
+    assert all(o <= slice_ * bucket and b <= slice_ for o, b in steps), (worst, slice_, bucket)
+
+
+@pytest.mark.usefixtures("big_sprite_install")
+def test_a_closure_past_the_unit_share_skips_before_visiting_the_seed_and_sweep(monkeypatch) -> None:
+    """Roll #15's fix (D3): the share is checked at every slice, so a skip
+    returns None before its seed and sweep are visited whole."""
+    cache = _cache(_scenario(), "stepped")
+    mip = min(cache.mip_levels())
+    whole = (0, 0, *(d // cache.chunk_px for d in cache.canvas_dims(mip)))
+    lvl, mm = cache._levels[mip], cache.scenario.map_manager
+    left, up, right, down = cache._closure_pads(lvl.proj)
+    x0, y0, x1, y1 = cache._chunk_range_rect(mip, whole)
+    w, h = mm.map_width, mm.map_height
+    seed = iso_geometry.tiles_in_screen_rect(x0 - right, y0 - down, x1 + left, y1 + up, w, h, lvl.proj)
+    sweep = iso_geometry.tiles_in_screen_rect(x0, y0, x1, y1, w, h, lvl.proj)
+    job, own, by_tile = _counted_job(cache, mip, whole, monkeypatch)
+    assert render_paint._drain(job.gen) is None
+    assert own.n + by_tile.n < len(seed) + len(sweep), (own.n, by_tile.n, len(seed), len(sweep))
 
 
 # --- B5: the drops ------------------------------------------------------------------------------

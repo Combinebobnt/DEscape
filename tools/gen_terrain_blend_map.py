@@ -18,7 +18,10 @@ both assume those hold, so a game update that breaks either must be
 re-measured, not papered over. The 1999 and HD Edition tables (--dataset
 aoc, hd) are the exceptions to unique priorities: their own data repeats some, and
 terrain_blend.influences() breaks such a tie by terrain id. The 1997 .dat
-(--dataset aoe1) stores no blend fields, so its table is empty.
+(--dataset aoe1) stores no blend fields, so its table is empty. So is
+AoE:DE's (--dataset aoede): its .dat's blend_type indexes the four classes of
+the game's own Data/terrain_blends.txt, not this table's eight, and it ships
+no DE blend masks, so its terrains meet with hard edges.
 
 Needs genieutils-py (`pip install -r requirements-dev.txt`) and a real AoE2DE
 install, only for regenerating this file if the game updates its terrain table.
@@ -102,7 +105,11 @@ def main() -> None:
     data = _game_root.parse_dat(dat_path)
     terrains = data.terrain_block.terrains
 
-    table, violations = _blend_table(terrains, shared_priorities=args.dataset in (_game_root.AOC, _game_root.HD))
+    if args.dataset == _game_root.AOEDE:
+        # Its blend_type is a class of its own terrain_blends.txt matrix (GRASS, WATER, BEACH, DESERT), not MODE_TABLE's.
+        table, violations = {}, []
+    else:
+        table, violations = _blend_table(terrains, shared_priorities=args.dataset in (_game_root.AOC, _game_root.HD))
 
     if violations:
         print("A terrain blend invariant no longer holds:", file=sys.stderr)

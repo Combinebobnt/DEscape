@@ -233,6 +233,13 @@ def test_the_sprite_walk_freezes_its_anchors_a_slice_per_step(sprite_install, mi
     assert _layer_key(layer) == _layer_key(whole)
 
 
+def test_a_slice_sentinel_names_its_step_and_never_reads_as_a_unit() -> None:
+    """TASK-838 D5: a non-None yield that is not a sentinel is read as a unit
+    (`unit.x`), so a sentinel Perf Trace can't name would raise there."""
+    assert level_warm._step_name("view 0", None, render_sprites.CLOSURE_STEP) == "view 0 closure"
+    assert level_warm._step_name("walk 1", None, render_sprites.FREEZE_STEP) == "walk 1 freeze"
+
+
 def test_sliced_flat_icon_walk_equals_the_whole_one(sprite_install, mixed_scenario) -> None:
     whole = render_flat._flat_icon_layer(mixed_scenario, 32)
     sliced, yields = _step_all(render_flat._flat_icon_layer_sliced(mixed_scenario, 32))

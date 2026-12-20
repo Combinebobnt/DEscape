@@ -55,6 +55,7 @@ VIEWER_MODULES: tuple[str, ...] = (
     "descape.viewer_handles",
     "descape.viewer_macro_units",
     "descape.viewer_macro_turn",
+    "descape.viewer_palette",
     "descape.viewer_trigger_import",
     "descape.viewer_paste_steps",
     "descape.viewer_load_warm",

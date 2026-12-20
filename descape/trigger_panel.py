@@ -41,7 +41,6 @@ from PyQt5.QtWidgets import (
     QAbstractItemDelegate,
     QAbstractItemView,
     QAction,
-    QComboBox,
     QFormLayout,
     QGridLayout,
     QHBoxLayout,
@@ -102,6 +101,7 @@ from descape.trigger_summary import Options as SummaryOptions
 from descape.trigger_summary_delegate import TriggerSummaryDelegate
 from descape.value_picker import ValueLineEdit, _HScrollStableTreeWidget
 from descape.viewer_common import (
+    FocusWheelComboBox,
     FontScaledWidth,
     LabelFitButton,
 )
@@ -637,7 +637,7 @@ class TriggerPanel(
         # replacing it -- both are hide-only, so _apply_filter() gains a
         # second predicate rather than a second mechanism. Repopulated per
         # document in show_scenario().
-        self.tag_combo = QComboBox()
+        self.tag_combo = FocusWheelComboBox()
         self.tag_combo.addItem("All tags", None)
         self.tag_combo.setEnabled(False)
         self.tag_combo.currentIndexChanged.connect(self._apply_filter)
@@ -698,7 +698,7 @@ class TriggerPanel(
         # On the tag row, always shown: beside the filter at 340 px it left the text box 45 px.
         tag_row.addWidget(self.sections_button)
 
-        self.sort_combo = QComboBox()
+        self.sort_combo = FocusWheelComboBox()
         for mode_id, label in self._SORT_MODES:
             self.sort_combo.addItem(label, mode_id)
         self.sort_combo.currentIndexChanged.connect(self._on_sort_mode_changed)

@@ -56,9 +56,15 @@ def _dial(window):
 
 
 def _wheel(widget, units: int, modifiers=Qt.NoModifier) -> None:
+    """A notch on the Rotation box or dial as if the box had focus (TASK-841); the
+    window is never shown here, and tests/test_panel_wheel_focus.py checks real focus."""
     from PyQt5.QtCore import QPoint
     from PyQt5.QtGui import QWheelEvent
 
+    if hasattr(widget, "wheel_allowed"):
+        widget.wheel_allowed = lambda: True
+    else:
+        widget.hasFocus = lambda: True
     centre = QPointF(widget.rect().center())
     event = QWheelEvent(centre, centre, QPoint(0, 0), QPoint(0, units), Qt.NoButton, modifiers, Qt.NoScrollPhase, False)
     QApplication.sendEvent(widget, event)

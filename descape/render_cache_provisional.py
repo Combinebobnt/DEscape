@@ -16,6 +16,8 @@ from descape.render_cache_common import LevelWarmJob
 PROVISIONAL_VIEW_LAYER = True
 # B7: a closure holding more of the level's units than this skips the view job (probe max 0.20).
 MAX_UNIT_SHARE = 0.30
+# Tiles per closure step (seed takes, need expansions), read at call time so a test can patch it.
+CLOSURE_SLICE = 512
 
 
 @dataclass(eq=False)
@@ -185,8 +187,16 @@ class _ProvisionalMixin:
         return left + mx, up + my, right + mx, down + my
 
     def _provisional_walk(self, mip: int, chunks: tuple[int, int, int, int]):
-        """The view job's walk: one yield up front, one per resolved unit, one
-        before the assembly. Returns (memo, fields) or None (B7's skip)."""
+        """The view job's walk, every closure and assembly loop sliced
+        (TASK-838; the rects, the sweep's tuple list and the assembly's sort
+        still scale with the range, under 2 ms at a 240x240 view): one yield up
+        front, one after the own-tile index, one between the seed and sweep
+        rects, a render_sprites.CLOSURE_STEP before each CLOSURE_SLICE closure
+        tiles (B7's share checked at each), one per resolved unit, one before
+        the assembly, then the assembly's slices: render_paint.ASSEMBLY_SLICE
+        units or keys, the freeze ANCHOR_FREEZE_SLICE keys after a FREEZE_STEP.
+        Slicing moves only the pauses, never an order. Returns (memo, fields)
+        or None (B7's skip)."""
         yield
         lvl = self._levels[mip]
         scenario = self.scenario
@@ -207,6 +217,8 @@ class _ProvisionalMixin:
         heights = (corner_rise if sloped else self.elevations).tolist()
         folds = fold.tolist() if sloped and fold is not None else None
         own = render_units.unit_own_tile_index(scenario)
+        # Its own step: the index's cold build is the one helper over a millisecond.
+        yield
         by_tile = self.units_by_tile
         unit_filter = self.unit_filter
 
@@ -216,7 +228,10 @@ class _ProvisionalMixin:
         left, up, right, down = self._closure_pads(proj)
         x0, y0, x1, y1 = rect
         seed = iso_geometry.tiles_in_screen_rect(x0 - right, y0 - down, x1 + left, y1 + up, w, h, proj)
+        yield
         sweep = iso_geometry.tiles_in_screen_rect(x0, y0, x1, y1, w, h, proj)
+        total = sum(len(units) for units in scenario.unit_manager.units)
+        step = CLOSURE_SLICE
 
         picked: dict[int, tuple] = {}
         unit_queue: list[tuple] = []
@@ -228,13 +243,17 @@ class _ProvisionalMixin:
                     picked[id(entry[2])] = entry
                     unit_queue.append(entry)
 
-        for tx, ty in seed.tolist():
-            take((tx, ty))
+        # B7 at every slice: `picked` only grows, so an early skip is the same skip.
+        for at in range(0, len(seed), step):
+            yield render_sprites.CLOSURE_STEP
+            for tx, ty in seed[at:at + step].tolist():
+                take((tx, ty))
+            if len(picked) > MAX_UNIT_SHARE * total:
+                return None
         need: set = set()
         need_queue = [tuple(t) for t in sweep.tolist()]
         resolved: dict[int, object] = {}
         entries: dict[int, tuple] = {}
-        total = sum(len(units) for units in scenario.unit_manager.units)
         # Per key, the union of the picked units' bboxes there: the full level's
         # building_bboxes entry is a union, which can reach the range when no part does.
         key_boxes: dict = {}
@@ -250,10 +269,17 @@ class _ProvisionalMixin:
         # A tile a range chunk reads (swept, or whose bbox reaches the range) needs every unit
         # on it, with the units sharing their own tiles: units_by_tile buckets every footprint tile.
         while need_queue or unit_queue:
+            budget = 0
             while need_queue:
                 tile = need_queue.pop()
                 if tile in need:
                     continue
+                if not budget:
+                    yield render_sprites.CLOSURE_STEP
+                    if len(picked) > MAX_UNIT_SHARE * total:
+                        return None
+                    budget = step
+                budget -= 1
                 need.add(tile)
                 for unit, _colour in by_tile.get(tile, ()):
                     take((int(unit.x), int(unit.y)))
@@ -289,7 +315,10 @@ class _ProvisionalMixin:
         skip_ids: set = set()
         farm_by_tile: dict = {}
         bboxes: dict = {}
-        for _player_id, _i, unit in ordered:
+        per = render_paint.ASSEMBLY_SLICE
+        for n, (_player_id, _i, unit) in enumerate(ordered):
+            if n and n % per == 0:
+                yield
             contribution = resolved.get(id(unit))
             if contribution is not None:
                 render_sprites._accumulate_contribution(contribution, by_anchor, sprite_bboxes, skip_ids, farm_by_tile)
@@ -300,12 +329,16 @@ class _ProvisionalMixin:
                 bboxes[k] = bbox if prior is None else (
                     min(prior[0], bbox[0]), min(prior[1], bbox[1]), max(prior[2], bbox[2]), max(prior[3], bbox[3])
                 )
-        render_sprites.freeze_anchors(by_anchor)
+        # The full walk's freeze phase: a yield before each slice.
+        keys, freeze = list(by_anchor), render_sprites.ANCHOR_FREEZE_SLICE
+        for at in range(0, len(keys), freeze):
+            yield render_sprites.FREEZE_STEP
+            render_sprites.freeze_anchors(by_anchor, keys[at:at + freeze])
         sprites = render_sprites.SpriteLayer(
             by_anchor=by_anchor, bboxes=sprite_bboxes, skip_ids=frozenset(skip_ids), farm_by_tile=farm_by_tile
         )
-        bboxes = render_sprites.merge_sprite_bboxes(bboxes, sprites)
-        grid = render_bbox.build_bystander_grid(bboxes, self.chunk_px)
+        bboxes = yield from render_sprites.merge_sprite_bboxes_sliced(bboxes, sprites)
+        grid = yield from render_bbox.build_bystander_grid_sliced(bboxes, self.chunk_px)
         fields = {
             "chunks": chunks, "rect": rect, "sprites": sprites, "building_bboxes": bboxes,
             "bystander_grid": grid, "units": len(picked),

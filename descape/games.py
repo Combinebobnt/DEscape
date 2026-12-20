@@ -27,7 +27,7 @@ ID_MAPS_DIR = _PACKAGE_DIR / "id_maps"
 
 # The values of Game.reader, Game.art and Game.install that have code behind them.
 IMPLEMENTED_READERS = frozenset({"aoe2scenarioparser"})
-IMPLEMENTED_ART = frozenset({"sld", "slp"})
+IMPLEMENTED_ART = frozenset({"sld", "slp", "slp-de"})
 AOE2DE_INSTALL = "aoe2de"
 # The 1999 game's own install (Age of Kings / The Conquerors), set apart from the AoE2:DE one.
 AOC_INSTALL = "aoc_install"

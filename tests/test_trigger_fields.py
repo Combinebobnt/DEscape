@@ -281,6 +281,18 @@ def test_enum_choices_have_no_duplicate_values() -> None:
         assert len(values) == len(set(values)), f"{presentation} has alias duplicates"
 
 
+def test_object_state_lists_the_games_own_labels_in_its_order() -> None:
+    """GH #402: the in-game dropdown's labels, so 3 reads Resource, not DEAD; GOING (8) is not offered."""
+    from AoE2ScenarioParser.datasets.trigger_lists import ObjectState
+
+    choices = trigger_fields.enum_choices("ObjectState")
+    assert [label for label, _ in choices] == [
+        "Foundation", "Almost Alive", "Alive", "Resource", "Dying", "Dead", "Undead", "Remove",
+    ]
+    assert dict(choices)["Resource"] == 3
+    assert {value for _, value in choices} == {int(member) for member in ObjectState} - {int(ObjectState.GOING)}
+
+
 def test_wants_picker_selects_exactly_the_six_large_enums() -> None:
     """Pinned by name so a library enum growing past the threshold shows up
     here as a deliberate change, not a silent widget swap."""
